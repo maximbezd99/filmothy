@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moodboard</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+
+<main id="home" hidden>
+  <header class="home-head">
+    <div class="brand">Moodboard</div>
+    <div class="home-actions">
+      <button class="icon-btn info-btn" title="Connect an AI assistant or script" data-icon="info"></button>
+      <button class="btn ghost" id="open-folder-btn">Open folder…</button>
+      <button class="btn dark" id="new-board-btn" data-icon="plus" data-size="16">New board</button>
+    </div>
+  </header>
+
+  <section id="boards-section" hidden>
+    <h1 class="home-title">Your boards</h1>
+    <div id="cards" class="cards"></div>
+  </section>
+
+  <section id="home-empty" class="home-empty" hidden>
+    <h1>Collect what inspires you.</h1>
+    <p>Start a board, then paste images, links and words onto it.</p>
+    <button class="btn dark lg" id="first-board-btn">Create your first board</button>
+    <button class="btn text" id="first-open-btn">or open an existing folder</button>
+  </section>
+</main>
+
+<main id="board" hidden>
+  <div id="viewport">
+    <canvas id="grid"></canvas>
+    <div id="world"></div>
+    <div id="empty-hint" hidden>
+      <h2>A blank board.</h2>
+      <p>Paste images or links, drop files here,<br>or double-click anywhere to write.</p>
+      <p class="keys" id="nav-hint"></p>
+    </div>
+  </div>
+
+  <div class="float topbar">
+    <button class="icon-btn" id="back-btn" title="All boards" data-icon="arrowLeft"></button>
+    <span id="board-name"></span>
+  </div>
+
+  <div class="float corner">
+    <button class="icon-btn info-btn" title="Connect an AI assistant or script" data-icon="info"></button>
+  </div>
+
+  <div class="float dock" id="dock">
+    <div class="dock-buttons">
+      <button class="dock-btn" id="add-text" data-icon="type" title="Write text (or double-click the board)"><span>Text</span></button>
+      <button class="dock-btn" id="add-image" data-icon="image" title="Add images from your computer"><span>Image</span></button>
+      <button class="dock-btn" id="add-url" data-icon="link" title="Add an image from a link"><span>Link</span></button>
+    </div>
+    <form id="link-form" hidden>
+      <input id="link-input" placeholder="Paste a link to an image or a page" autocomplete="off" spellcheck="false">
+      <button class="btn dark sm" type="submit">Add</button>
+    </form>
+  </div>
+
+  <div class="float zoom">
+    <button class="icon-btn sm" id="zoom-out" title="Zoom out" data-icon="minus" data-size="16"></button>
+    <button id="zoom-label" title="Fit everything on screen">100%</button>
+    <button class="icon-btn sm" id="zoom-in" title="Zoom in" data-icon="plus" data-size="16"></button>
+  </div>
+
+  <input type="file" id="file-input" accept="image/*" multiple hidden>
+</main>
+
+<div id="modal-root" hidden></div>
+<div id="drop-overlay" hidden><div>Drop to add to your board</div></div>
+<div id="toast" role="status"></div>
+
+<script src="/app.js"></script>
+</body>
+</html>
