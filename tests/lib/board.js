@@ -2,10 +2,12 @@
 // settings or key.
 const { spawn, spawnSync } = require('child_process'), fs = require('fs'), net = require('net'), path = require('path');
 const ROOT = path.resolve(__dirname, '../..');
-const BIN = path.join(ROOT, 'target/debug/moodboard' + (process.platform === 'win32' ? '.exe' : ''));
+// $MOODBOARD_BIN: one that's built already (cargo test sets it).
+const BIN = process.env.MOODBOARD_BIN || path.join(ROOT, 'target/debug/moodboard' + (process.platform === 'win32' ? '.exe' : ''));
 
 exports.BIN = BIN;
 exports.build = () => {
+  if (process.env.MOODBOARD_BIN) return BIN;
   const r = spawnSync('cargo', ['build', '--quiet'], { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'] });
   if (r.status !== 0) throw Error('the board doesn’t build');
   return BIN;
