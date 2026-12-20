@@ -6,7 +6,7 @@ const post = (p, b) => fetch(B + p, { method: 'POST', headers: { 'content-type':
 const ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, x);
 (async () => {
   await post('/api/create', { name: 'two' + Date.now() });
-  const v = await (await fetch(B + '/api/images?name=clip.webm&x=0&y=0', { method: 'POST', body: fs.readFileSync(S + '/clip.webm') })).json();
+  const v = await (await fetch(B + '/api/images?name=clip.mp4&x=0&y=0', { method: 'POST', body: fs.readFileSync(S + '/clip.mp4') })).json();
   const br = await chromium.launch();
   const errs = [];
   const open = async (o) => {

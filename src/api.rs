@@ -235,7 +235,7 @@ pub struct FileBytes(Vec<u8>);
 /// Upload an image or video
 ///
 /// Send the file as the request body. The format (PNG, JPEG, GIF, WebP,
-/// AVIF, BMP, ICO or SVG; MP4, MOV or WebM) is detected from the bytes.
+/// AVIF, BMP, ICO or SVG; MP4 or MOV) is detected from the bytes.
 #[utoipa::path(post, path = "/api/images", tag = "items", params(ImageQuery),
     request_body(content = FileBytes, content_type = "application/octet-stream", description = "Image or video file"),
     responses(

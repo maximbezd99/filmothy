@@ -49,8 +49,8 @@ test('everything is still there after a restart', async () => {
   await t.post('/api/zones', { tag: 'Film', page: 'Other', x: 1, y: 2, w: 300, h: 400 });
   const a = await t.text('Zażółć\n\n“two” 🎬\n', { x: 1.5, y: -20, w: 250, font: 40, page: 'Other' });
   await t.patch('/api/items/' + a.id, { tags: [tag.id], priority: 'disabled' });
-  const v = await t.upload(file('clip.webm'), 'name=clip.webm&caption=Waves');
-  await t.post(`/api/items/${v.id}/poster`, file('still.jpg'));
+  const v = await t.upload(file('clip.mp4'), 'name=clip.mp4&caption=Waves');
+  assert.ok((await t.looked(v.id)).poster);
   const pick = ({ name, items, tags, zones, pages }) => ({ name, items, tags, zones, pages });
   const before = pick(await t.get('/api/board'));
   await t.restart();

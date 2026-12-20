@@ -311,7 +311,7 @@ function updateVideo(node, it) {
   if (it.seconds) box.querySelector('.vid-time').textContent = clockTime(it.seconds);
   still.hidden = !it.poster;
   if (it.poster) sizeStill(node, it);
-  else makeStill(it);
+  else if (it.frames && !it.frames.length) makeStill(it);   // (else the server is taking its keyframes)
   noteFile(box, imageUrl(it));
   if (box._video) loadVideo(box, it);
 }
@@ -357,8 +357,9 @@ function loadVideo(box, it) {
   box._showTime();
 }
 
-// The server can't decode videos: the first browser to show one sends it a
-// still, used on the board, for previews, and to let AI assistants see it.
+// The server takes stills from the videos it can read (H.264). For others
+// (HEVC, AV1), the first browser to show it sends a still, used on the
+// board, for previews, and to let AI assistants see it.
 // One at a time, with a player of its own.
 const stills = new Map();   // url of a video without a still -> its item's id
 let stillNow = false;

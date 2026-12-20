@@ -26,8 +26,8 @@ test('add an image: the kind comes from its bytes, not its name', async () => {
 
 test('add a video: size and length from its headers', async () => {
   const of = async (bytes) => { const v = await t.upload(bytes, 'name=v'); return [v.kind, v.file.split('.').pop(), v.iw, v.ih, v.seconds, v.w]; };
-  const webm = await of(file('clip.webm'));
-  assert.deepEqual(webm.slice(0, 4), ['video', 'webm', 640, 360]); assert.ok(Math.abs(webm[4] - 3) < .1);
+  const clip = await of(file('clip.mp4'));
+  assert.deepEqual(clip.slice(0, 4), ['video', 'mp4', 640, 360]); assert.ok(Math.abs(clip[4] - 3) < .1);
   assert.deepEqual(await of(mp4()), ['video', 'mp4', 1280, 720, 5.5, 400]);
   assert.deepEqual(await of(mp4({ turned: true })), ['video', 'mp4', 720, 1280, 5.5, 400]);
   assert.equal((await of(mp4({ brand: 'qt  ' })))[1], 'mov');
@@ -45,8 +45,8 @@ test('a video that’s cut short is added without a size, wherever it ends', asy
   }
 });
 
-test('a video’s still: a JPEG, and the first one stays', async () => {
-  const v = await t.upload(file('clip.webm'), 'name=p.webm'), still = file('still.jpg');
+test('a video’s still (from the browser, for one the server can’t read): a JPEG, and the first one stays', async () => {
+  const v = await t.upload(mp4(), 'name=p.mp4'), still = file('still.jpg');
   assert.equal(v.poster ?? null, null);
   await t.refused(400, /JPEG/, 'POST', `/api/items/${v.id}/poster`, png(4, 4));
   const p = await t.post(`/api/items/${v.id}/poster`, still);
@@ -92,10 +92,10 @@ test('delete and restore', async () => {
 });
 
 test('files: in parts, unchanged, smaller, and only the board’s', async () => {
-  const bytes = file('clip.webm'), v = await t.upload(bytes, 'name=parts.webm'), at = '/files/' + v.file, n = bytes.length;
+  const bytes = file('clip.mp4'), v = await t.upload(bytes, 'name=parts.mp4'), at = '/files/' + v.file, n = bytes.length;
   const get = (range, more) => t.call('GET', at, undefined, { ...(range && { range }), ...more });
   const whole = await get();
-  assert.deepEqual([whole.status, whole.headers.get('content-type'), whole.headers.get('accept-ranges')], [200, 'video/webm', 'bytes']); assert.deepEqual(whole.body, bytes);
+  assert.deepEqual([whole.status, whole.headers.get('content-type'), whole.headers.get('accept-ranges')], [200, 'video/mp4', 'bytes']); assert.deepEqual(whole.body, bytes);
   for (const [range, from, to] of [['bytes=0-1', 0, 1], ['bytes=90-', 90, n - 1], ['bytes=-10', n - 10, n - 1], [`bytes=50-${n * 9}`, 50, n - 1]]) {
     const r = await get(range);
     assert.deepEqual([r.status, r.headers.get('content-range')], [206, `bytes ${from}-${to}/${n}`], range); assert.deepEqual(r.body, bytes.subarray(from, to + 1));
@@ -108,7 +108,7 @@ test('files: in parts, unchanged, smaller, and only the board’s', async () => 
   assert.equal((await get('bytes=0-1', { 'if-range': '"older"' })).status, 200);
   assert.match((await t.call('GET', v.url)).headers.get('cache-control'), /immutable/);
   // At most 4 MB at a time.
-  const large = await t.upload(Buffer.concat([bytes, Buffer.alloc(5 << 20)]), 'name=large.webm');
+  const large = await t.upload(Buffer.concat([bytes, Buffer.alloc(5 << 20)]), 'name=large.mp4');
   assert.equal((await t.call('GET', '/files/' + large.file, undefined, { range: 'bytes=0-' })).body.length, 4 << 20);
 
   const wide = await t.upload(png(1200, 600), 'name=wide.png');
@@ -140,7 +140,7 @@ before(async () => {
   web = http.createServer((q, r) => {
     const page = (h) => { r.setHeader('content-type', 'text/html'); r.end(h); };
     if (q.url.startsWith('/pics/sea.png')) r.end(png(40, 20));
-    else if (q.url === '/clip') r.end(file('clip.webm'));
+    else if (q.url === '/clip') r.end(file('clip.mp4'));
     else if (q.url === '/moved') { r.writeHead(302, { location: '/pics/sea.png' }); r.end(); }
     else if (q.url === '/article') page('<html><head><meta name="x" content="about og:image"><META content="/pics/sea.png?a=1&amp;b=2" property="og:image"></head>');
     else if (q.url === '/plain') page('<html>nothing here');

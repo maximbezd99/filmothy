@@ -5,7 +5,7 @@ const J = { 'content-type': 'application/json' }, call = async (m, u, b) => { co
 (async () => {
   await call('POST', '/api/create', { name: 'v' }); const ids = [];
   for (let i = 0; i < 400; i += 20) ids.push(...await Promise.all([...Array(20).keys()].map((k) => call('POST', '/api/texts', { text: `note ${i + k}\n` + 'some words here '.repeat((i + k) % 9), x: ((i + k) % 10) * 500, y: Math.floor((i + k) / 10) * 400, w: 320 }).then((t) => t.id))));
-  const v = await (await fetch(`${B}/api/images?name=clip.webm&x=0&y=-500`, { method: 'POST', headers: { 'content-type': 'video/webm' }, body: fs.readFileSync(S + '/clip.webm') })).json();
+  const v = await (await fetch(`${B}/api/images?name=clip.mp4&x=0&y=-500`, { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: fs.readFileSync(S + '/clip.mp4') })).json();
   const br = await chromium.launch(); const c = await br.newContext({ viewport: { width: 1000, height: 700 } }); const errs = [], got = [];
   const p = await c.newPage(); p.setDefaultTimeout(8000); p.on('pageerror', (e) => errs.push(e.message));
   p.on('response', async (r) => { if (/api\/board\?since/.test(r.url())) got.push(await r.text().catch(() => '')); });

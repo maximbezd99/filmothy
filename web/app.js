@@ -1689,8 +1689,8 @@ async function deleteItem(id) {
 
 // ---------- adding images, videos & links ----------
 
-// (some systems don't know the type of a .mov or .webm)
-const isMedia = (f) => /^(image|video)\//.test(f.type) || /\.(mp4|m4v|mov|webm)$/i.test(f.name || '');
+// (some systems don't know the type of a .mov)
+const isMedia = (f) => /^image\//.test(f.type) || /^video\/(mp4|quicktime)$/.test(f.type) || /\.(mp4|m4v|mov)$/i.test(f.name || '');
 
 const dropPoint = () => lastPointer || viewCenter();
 

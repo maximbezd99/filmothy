@@ -60,6 +60,11 @@ function setup({ name, key = openrouter.KEY, models, elsewhere } = {}) {
   t.text = (text, place = {}) => t.post('/api/texts', { text, ...place });
   t.upload = (bytes, query = '') => t.post('/api/images?' + query, bytes);
   t.item = async (i) => (await t.get('/api/items/' + i));
+  // A video once the server has taken its keyframes (or found it can't: `frames: []`)
+  t.looked = async (id) => {
+    for (let i = 0; i < 200; i++) { const it = await t.item(id); if (it.frames) return it; await wait(50); }
+    assert.fail(`no keyframes from ${id} after 10 s`);
+  };
   t.ids = async (query = '') => (await t.get('/api/items?' + query)).items.map((i) => i.id);
   t.folder = (...p) => path.join(t.library, ...p);
   t.restart = async () => { await t.server.stop(); await start(); };

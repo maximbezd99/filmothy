@@ -8,7 +8,7 @@ const jobs = () => fs.readFileSync(process.env.OUT + '/../mock.log', 'utf8').tri
 (async () => {
   await post('/api/create', { name: 'four' + Date.now() });
   const up = (n, q) => fetch(`${B}/api/images?name=${n}&${q}`, { method: 'POST', body: fs.readFileSync(`${S}/${n}`) }).then((r) => r.json());
-  const a = await up('tall.png', 'x=0&y=0&caption=hero'), b = await up('tall2.png', 'x=340&y=0'), v = await up('clip.webm', 'x=700&y=0');
+  const a = await up('tall.png', 'x=0&y=0&caption=hero'), b = await up('tall2.png', 'x=340&y=0'), v = await up('clip.mp4', 'x=700&y=0');
   const c = await up('tall2.png', 'x=1200&y=0');
   const br = await chromium.launch();
   const errs = [];

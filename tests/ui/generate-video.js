@@ -9,12 +9,13 @@ const left = (p, sel, dy) => p.$eval(sel, (n, dy) => { const r = n.getBoundingCl
 (async () => {
   await post('/api/create', { name: 'ui' + Date.now() });
   const up = (n, q) => fetch(`${B}/api/images?name=${n}&${q}`, { method: 'POST', body: fs.readFileSync(`${S}/${n}`) }).then((r) => r.json());
-  const a = await up('tall.png', 'x=0&y=0'), b = await up('tall2.png', 'x=340&y=0'), v = await up('clip.webm', 'x=700&y=0');
-  ok('webm probed', v.kind === 'video' && v.iw === 640 && v.ih === 360 && Math.abs(v.seconds - 3) < 0.1, v.seconds);
+  const a = await up('tall.png', 'x=0&y=0'), b = await up('tall2.png', 'x=340&y=0'), v = await up('clip.mp4', 'x=700&y=0');
+  ok('mp4 probed', v.kind === 'video' && v.iw === 640 && v.ih === 360 && Math.abs(v.seconds - 3) < 0.1, v.seconds);
   const br = await chromium.launch();
-  const errs = [];
+  const errs = [], sent = [];
   const open = async (o) => {
     const p = await (await br.newContext(o)).newPage();
+    p.on('request', (r) => r.url().endsWith('/poster') && sent.push(r.url()));
     p.setDefaultTimeout(8000);
     p.on('pageerror', (e) => errs.push(e.message));
     p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
@@ -30,7 +31,7 @@ const left = (p, sel, dy) => p.$eval(sel, (n, dy) => { const r = n.getBoundingCl
   const item = async (id) => (await fetch(`${B}/api/items/${id}`)).json();
   let it = {};
   for (let i = 0; i < 40 && !it.poster; i++) { await p.waitForTimeout(100); it = await item(v.id); }
-  ok('poster sent', !!it.poster, it.poster);
+  ok('the server’s poster, none from the page', it.poster?.startsWith('.frames/') && !sent.length, [it.poster, sent]);
 
   const vid = `.item[data-id="${v.id}"]`, img = `.item[data-id="${a.id}"]`;
   await p.click(vid + ' .vid-play');
@@ -109,11 +110,11 @@ const left = (p, sel, dy) => p.$eval(sel, (n, dy) => { const r = n.getBoundingCl
   await shot(p, '9-image');
   await p.click('#gen-close');
 
-  await p.setInputFiles('#file-input', S + '/clip.webm');
+  await p.setInputFiles('#file-input', S + '/clip.mp4');
   await p.waitForFunction(() => document.querySelectorAll('.item.video').length === 3);
   ok('upload via picker', true);
   const { path } = await (await fetch(B + '/api/board')).json();
-  fs.copyFileSync(S + '/clip.webm', path + '/dropped.webm');
+  fs.copyFileSync(S + '/clip.mp4', path + '/dropped.mp4');
   await p.waitForFunction(() => document.querySelectorAll('.item.video').length === 4);
   ok('file put in the folder', true);
 

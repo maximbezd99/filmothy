@@ -1,5 +1,5 @@
 //! Recognising video files and reading their size and length from the
-//! container's headers (MP4/MOV and WebM), without decoding anything.
+//! container's headers (MP4/MOV), without decoding anything.
 
 use std::{
     fs::File,
@@ -27,18 +27,14 @@ pub fn sniff_video(b: &[u8]) -> Option<&'static str> {
             _ => Some("mp4"),
         };
     }
-    // Matroska is the same container, but browsers only promise WebM.
-    let head = &b[..b.len().min(64)];
-    (b.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) && head.windows(4).any(|w| w == b"webm")).then_some("webm")
+    None
 }
 
 /// Size and length of a video file. None if it can't be read (or isn't complete yet).
 pub fn video_info(path: &Path) -> Option<VideoInfo> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
-    let mut magic = [0u8; 4];
-    f.read_exact(&mut magic).ok()?;
-    let info = if magic == [0x1A, 0x45, 0xDF, 0xA3] { webm(&mut f, len) } else { mp4(&mut f, len) }?;
+    let info = mp4(&mut f, len)?;
     (info.width > 0 && info.height > 0).then_some(info)
 }
 
@@ -139,74 +135,4 @@ fn video_track(trak: &[u8]) -> Option<(u32, u32)> {
     // Phones film sideways and store a quarter turn: a = 0 and b != 0.
     let turned = be(tkhd.get(m..m + 4)?) == 0 && be(tkhd.get(m + 4..m + 8)?) != 0;
     Some(if turned { (h, w) } else { (w, h) })
-}
-
-// ---------- WebM ----------
-
-/// One EBML element's header at the start of `b`: (id, size of its contents, header length).
-/// The size is None when the file leaves it open ("unknown", as live recordings do).
-fn ebml(b: &[u8]) -> Option<(u64, Option<u64>, usize)> {
-    let id_len = b.first()?.leading_zeros() as usize + 1;
-    if id_len > 4 {
-        return None;
-    }
-    let id = be(b.get(..id_len)?);
-    let size_len = b.get(id_len)?.leading_zeros() as usize + 1;
-    if size_len > 8 {
-        return None;
-    }
-    let raw = be(b.get(id_len..id_len + size_len)?);
-    let mask = (1u64 << (7 * size_len)) - 1;
-    let size = raw & mask;
-    Some((id, (size != mask).then_some(size), id_len + size_len))
-}
-
-fn children(mut b: &[u8]) -> Vec<(u64, &[u8])> {
-    let mut out = vec![];
-    while let Some((id, size, head)) = ebml(b) {
-        let end = size.map_or(b.len() as u64, |s| s.saturating_add(head as u64)).min(b.len() as u64) as usize;
-        out.push((id, &b[head..end]));
-        b = &b[end..];
-    }
-    out
-}
-
-fn webm(f: &mut File, len: u64) -> Option<VideoInfo> {
-    // Info and Tracks come before the video data, near the start.
-    f.seek(SeekFrom::Start(0)).ok()?;
-    let mut head = vec![0; len.min(1024 * 1024) as usize];
-    f.read_exact(&mut head).ok()?;
-    let mut info = VideoInfo::default();
-    let segment = children(&head).into_iter().find(|(id, _)| *id == 0x1853_8067)?.1;
-    for (id, b) in children(segment) {
-        match id {
-            0x1549_A966 => {
-                // Info: length, in units of TimestampScale nanoseconds
-                let (mut scale, mut dur) = (1_000_000.0, None);
-                for (id, v) in children(b) {
-                    match (id, v.len()) {
-                        (0x2A_D7B1, _) => scale = be(v) as f64,
-                        (0x4489, 4) => dur = Some(f32::from_bits(be(v) as u32) as f64),
-                        (0x4489, 8) => dur = Some(f64::from_bits(be(v))),
-                        _ => {}
-                    }
-                }
-                info.seconds = dur.map(|d| d * scale / 1e9).filter(|s| s.is_finite() && *s > 0.0);
-            }
-            0x1654_AE6B => {
-                // Tracks > TrackEntry > Video > PixelWidth / PixelHeight
-                let video = children(b).into_iter().filter(|(id, _)| *id == 0xAE)
-                    .find_map(|(_, t)| children(t).into_iter().find(|(id, _)| *id == 0xE0));
-                for (id, v) in video.map(|(_, v)| children(v)).unwrap_or_default() {
-                    match id {
-                        0xB0 => info.width = be(v) as u32,
-                        0xBA => info.height = be(v) as u32,
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Some(info)
 }

@@ -29,7 +29,7 @@ exports.start = async ({ models = [], elsewhere, log } = {}) => {
       if ((m = /^\/videos\/([\w-]+)(\/content)?$/.exec(at)) && jobs.has(m[1])) {
         const j = jobs.get(m[1]);
         if (!allowed) return error(401, 'no key');
-        if (m[2]) return out(fs.readFileSync(FILES + 'clip.webm'), 200, 'video/mp4');
+        if (m[2]) return out(fs.readFileSync(FILES + 'clip.mp4'), 200, 'video/mp4');
         j.polls++;
         if (j.polls === 2) return out({}, 503);   // (it happens: the board asks again)
         if (j.polls < j.need) return out({ status: 'in_progress', progress: j.polls * 10 });

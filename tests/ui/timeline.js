@@ -3,7 +3,7 @@ const { chromium } = require('./browser'); const fs = require('fs');
 const B = process.env.BASE, S = __dirname + '/../files', ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
 (async () => {
   await fetch(B + '/api/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"nine"}' });
-  const v = await (await fetch(`${B}/api/images?name=clip.webm`, { method: 'POST', headers: { 'content-type': 'video/webm' }, body: fs.readFileSync(S + '/clip.webm') })).json();
+  const v = await (await fetch(`${B}/api/images?name=clip.mp4`, { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: fs.readFileSync(S + '/clip.mp4') })).json();
   const br = await chromium.launch();
   const errs = []; const V = `.item[data-id="${v.id}"] `;
   const open = async (o) => { const p = await (await br.newContext({ viewport: { width: 1000, height: 700 }, ...o })).newPage(); p.setDefaultTimeout(6000); p.on('pageerror', (e) => errs.push(e.message)); await p.goto(B); await p.waitForSelector(V + '.vid'); await p.evaluate(() => scriptsReady); await p.waitForTimeout(700); return p; };

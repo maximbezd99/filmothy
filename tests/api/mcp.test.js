@@ -1,7 +1,7 @@
 // MCP: the protocol, and every tool. What tools do underneath is the same as in the API, so
 // here it's about what an assistant sees: names instead of ids, short answers, clear refusals.
 const { test } = require('node:test'), { spawn } = require('child_process'), path = require('path'), readline = require('readline');
-const { setup, file, png, wait, assert } = require('./helpers'), { BIN, envFor, freePort } = require('../lib/board');
+const { setup, file, png, mp4, wait, assert } = require('./helpers'), { BIN, envFor, freePort } = require('../lib/board');
 const t = setup({ name: 'Board' });
 const ask = (method, params, id = 1) => t.rpc({ jsonrpc: '2.0', id, method, params }).then((r) => r.body);
 let tools, text, pic, clip;
@@ -48,7 +48,7 @@ test('add and look at items', async () => {
   text = await t.mcp('add_text', { text: long, x: 0, y: 0, width: 300, font_size: 20 });
   pic = await t.mcp('add_image_from_base64', { data: 'data:image/png;base64,' + png(80, 40).toString('base64'), filename: 'sea.png', caption: 'Sea', x: 400, y: 0 });
   assert.deepEqual([pic.kind, pic.x, pic.width, pic.height, pic.caption], ['image', 400, 300, 150, 'Sea']);
-  clip = (await t.upload(file('clip.webm'), 'name=clip.webm&x=800&y=0')).id;
+  clip = (await t.upload(mp4(), 'name=clip.mp4&x=800&y=0')).id;   // (one the server can't read: its still comes from a browser)
   const page = await t.mcp('get_page');
   const brief = page.items.find((i) => i.id === text.id);
   assert.ok(page.page === 'Default' && page.items.length === 3 && brief.text.length <= 201 && brief.text_truncated);
@@ -67,6 +67,7 @@ test('view images', async () => {
   const kinds = (r) => r.content.map((c) => c.type);
   assert.deepEqual(kinds(await t.tool('view_images')), ['text', 'image']);   // (the video has no still yet)
   assert.match((await t.tool('view_images', { ids: [clip, text.id] })).content.map((c) => c.text).join(), /no still to show yet.*not an image/s);
+  await t.looked(clip);
   await t.post(`/api/items/${clip}/poster`, file('still.jpg'));
   const r = await t.tool('view_images');
   assert.deepEqual(kinds(r), ['text', 'image', 'text', 'image']);

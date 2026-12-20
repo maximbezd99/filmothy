@@ -138,12 +138,12 @@ fn tools() -> Value {
         {
             "name": "view_images",
             "title": "View images",
-            "description": "Look at images on the open board. Returns the pictures themselves (for a video, a still from it), each labelled with its item id. Without ids, returns images in reading order (top to bottom).",
+            "description": "Look at images on the open board. Returns the pictures themselves, each labelled with its item id. A video asked for by id comes as its keyframes (stills where its picture changes, with their times); otherwise as one still. Without ids, returns images in reading order (top to bottom).",
             "inputSchema": { "type": "object", "properties": {
                 "ids": { "type": "array", "items": { "type": "string" }, "description": "Image or video item ids to view." },
                 "page": { "type": "string", "description": "Without ids: only from this page." },
                 "tag": { "type": "string", "description": "Without ids: only with this tag (their own, or from a zone they're in)." },
-                "limit": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Max images to return (default 6)." }
+                "limit": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Max images to return (default 6). Also the most keyframes shown of a video." }
             } },
             "annotations": read_only,
         },
@@ -160,7 +160,7 @@ fn tools() -> Value {
         {
             "name": "add_image_from_url",
             "title": "Add image or video from URL",
-            "description": "Download an image or a video file (MP4, MOV, WebM) into the board. A link to a web page uses that page's preview image.",
+            "description": "Download an image or a video file (MP4, MOV) into the board. A link to a web page uses that page's preview image.",
             "inputSchema": with(json!({
                 "url": { "type": "string" },
                 "caption": { "type": "string" }
@@ -497,6 +497,10 @@ fn present_item(v: &Value, tags: &[Tag], pages: &[Page], detail: Detail, show_pa
         out.insert("file".into(), v["file"].clone());
         if let (Some(iw), Some(ih)) = (v["iw"].as_u64(), v["ih"].as_u64()) {
             out.insert("pixels".into(), json!(format!("{iw}x{ih}")));
+        }
+        // When the picture changes: view_images shows these stills.
+        if let Some(f) = v["frames"].as_array().filter(|f| !f.is_empty()) {
+            out.insert("keyframes".into(), json!(f.iter().filter_map(|k| k["t"].as_f64()).map(|t| (t * 100.0).round() / 100.0).collect::<Vec<_>>()));
         }
         if let Some(g) = generation {
             let mut g = g.clone();
@@ -1001,6 +1005,7 @@ async fn view_images(s: &Shared, args: &Value) -> Result<Value, ApiError> {
         None => ops::image_ids(s, &pick_arg(args)).await?,
     };
     let total = ids.len();
+    let by_id = args["ids"].is_array();
     let mut content = vec![];
     for id in ids.into_iter().take(limit) {
         let (item, path) = match ops::image_file(s, &id).await {
@@ -1010,6 +1015,24 @@ async fn view_images(s: &Shared, args: &Value) -> Result<Value, ApiError> {
                 continue;
             }
         };
+        if by_id && item.kind == Kind::Video {
+            let frames = ops::keyframe_files(s, &item, limit).await;
+            if !frames.is_empty() {
+                let all = item.frames.as_ref().map_or(0, Vec::len);
+                let mut label = format!("Video {id} at ({:.0}, {:.0}), {:.0}px wide, {:.1}s", item.x, item.y, item.w, item.seconds.unwrap_or(0.0));
+                if !item.caption.is_empty() {
+                    label += &format!(", caption: \"{}\"", item.caption);
+                }
+                label += &if all > frames.len() { format!(": {} of its {all} keyframes", frames.len()) } else { format!(": its {all} keyframes") };
+                content.push(json!({ "type": "text", "text": label }));
+                for (t, path) in frames {
+                    let bytes = tokio::fs::read(&path).await?;
+                    content.push(json!({ "type": "text", "text": format!("{id} at {t:.2}s") }));
+                    content.push(json!({ "type": "image", "data": B64.encode(&bytes), "mimeType": "image/jpeg" }));
+                }
+                continue;
+            }
+        }
         let mime = crate::board::mime_for(&path);
         let mut label = format!("{} {id} at ({}, {}), {}px wide", if item.kind == Kind::Video { "Still from video" } else { "Image" }, item.x, item.y, item.w);
         if !item.caption.is_empty() {

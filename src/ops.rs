@@ -352,7 +352,12 @@ pub fn board_view(s: &AppState, b: &Board) -> Value {
         path: display_path(&b.root),
         name: b.name(),
         rev: board::rev(),
-        items: b.index.items.iter().map(|i| item_among(s, b, i, others(i))).collect(),
+        items: b.index.items.iter().map(|i| {
+            let mut out = item_among(s, b, i, others(i));
+            // (a fifth of the board; `GET /api/items/{id}` has them)
+            out.item.frames = out.item.frames.filter(Vec::is_empty);
+            out
+        }).collect(),
         removed: None,
         tags: b.index.tags.clone(),
         zones: b.index.zones.clone(),
@@ -576,6 +581,7 @@ pub async fn sync(s: &AppState) -> Value {
             // looking through the folder once a second is enough for all of them.
             if rescan_due() {
                 let _ = b.rescan();
+                crate::frames::kick();
             }
             Some(display_path(&b.root))
         }
@@ -888,12 +894,26 @@ pub async fn image_file(s: &AppState, id: &str) -> OpResult<(Item, PathBuf)> {
     let file = match item.kind {
         Kind::Image => &item.file,
         Kind::Video => item.poster.as_ref().ok_or_else(|| {
-            bad("a video with no still to show yet (one is made when the board is open in a browser)")
+            bad(if item.frames.is_none() {
+                "a video with no still to show yet: its keyframes are still being taken, try again in a minute"
+            } else {
+                "a video with no still to show yet (one is made when the board is open in a browser)"
+            })
         })?,
         Kind::Text => return Err(bad(format!("item {id} is not an image"))),
     };
     let path = b.resolve(file).ok_or_else(|| not_found("image file is missing"))?;
     Ok((item.clone(), path))
+}
+
+/// A video's keyframes, as (seconds, file): at most `max`, spread evenly.
+pub async fn keyframe_files(s: &AppState, item: &Item, max: usize) -> Vec<(f64, PathBuf)> {
+    let app = s.app.lock().await;
+    let (Some(b), Some(frames)) = (app.board.as_ref(), item.frames.as_ref()) else { return vec![] };
+    let n = frames.len();
+    // (the first and the last among them)
+    let chosen: Vec<_> = if n <= max { frames.iter().collect() } else { (0..max).map(|k| &frames[k * (n - 1) / (max - 1).max(1)]).collect() };
+    chosen.into_iter().filter_map(|f| Some((f.t, b.resolve(&f.file)?))).collect()
 }
 
 /// Ids of what can be looked at among the chosen items, top to bottom.

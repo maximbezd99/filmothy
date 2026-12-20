@@ -3,7 +3,7 @@ const { chromium } = require('./browser'); const fs = require('fs');
 const B = process.env.BASE, S = __dirname + '/../files', ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, JSON.stringify(x));
 (async () => {
   await fetch(B + '/api/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"fs"}' });
-  const v = await (await fetch(`${B}/api/images?name=clip.webm`, { method: 'POST', headers: { 'content-type': 'video/webm' }, body: fs.readFileSync(S + '/clip.webm') })).json();
+  const v = await (await fetch(`${B}/api/images?name=clip.mp4`, { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: fs.readFileSync(S + '/clip.mp4') })).json();
   const br = await chromium.launch(); const V = `.item[data-id="${v.id}"] `;
   const p = await (await br.newContext({ viewport: { width: 1000, height: 700 } })).newPage(); p.setDefaultTimeout(6000);
   p.on('pageerror', (e) => ok('no errors', false, e.message));

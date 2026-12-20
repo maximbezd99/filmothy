@@ -35,7 +35,7 @@ test('image models: newest first, with prices and limits', async () => {
 });
 
 test('make an image', async () => {
-  pic = await t.upload(png(90, 60), 'name=one.png&x=0&y=0'); pic2 = await t.upload(png(60, 90), 'name=two.png&x=400&y=0'); clip = await t.upload(file('clip.webm'), 'name=c.webm&x=800&y=0');
+  pic = await t.upload(png(90, 60), 'name=one.png&x=0&y=0'); pic2 = await t.upload(png(60, 90), 'name=two.png&x=400&y=0'); clip = await t.upload(file('clip.mp4'), 'name=c.mp4&x=800&y=0');
   const i = await image({ prompt: ' A quiet harbor at first light, wide ', aspect_ratio: '1:1', caption: 'Harbor', x: 5, y: 900, w: 240 });
   assert.deepEqual([i.kind, i.caption, i.x, i.y, i.w, i.file], ['image', 'Harbor', 5, 900, 240, 'images/a-quiet-harbor-at-first-light.png']);
   assert.deepEqual([i.generation.cost, i.generation.provider, i.generation.prompt, i.generation.item], [.04, 'Stand-in', 'A quiet harbor at first light, wide', i.id]);
@@ -117,8 +117,8 @@ test('make a video: a placeholder, then the video in its place', async () => {
   const d = await done(g.id);
   assert.deepEqual([d.status, d.cost, d.width, d.on_board], ['ok', .5, 640, true]);
   const i = await t.item(d.item);
-  assert.deepEqual([i.kind, i.x, i.y, i.w, i.caption, i.file], ['video', 10, 2000, 320, 'Sea', 'videos/waves-roll-in-slowly.webm']);
-  assert.deepEqual((await t.call('GET', i.url)).body, file('clip.webm'));
+  assert.deepEqual([i.kind, i.x, i.y, i.w, i.caption, i.file], ['video', 10, 2000, 320, 'Sea', 'videos/waves-roll-in-slowly.mp4']);
+  assert.deepEqual((await t.call('GET', i.url)).body, file('clip.mp4'));
   assert.deepEqual((await t.get('/api/board')).jobs ?? [], []);
 });
 

@@ -8,7 +8,7 @@ const up = async (f, t, page) => (await fetch(`${B}/api/images?name=${f}&page=${
 (async () => {
   await call('POST', '/api/create', { name: 'six' });
   const p2 = await call('POST', '/api/pages', { name: 'Moods' }), p3 = await call('POST', '/api/pages', { name: 'Film' });
-  const a = await up('tall.png', 'image/png', 'Default'), v = await up('clip.webm', 'video/webm', 'Default');
+  const a = await up('tall.png', 'image/png', 'Default'), v = await up('clip.mp4', 'video/mp4', 'Default');
   ok('setup', a.id && v.id, a.id ? '' : a);
   const br = await chromium.launch(); const c = await br.newContext({ viewport: { width: 1200, height: 800 } });
   const p = await c.newPage(); p.setDefaultTimeout(7000); const errs = []; p.on('pageerror', (e) => errs.push(e.message));

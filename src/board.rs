@@ -4,7 +4,8 @@
 //!   <folder>/images/          image files
 //!   <folder>/videos/          video files
 //!   <folder>/texts/           text references, one .md file each
-//!   <folder>/.posters/        a still from each video (made by the browser)
+//!   <folder>/.posters/        a still from a video the server can't read (made by the browser)
+//!   <folder>/.frames/         keyframes of each video (see frames.rs)
 //!   <folder>/.trash/          files of deleted items (recoverable by hand)
 
 use crate::probe::{sniff_video, video_info};
@@ -23,10 +24,11 @@ pub const IMAGES_DIR: &str = "images";
 pub const VIDEOS_DIR: &str = "videos";
 pub const TEXTS_DIR: &str = "texts";
 pub const POSTERS_DIR: &str = ".posters";
+pub const FRAMES_DIR: &str = ".frames";
 pub const TRASH_DIR: &str = ".trash";
 
 const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "ico"];
-const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mov", "webm"];
+const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mov"];
 const TEXT_EXTS: &[&str] = &["md", "txt"];
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ToSchema)]
@@ -96,9 +98,15 @@ pub struct Item {
     /// Length of a video, in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<f64>,
-    /// A still from a video, relative to the board folder (once a browser has made one).
+    /// A still from a video, relative to the board folder: one of its
+    /// keyframes, or for a video the server can't read, one a browser sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poster: Option<String>,
+    /// A video's keyframes, taken by the server: stills where its picture
+    /// changes. Empty: the server can't read this video. Missing: not taken yet.
+    /// (`GET /api/board` leaves out all but empty lists.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<Vec<crate::frames::Keyframe>>,
     /// `disabled` items stay on the board but should be ignored.
     #[serde(default, skip_serializing_if = "Priority::is_default")]
     pub priority: Priority,
@@ -597,6 +605,8 @@ impl Board {
         fs::write(&tmp, serde_json::to_vec_pretty(&self.index)?)?;
         fs::rename(&tmp, self.root.join(INDEX_FILE))?;
         bump_rev();
+        // (any change may have brought a video: added, found in the folder, generated, a board opened)
+        crate::frames::kick();
         Ok(())
     }
 
@@ -699,6 +709,7 @@ impl Board {
                     ih: size.as_ref().map(|s| s.height as u32),
                     seconds: None,
                     poster: None,
+                    frames: None,
                     priority: Priority::Default,
                     tags: vec![],
                     generation: None,
@@ -757,6 +768,7 @@ impl Board {
             ih: size.map(|s| s.1),
             seconds,
             poster: None,
+            frames: None,
             priority: Priority::Default,
             tags: vec![],
             generation: None,
@@ -794,6 +806,7 @@ impl Board {
             ih: None,
             seconds: None,
             poster: None,
+            frames: None,
             priority: Priority::Default,
             tags: vec![],
             generation: None,
@@ -1255,6 +1268,35 @@ impl Board {
         Ok((page, x, y))
     }
 
+    /// A video that has no keyframes yet (the newest first): its file.
+    /// (Other than those in `busy`.)
+    pub fn needs_frames(&self, busy: &std::collections::HashSet<String>) -> Option<String> {
+        self.index.items.iter()
+            .filter(|i| i.kind == Kind::Video && i.frames.is_none() && !busy.contains(&i.file) && self.root.join(&i.file).is_file())
+            .max_by_key(|i| (i.added, i.id.clone()))
+            .map(|i| i.file.clone())
+    }
+
+    /// Keep the keyframes taken from a video file, on every item showing it.
+    /// The first one that isn't blank becomes the poster (in place of one a
+    /// browser made). With none, a browser will make one.
+    pub fn set_frames(&mut self, file: &str, taken: crate::frames::Taken) -> io::Result<()> {
+        let poster = taken.frames.get(taken.poster).map(|f| f.file.clone());
+        let mut any = false;
+        for item in self.index.items.iter_mut().filter(|i| i.file == file) {
+            item.frames = Some(taken.frames.clone());
+            if poster.is_some() {
+                if let Some(old) = item.poster.as_ref().filter(|p| p.starts_with(POSTERS_DIR)) {
+                    let _ = fs::remove_file(self.root.join(old));
+                }
+                item.poster = poster.clone();
+            }
+            any = true;
+        }
+        if any { self.save()?; }
+        Ok(())
+    }
+
     /// Keep a still of a video, made by the browser.
     pub fn set_poster(&mut self, id: &str, jpeg: &[u8]) -> io::Result<Option<Item>> {
         let Some(item) = self.index.items.iter_mut().find(|i| i.id == id) else { return Ok(None) };
@@ -1300,7 +1342,7 @@ fn has_ext(p: &Path, exts: &[&str]) -> bool {
 }
 
 /// Turn arbitrary text into a safe, readable file stem.
-fn sanitize(s: &str, fallback: &str) -> String {
+pub fn sanitize(s: &str, fallback: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
         if c.is_alphanumeric() || c == '_' {
@@ -1358,7 +1400,6 @@ pub fn mime_for(path: &Path) -> &'static str {
         Some("svg") => "image/svg+xml",
         // (.mov too: browsers play it when it's called MP4)
         Some("mp4" | "m4v" | "mov") => "video/mp4",
-        Some("webm") => "video/webm",
         Some("md" | "txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }

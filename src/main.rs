@@ -2,6 +2,7 @@ mod api;
 mod board;
 mod config;
 mod connect;
+mod frames;
 mod generate;
 mod mcp;
 mod openapi;
@@ -183,6 +184,7 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool) -> Share
     if let Some(b) = &state.app.lock().await.board {
         video::resume(&state, b);
     }
+    frames::start(&state);
     let r = router(state.clone());
     tokio::spawn(async move { axum::serve(listener, r).await.unwrap() });
 
@@ -237,29 +239,45 @@ fn open_browser(url: &str) {
 
 // ---------- main ----------
 
-const HELP: &str = "\
-moodboard - a local mood board
-
-USAGE:
-  moodboard [OPTIONS] [BOARD]    start the app (opens your browser)
-  moodboard mcp [--port <PORT>]  MCP server over stdin/stdout, for AI assistants
-
-  BOARD           name of a board to open on start (default: the one open last)
-
-OPTIONS:
-  --port <PORT>      port to listen on (default 7878)
-  --no-open          don't open the browser automatically
-  --library <DIR>    keep boards in DIR instead of the usual place (also: MOODBOARD_LIBRARY)
-  -h, --help         show this help
-
+/// A local mood board.
+#[derive(clap::Parser)]
+#[command(
+    name = "moodboard",
+    about = "moodboard - a local mood board",
+    after_help = "\
 Boards are kept in the app's data folder, one folder per board:
   macOS    ~/Library/Application Support/moodboard/boards
   Linux    ~/.local/share/moodboard/boards
   Windows  %LOCALAPPDATA%\\moodboard\\boards
 
 The running app also serves MCP over HTTP at http://127.0.0.1:7878/mcp
-and a REST API under /api, described at http://127.0.0.1:7878/openapi.json.
-";
+and a REST API under /api, described at http://127.0.0.1:7878/openapi.json."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+    /// Name of a board to open on start (default: the one open last)
+    board: Option<String>,
+    /// Port to listen on
+    #[arg(long, default_value_t = DEFAULT_PORT)]
+    port: u16,
+    /// Don't open the browser automatically
+    #[arg(long)]
+    no_open: bool,
+    /// Keep boards in DIR instead of the usual place
+    #[arg(long, value_name = "DIR", env = "MOODBOARD_LIBRARY")]
+    library: Option<PathBuf>,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// MCP server over stdin/stdout, for AI assistants (uses the running app, or starts one)
+    Mcp {
+        /// Port of the app to use (or to start it on)
+        #[arg(long, default_value_t = DEFAULT_PORT)]
+        port: u16,
+    },
+}
 
 /// Built as the macOS app (`cargo app`): the board opens in a window of its own.
 const IN_A_WINDOW: bool = cfg!(all(feature = "app", target_os = "macos"));
@@ -277,44 +295,20 @@ fn main() {
 
 /// Does what was asked for. -> the address to show in the app's window, if it has one.
 async fn run() -> Option<String> {
-    let mut port = DEFAULT_PORT;
-    let mut open = true;
-    let mut mcp_mode = false;
-    let mut board: Option<String> = None;
-    let mut args = std::env::args().skip(1).peekable();
-    if args.peek().map(String::as_str) == Some("mcp") {
-        mcp_mode = true;
-        args.next();
+    use clap::Parser;
+    // (leaving out what older macOS adds when an app is opened from the Finder)
+    let cli = Cli::parse_from(std::env::args().filter(|a| !a.starts_with("-psn_")));
+    if let Some(dir) = cli.library {
+        config::set_library(dir);
     }
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => {
-                print!("{HELP}");
-                return None;
-            }
-            // (what older macOS adds when an app is opened from the Finder)
-            a if a.starts_with("-psn_") => {}
-            "--no-open" => open = false,
-            "--library" => match args.next() {
-                Some(dir) => config::set_library(PathBuf::from(dir)),
-                None => {
-                    eprintln!("--library needs a folder");
-                    std::process::exit(2)
-                }
-            },
-            "--port" => {
-                port = args.next().and_then(|p| p.parse().ok()).unwrap_or_else(|| {
-                    eprintln!("--port needs a number");
-                    std::process::exit(2)
-                })
-            }
-            a if a.starts_with('-') => {
-                eprintln!("unknown option {a}\n\n{HELP}");
-                std::process::exit(2)
-            }
-            a => board = Some(a.to_string()),
+    let (mut port, open, board) = (cli.port, !cli.no_open, cli.board);
+    let mcp_mode = match cli.command {
+        Some(Command::Mcp { port: p }) => {
+            port = p;
+            true
         }
-    }
+        None => false,
+    };
 
     if mcp_mode {
         mcp::stdio(port).await;

@@ -3,7 +3,7 @@ const { chromium } = require('./browser'); const fs = require('fs'); const B = p
 const ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
 (async () => {
   await fetch(B + '/api/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"p"}' }); const ids = [];
-  for (let i = 0; i < 12; i++) ids.push((await (await fetch(`${B}/api/images?name=c${i}.webm&x=${(i % 4) * 440}&y=${Math.floor(i / 4) * 300}`, { method: 'POST', headers: { 'content-type': 'video/webm' }, body: Buffer.concat([fs.readFileSync(S + '/clip.webm'), Buffer.from([0xec, 0x81, i])]) })).json()).id);
+  for (let i = 0; i < 12; i++) ids.push((await (await fetch(`${B}/api/images?name=c${i}.mp4&x=${(i % 4) * 440}&y=${Math.floor(i / 4) * 300}`, { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: Buffer.concat([fs.readFileSync(S + '/clip.mp4'), Buffer.from([0xec, 0x81, i])]) })).json()).id);
   const br = await chromium.launch(); const p = await (await br.newContext({ viewport: { width: 1800, height: 1000 } })).newPage(); p.setDefaultTimeout(8000); const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   await p.addInitScript(() => { const c = document.createElement.bind(document); window.__v = 0; document.createElement = (t, o) => { if (t === 'video') window.__v++; return c(t, o); }; });
   await p.goto(B); await p.evaluate(() => scriptsReady); await p.waitForTimeout(300); await p.evaluate(() => { Object.assign(view, { x: 30, y: 30, s: 1 }); applyView(); });
