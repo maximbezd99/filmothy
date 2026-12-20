@@ -44,41 +44,134 @@ document.addEventListener('keydown', (e) => {
   if (v.paused) v.play().catch(() => {}); else v.pause();
 }, true);
 
-function buildVideo(node) {
-  const box = el('div', 'vid');
+// A video on the board is just its still, until it's pointed at, selected or
+// played: only then it gets a player and controls. Players are by far the
+// heaviest thing on a page, so there are only a few, which move from video to
+// video; the one that hasn't been used for longest goes first. A video that
+// loses its player keeps the frame and the position it was at.
+const PLAYERS = 3;
+const players = [];       // videos (their boxes) with a player, the last used at the end
+const freePlayers = [];   // <video> elements nobody uses
+
+const inUse = (box) => !box._video.paused || document.fullscreenElement === box._video || box.classList.contains('scrubbing');
+const lastUsed = (box) => { const i = players.indexOf(box); if (i >= 0) players.push(...players.splice(i, 1)); };
+
+// A player for this video. Pointing at one doesn't take the player of another
+// that's playing; playing it does (`must`).
+function takePlayer(must) {
+  if (players.length >= PLAYERS) {
+    const from = players.find((b) => !inUse(b)) || (must && players.find((b) => document.fullscreenElement !== b._video));
+    if (!from) return null;
+    releasePlayer(from);
+  }
+  if (freePlayers.length) return freePlayers.pop();
   const v = el('video');
   v.loop = true;
   v.playsInline = true;
   v.draggable = false;
+  return v;
+}
+
+function releasePlayer(box) {
+  const v = box._video;
+  players.splice(players.indexOf(box), 1);
+  box._video = null;
+  for (const k of Object.keys(v)) if (k.startsWith('_')) delete v[k];
+  for (const k of ['onplay', 'onpause', 'onseeked', 'onloadeddata', 'onloadedmetadata', 'onerror', 'onfullscreenchange', 'onkeydown', 'onpointerdown', 'ondblclick', 'onwheel']) v[k] = null;
+  v.pause();
+  if (box.classList.contains('started')) {
+    box._at = box._wanted() ?? v.currentTime;
+    if (v.readyState >= 2 && v.videoWidth) {
+      const c = box._frame || el('canvas', 'vid-still');
+      const k = Math.min(1, 960 / v.videoWidth);
+      c.width = Math.round(v.videoWidth * k);
+      c.height = Math.round(v.videoHeight * k);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      box._frame = c;
+      box.querySelector('.vid-play').before(c);
+    }
+  }
+  box.classList.remove('playing', 'scrubbing');
+  box.querySelector('.vid-ctl').remove();
+  videoSeen.unobserve(v);
+  v.remove();
+  v.removeAttribute('src');
+  v.removeAttribute('poster');
+  v.controls = false;
+  delete v.dataset.src;
+  v.load();   // lets go of the file and the decoder
+  freePlayers.push(v);
+  box._idle();
+}
+
+// The file this video shows; a new one starts from the beginning.
+function noteFile(box, url) {
+  if (box._src === url) return;
+  box._src = url;
+  box._at = null;
+  box._frame?.remove();
+  box._frame = null;
+  box.classList.remove('broken', 'started');
+}
+
+function buildVideo(node, it) {
+  const box = el('div', 'vid');
+  const still = el('img', 'vid-still');
+  still.alt = '';
+  still.draggable = false;
   const play = el('button', 'vid-play');
   play.type = 'button';
   const time = el('span', 'vid-time');
   // The timeline is always there, along the bottom edge; the controls only when pointed at.
-  const ctl = el('div', 'vid-ctl');
-  const toggle = el('button', 'vid-btn vid-toggle');
-  toggle.type = 'button';
-  const now = el('span', 'vid-now'), end = el('span', 'vid-now vid-end');
   const bar = el('div', 'vid-bar');
-  const fill = el('i'), tip = el('span', 'vid-tip');
-  bar.append(fill, tip);
   bar.tabIndex = 0;
   bar.setAttribute('role', 'slider');
   bar.setAttribute('aria-label', 'Position in the video');
   const stop = (e) => e.stopPropagation();   // not a drag or a selection
+  play.innerHTML = icon('play', 22);
+  play.title = 'Play';
+  play.onpointerdown = stop;
+  play.ondblclick = stop;
+  const fill = el('i'), tip = el('span', 'vid-tip');
+  bar.append(fill, tip);
+  box._equip = (must) => {
+    if (box._video) return;
+    const v = takePlayer(must === true);
+    if (v) equipVideo(node, box, v, { play, time, bar, fill, tip });
+  };
+  // Without a player: the first event gets one, whose own handlers then take over.
+  box._idle = () => {
+    const first = (k) => (e) => { box._equip(true); if (box._video) k(e); };
+    box.onpointerenter = bar.onfocus = () => box._equip();
+    play.onclick = first((e) => play.onclick(e));
+    bar.onpointerdown = first((e) => bar.onpointerdown(e));
+    bar.onkeydown = (e) => { if (/^( |Arrow.*|Home|End)$/.test(e.key)) first((e) => bar.onkeydown(e))(e); };
+    bar.onpointerenter = bar.onpointermove = bar.onlostpointercapture = null;
+  };
+  box._idle();
+  box.append(still, play, time, bar);
+  return box;
+}
 
+function equipVideo(node, box, v, { play, time, bar, fill, tip }) {
+  const stop = (e) => e.stopPropagation();
+  box._video = v;
+  players.push(box);
+  box.onpointerenter = bar.onfocus = null;
+  const ctl = el('div', 'vid-ctl');
+  const toggle = el('button', 'vid-btn vid-toggle');
+  toggle.type = 'button';
+  const now = el('span', 'vid-now'), end = el('span', 'vid-now vid-end');
   const showState = () => {
     box.classList.toggle('playing', !v.paused);
-    play.innerHTML = icon('play', 22);
-    play.title = 'Play';
     toggle.innerHTML = icon(v.paused ? 'play' : 'pause', 16);
     toggle.title = v.paused ? 'Play' : 'Pause';
   };
-  play.onpointerdown = stop;
-  play.ondblclick = stop;
   const start = () => {
+    lastUsed(box);
     v.muted = !soundOn;
     box.classList.add('started');
-    if (v.currentTime < 0.2) v.currentTime = 0;
+    if (wanted == null && v.currentTime < 0.2) v.currentTime = 0;
     // One sound at a time (silent ones may play side by side).
     if (soundOn) for (const o of world.querySelectorAll('video')) if (o !== v) o.muted = true;
     v.play().catch((err) => { if (err.name !== 'AbortError') toast('This browser can’t play that video'); });
@@ -111,8 +204,9 @@ function buildVideo(node) {
   // clicks (they'd select the item instead of playing or pausing), keys and wheel.
   v.onkeydown = v.onpointerdown = v.ondblclick = v.onwheel = stop;
 
-  const length = () => (v.duration && isFinite(v.duration) ? v.duration : items.get(box.closest('.item')?.dataset.id)?.seconds || 0);
-  let wanted = null;   // where it's being moved to, until the video is there
+  const length = () => (v.duration && isFinite(v.duration) ? v.duration : items.get(node.dataset.id)?.seconds || 0);
+  let wanted = box._at ?? null;   // where it's being moved to, until the video is there
+  box._wanted = () => wanted;
   const showTime = () => {
     const d = length(), at = wanted ?? (box.classList.contains('started') ? v.currentTime : 0);
     fill.style.width = d ? clamp(at / d, 0, 1) * 100 + '%' : '0';
@@ -141,7 +235,6 @@ function buildVideo(node) {
     showTime();
     seek();
   };
-  v.addEventListener('loadeddata', seek);
   v.onseeked = () => {
     if (wanted != null && Math.abs(v.currentTime - wanted) < 0.05) wanted = null;
     seek();
@@ -162,6 +255,7 @@ function buildVideo(node) {
     if (e.button) return;
     e.preventDefault();
     bar.setPointerCapture(e.pointerId);
+    lastUsed(box);
     resume = !v.paused;
     v.pause();
     box.classList.add('scrubbing');
@@ -194,54 +288,93 @@ function buildVideo(node) {
   ctl.onpointerdown = stop;   // (a press on a button isn't a drag of the item)
   ctl.ondblclick = bar.ondblclick = stop;
   // Smoother than the browser's own few updates a second.
-  const tick = () => { showTime(); if (!v.paused && box.isConnected) requestAnimationFrame(tick); };
+  const tick = () => { showTime(); if (box._video === v && !v.paused && box.isConnected) requestAnimationFrame(tick); };
   v.onplay = () => { showState(); requestAnimationFrame(tick); };
   v.onpause = () => { showState(); showTime(); };
-  v.onloadedmetadata = () => { boundsChanged(); if (v.duration && isFinite(v.duration)) time.textContent = clockTime(v.duration); showTime(); };
-  v.onloadeddata = () => {
-    if (v.seeking) v.addEventListener('seeked', () => sendPoster(node, v), { once: true }); else sendPoster(node, v);
-  };
+  v.onloadedmetadata = () => { if (v.duration && isFinite(v.duration)) time.textContent = clockTime(v.duration); showTime(); };
+  v.onloadeddata = seek;
   box._showTime = showTime;
   v.onerror = () => box.classList.add('broken');
   showState();
   ctl.append(toggle, now, end, full);
-  box.append(v, play, time, ctl, bar);
+  play.before(v);
+  bar.before(ctl);
   videoSeen.observe(v);
-  return box;
+  loadVideo(box, items.get(node.dataset.id));
 }
 
 function updateVideo(node, it) {
-  const v = node.querySelector('video');
+  const box = node.querySelector('.vid');
+  const still = box.querySelector('.vid-still');
+  box.style.aspectRatio = it.iw && it.ih ? `${it.iw} / ${it.ih}` : '';
+  if (it.seconds) box.querySelector('.vid-time').textContent = clockTime(it.seconds);
+  const src = it.poster ? fileUrl(it.poster) + '?w=960' : '';
+  still.hidden = !src;
+  if (src && still.getAttribute('src') !== src) still.src = src;
+  if (!src) makeStill(it);
+  noteFile(box, imageUrl(it));
+  if (box._video) loadVideo(box, it);
+}
+
+function loadVideo(box, it) {
+  const v = box._video, url = imageUrl(it);
+  noteFile(box, url);
   v.style.aspectRatio = it.iw && it.ih ? `${it.iw} / ${it.ih}` : '';
-  if (it.seconds) node.querySelector('.vid-time').textContent = clockTime(it.seconds);
-  if (it.poster) {
-    const p = fileUrl(it.poster);
-    if (v.getAttribute('poster') !== p) v.poster = p;
+  // (one that was playing before shows the frame it was at instead)
+  const poster = it.poster && !box._frame ? fileUrl(it.poster) : '';
+  if ((v.getAttribute('poster') || '') !== poster) { if (poster) v.poster = poster; else v.removeAttribute('poster'); }
+  if (v.dataset.src !== url) {
+    v.dataset.src = url;
+    // With a still to show, nothing is downloaded until it's played.
+    v.preload = it.poster ? 'none' : 'metadata';
+    v.src = url;
   }
-  const url = imageUrl(it);
-  if (v.dataset.src === url) return;
-  v.dataset.src = url;
-  const box = v.closest('.vid');
-  box.classList.remove('broken', 'started');
   box._showTime();
-  // With a still to show, nothing is downloaded until it's played.
-  v.preload = it.poster ? 'none' : 'metadata';
-  v.src = it.poster ? url : url + '#t=0.1';
 }
 
 // The server can't decode videos: the first browser to show one sends it a
-// still, used for previews and to let AI assistants see it.
-async function sendPoster(node, v) {
-  const it = items.get(node.dataset.id);
-  if (!it || it.poster || v._sent || !v.videoWidth) return;
-  v._sent = true;
-  const k = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
-  const c = document.createElement('canvas');
-  c.width = Math.round(v.videoWidth * k);
-  c.height = Math.round(v.videoHeight * k);
-  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-  const jpeg = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.86));
-  if (jpeg) request('POST', `/api/items/${encodeURIComponent(it.id)}/poster`, jpeg).catch(() => { v._sent = false; });
+// still, used on the board, for previews, and to let AI assistants see it.
+// One at a time, with a player of its own.
+const stills = new Map();   // url of a video without a still -> its item's id
+let stillNow = false;
+function makeStill(it) {
+  const url = imageUrl(it);
+  if (stills.has(url)) return;
+  stills.set(url, it.id);
+  if (!stillNow) nextStill();
+}
+async function nextStill() {
+  stillNow = true;
+  const v = el('video');
+  v.muted = true;
+  v.playsInline = true;
+  for (const [url, id] of stills) {   // (goes on with those added meanwhile)
+    const it = items.get(id);
+    if (!it || it.poster || imageUrl(it) !== url) { stills.delete(url); continue; }
+    try {
+      await new Promise((ok, no) => {
+        v.onseeked = ok;
+        v.onerror = () => no(new Error('broken'));
+        v.onloadeddata = () => { v.currentTime = Math.min(0.1, (v.duration || 1) / 2); };
+        setTimeout(no, 20000);
+        v.preload = 'auto';
+        v.src = url;
+      });
+      const k = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(v.videoWidth * k);
+      c.height = Math.round(v.videoHeight * k);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      const jpeg = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.86));
+      if (jpeg) await request('POST', `/api/items/${encodeURIComponent(id)}/poster`, jpeg);
+    } catch (err) {   // (not tried again until the page is reloaded)
+      if (err?.message === 'broken') nodes.get(id)?.querySelector('.vid')?.classList.add('broken');
+    }
+  }
+  v.onerror = v.onseeked = v.onloadeddata = null;
+  v.removeAttribute('src');
+  v.load();
+  stillNow = false;
 }
 
 hooks.itemTools.push((inner, item) => {

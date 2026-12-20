@@ -14,7 +14,7 @@ use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{LazyLock, atomic::{AtomicU64, Ordering}},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -315,9 +315,16 @@ impl Item {
     }
 }
 
+/// The one of `others` that was there first, if that was before `item`.
+pub fn oldest<'a>(item: &Item, others: &[&'a Item]) -> Option<&'a Item> {
+    let age = |i: &Item| (i.id.len(), i.id.clone());
+    others.iter().copied().min_by_key(|i| age(i)).filter(|i| age(i) < age(item))
+}
+
 /// Changes every time any board is modified, opened or closed, so clients can
 /// cheaply tell whether they need to reload.
-static REV: AtomicU64 = AtomicU64::new(1);
+/// Starts at the time (in ms), so it's higher than any from before the app was restarted.
+static REV: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(now().max(1) * 1000));
 
 pub fn rev() -> u64 {
     REV.load(Ordering::Relaxed)
@@ -797,8 +804,7 @@ impl Board {
     /// The original is simply the one that was there first (ids grow with
     /// time), so if it's deleted, the oldest reference takes over.
     pub fn original<'a>(&'a self, item: &'a Item) -> Option<&'a Item> {
-        let age = |i: &Item| (i.id.len(), i.id.clone());
-        self.others(item).min_by_key(|i| age(i)).filter(|i| age(i) < age(item))
+        oldest(item, &self.others(item).collect::<Vec<_>>())
     }
 
     /// Give an item's other places everything that isn't about the place itself.

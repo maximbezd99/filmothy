@@ -379,8 +379,10 @@ for (const b of document.querySelectorAll('.info-btn')) b.onclick = connectModal
 // ---------- board state ----------
 
 let board = null;            // { path, name, items }
-const items = new Map();     // id -> item
-const nodes = new Map();     // id -> element
+const all = new Map();       // id -> item, on every page
+let boardRev = 0;            // the revision `all` is at
+const items = new Map();     // id -> item, on the current page
+const nodes = new Map();     // id -> element, only for the items near the screen (see "what's drawn")
 const view = { x: 0, y: 0, s: ZOOM_DEFAULT };
 let selectedId = null;
 let editing = null;          // element being edited
@@ -448,19 +450,22 @@ function pickPage(b) {
 async function showPage(id) {
   if (!board || id === currentPage) return;
   try {
-    const b = await api('GET', '/api/board');
-    if (!b.pages.some((p) => p.id === id)) return;
+    // (every page's items are here already, and kept up to date)
+    const known = () => board.pages.some((p) => p.id === id);
+    if (!known() && (!await catchUp() || !known())) return;
     saveViewNow();
     currentPage = id;
     try { localStorage.setItem(pageKey(), id); } catch {}
-    board.pages = b.pages;
-    board.tags = b.tags;
-    renderPage(b);
+    renderPage();
     for (const f of hooks.pageShown) f(board);
   } catch (err) { toast(err.message); }
 }
 
 function showBoard(b) {
+  all.clear();
+  for (const it of b.items) all.set(it.id, it);
+  boardRev = b.rev;
+  delete b.items;   // (from here on, they're in `all`)
   board = b;
   currentPage = null;
   currentPage = pickPage(b);
@@ -470,22 +475,26 @@ function showBoard(b) {
   $('#board-name').textContent = b.name;
   $('#board-name').title = pretty(b.path);
   document.title = b.name;
-  renderPage(b);
+  renderPage();
   for (const f of hooks.boardShown) f(b);
 }
 
-// Draw the current page's items from a fresh copy of the board.
-function renderPage(b) {
+// Every item of the board, for lists that go beyond the current page.
+async function wholeBoard() {
+  await catchUp();
+  return { pages: board.pages, items: [...all.values()] };
+}
+
+// Show the current page's items.
+function renderPage() {
   items.clear();
-  nodes.clear();
+  resetDrawn();
   world.replaceChildren();
-  boundsChanged();
   selectedId = null;
   lastPointer = null;
   showLinkInput(false);
   closeGen();
-  board.jobs = b.jobs || [];
-  for (const it of b.items) upsert(it);
+  for (const it of all.values()) if (onPage(it)) { items.set(it.id, it); place(it); }
   renderJobs();
   updateEmpty();
   undoLog.clear();
@@ -608,76 +617,239 @@ function maxZ() {
 }
 
 function updateEmpty() {
-  $('#empty-hint').hidden = world.children.length > 0;
+  $('#empty-hint').hidden = items.size > 0 || world.children.length > 0;
 }
 
 // ---------- rendering items ----------
 
+// An item is new or has changed: show it, if it's on this page and near the screen.
 function upsert(it) {
+  all.set(it.id, it);
   // Not on the page being shown (e.g. moved to another page): take it off screen.
   if (!onPage(it)) {
-    if (nodes.has(it.id)) removeNode(it.id);
+    if (items.has(it.id)) removeNode(it.id);
     return null;
   }
   items.set(it.id, it);
-  let node = nodes.get(it.id);
-  // Unchanged since it was last drawn: leave the page alone. Every refresh
-  // from the server passes every item through here, and rewriting identical
-  // text still makes the browser lay out and redraw it.
-  // (Tags are included: renaming or recolouring one changes how items look.)
-  const sig = JSON.stringify(it) + '|' + (it.id === selectedId) + '|' + JSON.stringify(board?.tags || null);
-  if (node && node._sig === sig) return node;
-  boundsChanged();
-  if (!node) {
-    node = buildNode(it);
-    nodes.set(it.id, node);
-    world.append(node);
-  }
+  place(it);
+  const node = nodes.get(it.id);
+  if (!node) return it.id === selectedId || inside(boxes.get(it.id), drawnArea) ? drawItem(it.id) : null;
+  paint(node, it);
+  return node;
+}
+
+// Make an item's element look like the item.
+function paint(node, it) {
+  // Unchanged since it was last drawn: leave the page alone. Rewriting
+  // identical text still makes the browser lay out and redraw it.
+  const sig = JSON.stringify(it) + (it.id === selectedId);
+  if (node._sig === sig) return;
   node._sig = sig;
   node.style.left = it.x + 'px';
   node.style.top = it.y + 'px';
   node.style.width = it.w + 'px';
   node.style.zIndex = it.z || 0;
-  if (it.kind === 'image') {
-    const img = node.querySelector('img');
-    // Reserve the right height before the image has loaded.
-    img.style.aspectRatio = it.iw && it.ih ? `${it.iw} / ${it.ih}` : '';
-    sizeImage(node, it);
-    const cap = node.querySelector('.caption');
-    if (cap !== editing && cap.textContent !== (it.caption || '')) cap.textContent = it.caption || '';
-  } else if (it.kind === 'video') {
-    updateVideo(node, it);
-    const cap = node.querySelector('.caption');
-    if (cap !== editing && cap.textContent !== (it.caption || '')) cap.textContent = it.caption || '';
-  } else {
+  if (it.kind === 'text') {
     const t = node.querySelector('.text');
     if (t !== editing && t.textContent !== (it.text || '')) t.textContent = it.text || '';
     t.style.fontSize = (it.font || 28) + 'px';
+  } else {
+    if (it.kind === 'image') {
+      // Reserve the right height before the image has loaded.
+      node.querySelector('img').style.aspectRatio = it.iw && it.ih ? `${it.iw} / ${it.ih}` : '';
+      sizeImage(node, it);
+    } else updateVideo(node, it);
+    const cap = node.querySelector('.caption');
+    if (cap !== editing && cap.textContent !== (it.caption || '')) cap.textContent = it.caption || '';
   }
   node.classList.toggle('selected', it.id === selectedId);
-  if (it.id === selectedId) queueToolsFit();
+  if (it.id === selectedId) { equip(node, it); queueToolsFit(); }
   for (const f of hooks.itemRender) f(node, it);
   // Being edited: some of it wasn't written, so draw it again next time.
   if (editing && node.contains(editing)) node._sig = null;
+}
+
+// ---------- what's drawn ----------
+// A page can have any number of items, but only those near the screen are in
+// the document: the browser's work for every movement grows with what's in
+// there. `boxes` knows where every item is without asking the browser, and a
+// coarse grid of cells finds the ones in an area without going through all.
+
+const boxes = new Map();      // id -> { x0, y0, x1, y1, cells }
+const cells = new Map();      // "column,row" -> ids of the items that touch it
+const CELL = 1600;
+const measured = new Map();   // id -> { h, w, font, text }: heights as last seen drawn
+const order = new Map();      // id -> its place among items that lie equally high
+let orderNext = 0;
+let drawnArea = null;         // the part of the board that's drawn (a box)
+let toDraw = [];              // items in it that aren't on screen yet: drawn in spare moments
+const spare = new Map();      // id -> element of an item that was drawn recently
+const SPARES = 250;
+
+function resetDrawn() {
+  for (const id of [...nodes.keys()]) undraw(id);
+  for (const m of [boxes, cells, measured, order, spare]) m.clear();
+  drawnArea = null;
+  toDraw = [];
+  boundsChanged();
+}
+
+// How many lines text takes, roughly.
+const linesOf = (text, font, w) => text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length * font * 0.5 / w)), 0);
+
+const words = (it) => (it.kind === 'text' ? it.text : it.caption) || '';
+
+// An item's height: as it was when last drawn, or else a good guess.
+function heightOf(it) {
+  const m = measured.get(it.id);
+  if (m && m.w === it.w && m.font === it.font && m.text === words(it)) return m.h;
+  if (it.kind === 'text') { const f = it.font || 28; return linesOf(words(it), f, it.w) * f * 1.2 + 4; }
+  return pictureHeight(it) + (it.caption ? 10 + linesOf(it.caption, 13, it.w) * 18.85 : 0);
+}
+const pictureHeight = (it) => (it.iw && it.ih ? (it.w * it.ih) / it.iw : it.w);
+
+// Note where an item is (call it whenever that changes).
+function place(it) {
+  if (!order.has(it.id)) order.set(it.id, orderNext++);
+  const old = boxes.get(it.id);
+  const b = { x0: it.x, y0: it.y, x1: it.x + it.w, y1: it.y + heightOf(it) };
+  if (old && old.x0 === b.x0 && old.y0 === b.y0 && old.x1 === b.x1 && old.y1 === b.y1) return;
+  boundsChanged();
+  b.cells = cellsOf(b);
+  if (old && old.cells.join() !== b.cells.join()) forgetCells(it.id, old);
+  for (const c of b.cells) {
+    if (!cells.has(c)) cells.set(c, new Set());
+    cells.get(c).add(it.id);
+  }
+  boxes.set(it.id, b);
+}
+function cellsOf(b) {
+  const out = [], at = (v) => Math.floor(v / CELL);
+  for (let i = at(b.x0); i <= at(b.x1); i++) for (let j = at(b.y0); j <= at(b.y1); j++) out.push(i + ',' + j);
+  return out;
+}
+function forgetCells(id, b) {
+  for (const c of b.cells) {
+    const ids = cells.get(c);
+    ids?.delete(id);
+    if (ids && !ids.size) cells.delete(c);
+  }
+}
+
+const inside = (b, area) => !!b && !!area && b.x1 > area.x0 && b.x0 < area.x1 && b.y1 > area.y0 && b.y0 < area.y1;
+
+// Drawn wherever they are: what the user is busy with.
+function keptDrawn() {
+  const full = document.fullscreenElement?.closest?.('.item')?.dataset.id;
+  return [selectedId, drag?.id, editing?.closest('.item')?.dataset.id, lbMenu?.itemId, full].filter((id) => id && items.has(id));
+}
+
+// Draw what's on and around the screen, and take out the rest. Does nothing
+// until the view gets near the edge of what's drawn.
+function draw(again) {
+  const { width, height } = vpRect;
+  if (!board || !width || !height) return;
+  const x0 = -view.x / view.s, y0 = -view.y / view.s;
+  const see = { x0, y0, x1: x0 + width / view.s, y1: y0 + height / view.s };
+  const a = drawnArea;
+  if (a && !again && see.x0 >= a.x0 && see.y0 >= a.y0 && see.x1 <= a.x1 && see.y1 <= a.y1
+    && a.x1 - a.x0 < (see.x1 - see.x0) * 4) {   // (zoomed in a lot: less is needed now)
+    // Moved faster than the rest could be drawn: what's on screen goes first.
+    if (toDraw.length) for (const id of toDraw) if (!nodes.has(id) && inside(boxes.get(id), see)) drawItem(id);
+    return;
+  }
+  const px = (see.x1 - see.x0) * 0.5, py = (see.y1 - see.y0) * 0.6;
+  drawnArea = { x0: see.x0 - px, y0: see.y0 - py, x1: see.x1 + px, y1: see.y1 + py };
+  const want = new Set(keptDrawn());
+  for (const c of cellsOf(drawnArea)) {
+    for (const id of cells.get(c) || []) if (inside(boxes.get(id), drawnArea)) want.add(id);
+  }
+  for (const id of [...nodes.keys()]) if (!want.has(id)) undraw(id);
+  const now = [];
+  toDraw = [];
+  for (const id of want) if (!nodes.has(id)) (inside(boxes.get(id), see) ? now : toDraw).push(id);
+  for (const id of now.sort((p, q) => order.get(p) - order.get(q))) drawItem(id);
+  if (toDraw.length) drawRest();
+}
+
+let drawingRest = false;
+function drawRest() {
+  if (drawingRest) return;
+  drawingRest = true;
+  requestAnimationFrame(() => {
+    drawingRest = false;
+    const t0 = performance.now();
+    while (toDraw.length && performance.now() - t0 < 5) {
+      const id = toDraw.pop();
+      if (items.has(id) && !nodes.has(id)) drawItem(id);
+    }
+    if (toDraw.length) drawRest();
+  });
+}
+
+function drawItem(id) {
+  const it = items.get(id), kept = spare.get(id);
+  const node = kept?._kind === it.kind ? kept : buildNode(it);
+  spare.delete(id);
+  nodes.set(id, node);
+  node._sig = null;
+  paint(node, it);
+  const img = kept && it.kind === 'image' && node.querySelector('img');
+  if (img && !img.naturalWidth) sizeImage(node, it, true);   // it hadn't loaded: start again
+  // Items that lie equally high cover each other in the order of the document.
+  const n = order.get(id);
+  node._order = n;
+  let next = world.lastElementChild, before = null;
+  while (next && !(next._order < n)) { before = next; next = next.previousElementSibling; }
+  world.insertBefore(node, before);
+  heights.observe(node);
   return node;
 }
+
+function undraw(id) {
+  const node = nodes.get(id);
+  heights.unobserve(node);
+  node.querySelector('video')?.pause();
+  node.remove();
+  nodes.delete(id);
+  // Kept for a while: coming back to it is then instant, and a video is still where it was.
+  spare.set(id, node);
+  if (spare.size > SPARES) spare.delete(spare.keys().next().value);
+}
+
+// The browser tells the height of what's drawn, whenever it changes.
+const heights = new ResizeObserver((seen) => {
+  for (const { target, contentRect } of seen) {
+    const it = items.get(target.dataset.id);
+    if (!it || !contentRect.height || nodes.get(it.id) !== target) continue;
+    measured.set(it.id, { h: contentRect.height, w: it.w, font: it.font, text: words(it) });
+    place(it);
+  }
+});
 
 function buildNode(it) {
   const node = el('div', 'item ' + it.kind);
   node.dataset.id = it.id;
+  node._kind = it.kind;
   if (it.kind === 'image') {
     const img = el('img');
     img.alt = '';
     img.draggable = false;
-    img.onload = () => { clearTimeout(img._watch); img.classList.add('loaded'); boundsChanged(); };
+    img.onload = () => { clearTimeout(img._watch); img.classList.add('loaded'); };
     img.onerror = () => retryImage(img);
     node.append(img, el('div', 'caption'));
   } else if (it.kind === 'video') {
-    node.append(buildVideo(node), el('div', 'caption'));
+    node.append(buildVideo(node, it), el('div', 'caption'));
   } else {
     node.append(el('div', 'text'));
   }
+  return node;
+}
 
+// What an item only needs once it's selected: its toolbar and handle.
+function equip(node, it) {
+  if (node.querySelector(':scope > .tools')) return;
+  node.querySelector('.vid')?._equip();
   const tools = el('div', 'tools');
   const inner = el('div', 'tools-inner');
   if (it.kind === 'text') {
@@ -696,7 +868,7 @@ function buildNode(it) {
   inner.append(del);
   tools.append(inner);
   node.append(tools, el('div', 'handle'));
-  return node;
+  for (const f of hooks.itemRender) f(node, it);
 }
 
 function toolBtn(html, title, fn) {
@@ -710,9 +882,15 @@ function toolBtn(html, title, fn) {
 }
 
 function select(id) {
-  if (selectedId) nodes.get(selectedId)?.classList.remove('selected');
-  selectedId = id;
-  if (id) nodes.get(id)?.classList.add('selected');
+  const old = selectedId && nodes.get(selectedId);
+  if (old) { old.classList.remove('selected'); old.style.removeProperty('--inv'); }
+  selectedId = items.has(id) ? id : null;
+  if (selectedId) {
+    const node = nodes.get(id) || drawItem(id);
+    equip(node, items.get(id));
+    node.classList.add('selected');
+    node.style.setProperty('--inv', 1 / view.s);
+  }
   queueToolsFit();
 }
 
@@ -740,11 +918,12 @@ function fitTools() {
   if (dx) tools.style.setProperty('--tdx', dx + 'px');
 }
 
+// Take an item off the page.
 function removeNode(id) {
   boundsChanged();
-  nodes.get(id)?.remove();
-  nodes.delete(id);
-  items.delete(id);
+  if (nodes.has(id)) undraw(id);
+  if (boxes.has(id)) forgetCells(id, boxes.get(id));
+  for (const m of [spare, boxes, measured, items]) m.delete(id);
   if (selectedId === id) selectedId = null;
   updateEmpty();
 }
@@ -804,14 +983,17 @@ function applyView() {
     zoomOut.disabled = view.s <= ZOOM_MIN + 1e-6;
   }
   // --inv keeps toolbars, outlines and tags the same size on screen. Changing it
-  // restyles those elements, so during a zoom do it a few times a second, not every frame.
-  if (1 / view.s !== shownInv && !invTimer) {
+  // restyles what's below, so during a zoom only the selected item follows; the
+  // rest does once it stops.
+  if (1 / view.s !== shownInv) {
+    if (selectedId) nodes.get(selectedId)?.style.setProperty('--inv', 1 / view.s);
+    clearTimeout(invTimer);
     invTimer = setTimeout(() => {
-      invTimer = 0;
       shownInv = 1 / view.s;
       world.style.setProperty('--inv', shownInv);
-    }, shownInv === null ? 0 : 90);
+    }, shownInv === null ? 0 : 160);
   }
+  draw();
   queueGrid();
   saveViewSoon();
   queueSizes();
@@ -936,14 +1118,11 @@ function viewCenter() {
 
 function contentBounds() {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const n of nodes.values()) {
-    // An image that hasn't loaded yet has no height; assume it's roughly square.
-    const img = n.querySelector('img');
-    const h = img && !img.complete ? Math.max(n.offsetHeight, n.offsetWidth) : n.offsetHeight;
-    x0 = Math.min(x0, n.offsetLeft);
-    y0 = Math.min(y0, n.offsetTop);
-    x1 = Math.max(x1, n.offsetLeft + n.offsetWidth);
-    y1 = Math.max(y1, n.offsetTop + h);
+  for (const b of boxes.values()) {
+    x0 = Math.min(x0, b.x0);
+    y0 = Math.min(y0, b.y0);
+    x1 = Math.max(x1, b.x1);
+    y1 = Math.max(y1, b.y1);
   }
   return isFinite(x0) ? { x0, y0, x1, y1 } : null;
 }
@@ -1096,7 +1275,7 @@ function drawGrid(now) {
   grid.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${k})`;
 }
 
-new ResizeObserver(() => { measureViewport(); drawGrid(); }).observe(viewport);
+new ResizeObserver(() => { measureViewport(); drawGrid(); draw(); }).observe(viewport);
 
 // ---------- pointer: pan, move, resize ----------
 
@@ -1114,7 +1293,7 @@ viewport.addEventListener('pointerdown', (e) => {
       // A second finger: pinch to zoom (and pan). Undo a move the first finger started.
       if (drag?.type === 'move' && drag.moved) {
         const it = items.get(drag.id), node = nodes.get(drag.id);
-        if (it && node) { it.x = drag.ox; it.y = drag.oy; node.style.left = it.x + 'px'; node.style.top = it.y + 'px'; }
+        if (it && node) { it.x = drag.ox; it.y = drag.oy; node.style.left = it.x + 'px'; node.style.top = it.y + 'px'; place(it); }
       }
       if (touches.size === 2) {
         cancelAnimationFrame(anim);
@@ -1147,7 +1326,9 @@ viewport.addEventListener('pointerdown', (e) => {
     if (!it) return;
     select(it.id);
     const top = maxZ();
-    const raised = (it.z || 0) < top || [...items.values()].filter((i) => i.z === top).length > 1;
+    let tops = 0;
+    for (const i of items.values()) if ((i.z || 0) === top) tops++;
+    const raised = (it.z || 0) < top || tops > 1;
     if (raised) { it.z = top + 1; node.style.zIndex = it.z; }
     drag = {
       type: e.target.classList.contains('handle') ? 'resize' : 'move',
@@ -1183,7 +1364,6 @@ viewport.addEventListener('pointermove', (e) => {
   }
   if (!drag.moved && Math.hypot(dx, dy) < 3) return;
   drag.moved = true;
-  boundsChanged();
   const it = items.get(drag.id), node = nodes.get(drag.id);
   if (!it || !node) return;
   if (drag.type === 'move') {
@@ -1195,6 +1375,7 @@ viewport.addEventListener('pointermove', (e) => {
     it.w = Math.round(Math.max(60, drag.ow + dx / view.s));
     node.style.width = it.w + 'px';
   }
+  place(it);
 });
 
 function endDrag() {
@@ -1255,7 +1436,8 @@ function doubleAt(target, clientX, clientY) {
 }
 viewport.addEventListener('dblclick', (e) => {
   if (performance.now() - lastTouchDouble < 600) return;   // already handled as a double-tap
-  doubleAt(e.target, e.clientX, e.clientY);
+  // (the target is the viewport, which took the pointer when it was pressed)
+  doubleAt(document.elementFromPoint(e.clientX, e.clientY) || e.target, e.clientX, e.clientY);
 });
 
 async function save(id, patch) {
@@ -1309,6 +1491,7 @@ function recordPatch(id, label, before, after) {
 // Remove an item (its file goes to the board's .trash). Returns what's needed to restore it.
 async function removeItem(id) {
   const gone = await api('DELETE', '/api/items/' + encodeURIComponent(id));
+  all.delete(id);
   removeNode(id);
   return gone;   // { item, trashed }
 }
@@ -2043,6 +2226,7 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'Enter' && selectedId) {
     e.preventDefault();
     const it = items.get(selectedId);
+    if (!nodes.has(selectedId)) drawItem(selectedId);
     startEdit(nodes.get(selectedId).querySelector(it.kind === 'text' ? '.text' : '.caption'), it.id);
   }
 });
@@ -2088,10 +2272,26 @@ async function applySync(r) {
     showHome();
     return;
   }
-  const b = await api('GET', '/api/board');
+  if (!board) {
+    const b = await api('GET', '/api/board');
+    lastRev = b.rev;
+    return showBoard(b);
+  }
+  await catchUp();
+}
+
+// Get what changed since what we have, and show it. False if another board turned out to be open.
+async function catchUp() {
+  const b = await api('GET', '/api/board?since=' + boardRev);
+  if (board.path !== b.path) {
+    lastRev = b.rev;
+    showBoard(b.removed ? await api('GET', '/api/board') : b);
+    return false;
+  }
+  if (b.rev < boardRev) return true;   // overtaken by a later one
   lastRev = b.rev;
-  if (!board || board.path !== b.path) showBoard(b);
-  else reconcile(b);
+  reconcile(b);
+  return true;
 }
 
 // The app was updated while this page was open: load the new UI, as soon as
@@ -2134,21 +2334,43 @@ function reconcile(b) {
   board.pages = b.pages;
   board.jobs = b.jobs || [];
   $('#board-name').textContent = b.name;
-  // The page we're on was deleted (e.g. by an assistant): go to the first one.
-  if (!b.pages.some((p) => p.id === currentPage)) {
-    currentPage = pickPage(b);
-    renderPage(b);
-    for (const f of hooks.pageShown) f(board);
-    for (const f of hooks.boardShown) f(b);
-    return;
-  }
   const busy = busyIds();
-  const keep = new Set(b.items.filter(onPage).map((i) => i.id));
-  for (const id of [...items.keys()]) if (!keep.has(id) && !busy.has(id)) removeNode(id);
-  for (const it of b.items) if (!busy.has(it.id)) upsert(it);
-  renderJobs();
-  updateEmpty();
-  for (const f of hooks.boardShown) f(b);
+  let gone = b.removed;
+  if (!gone) {   // all of it, not just what changed
+    const now = new Set(b.items.map((i) => i.id));
+    gone = [...all.keys()].filter((id) => !now.has(id));
+  }
+  const left = [...gone, ...b.items.map((i) => i.id)].filter((id) => busy.has(id));
+  for (const id of gone) {
+    if (busy.has(id)) continue;
+    all.delete(id);
+    if (items.has(id)) removeNode(id);
+  }
+  // The page we're on was deleted (e.g. by an assistant): go to the first one.
+  const pageGone = !b.pages.some((p) => p.id === currentPage);
+  for (const it of b.items) if (!busy.has(it.id)) { if (pageGone) all.set(it.id, it); else upsert(it); }
+  // Changes to what the user is busy with are asked for again when that's done.
+  if (left.length) afterBusy(left); else boardRev = b.rev;
+  if (pageGone) {
+    currentPage = pickPage(b);
+    renderPage();
+    for (const f of hooks.pageShown) f(board);
+  } else {
+    renderJobs();
+    updateEmpty();
+  }
+  for (const f of hooks.boardShown) f(board);
+}
+
+let busyTimer = 0;
+function afterBusy(ids) {
+  clearInterval(busyTimer);
+  busyTimer = setInterval(() => {
+    const busy = busyIds();
+    if (board && ids.some((id) => busy.has(id))) return;
+    clearInterval(busyTimer);
+    if (board) catchUp().catch(() => {});
+  }, 250);
 }
 
 

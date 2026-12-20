@@ -12,7 +12,12 @@ use axum::{
 use serde::Serialize;
 use utoipa::ToSchema;
 use serde_json::{Value, json};
-use std::{fs, path::{Path, PathBuf}, sync::Arc};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock},
+};
 use tokio::sync::Mutex;
 
 pub const MAX_UPLOAD: usize = 200 * 1024 * 1024;
@@ -120,7 +125,12 @@ pub struct BoardOut {
     pub name: String,
     /// Changes whenever anything changes; compare with `/api/sync`.
     pub rev: u64,
+    /// Every item, or with `?since=` only the new and changed ones.
     pub items: Vec<ItemOut>,
+    /// Only in answer to `?since=`: the ids of items that are gone. Without
+    /// this, `items` is the whole board.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed: Option<Vec<String>>,
     /// Tags defined on this board.
     pub tags: Vec<Tag>,
     /// The board's pages, in order (at least one). Each item has a `page` id.
@@ -216,6 +226,11 @@ pub struct ErrorOut {
 }
 
 pub fn item_out(s: &AppState, b: &Board, item: &Item) -> ItemOut {
+    item_among(s, b, item, b.others(item).collect())
+}
+
+/// `others`: the same thing's other places, if the caller already knows them.
+fn item_among(s: &AppState, b: &Board, item: &Item, others: Vec<&Item>) -> ItemOut {
     let text = (item.kind == Kind::Text).then(|| b.read_text(item));
     let _ = s;
     // Relative, so it works however the app is reached (localhost, Tailscale, …).
@@ -227,8 +242,8 @@ pub fn item_out(s: &AppState, b: &Board, item: &Item) -> ItemOut {
         }
     }
     let placement = |i: &Item| Placement { page: i.page.clone(), id: i.id.clone() };
-    let also_on = b.others(item).map(placement).collect();
-    let original = b.original(item).map(placement);
+    let original = board::oldest(item, &others).map(placement);
+    let also_on = others.into_iter().map(placement).collect();
     ItemOut { item: item.clone(), h: item.height(), text, url, generated: false, also_on, original }
 }
 
@@ -253,16 +268,86 @@ pub fn slim_board(mut v: Value) -> Value {
     v
 }
 
+/// What's known about when each item of the open board last changed, so that
+/// pages showing it can be sent just the changes. Filled in by comparing the
+/// items with how they were, so it notices every change, wherever it came from.
+#[derive(Default)]
+struct Changes {
+    path: String,
+    /// Changes before this revision aren't known.
+    from: u64,
+    /// Item id -> (hash of what's sent, the revision it was noticed at).
+    items: HashMap<String, (u64, u64)>,
+    /// Items that are gone, and since which revision.
+    removed: Vec<(String, u64)>,
+}
+
+static CHANGES: LazyLock<std::sync::Mutex<Changes>> = LazyLock::new(Default::default);
+
+impl Changes {
+    fn note(&mut self, board: &Value) {
+        let (path, rev) = (board["path"].as_str().unwrap_or_default(), board["rev"].as_u64().unwrap_or(0));
+        if self.path != path {
+            *self = Changes { path: path.into(), from: rev, ..Default::default() };
+        }
+        let mut before = std::mem::take(&mut self.items);
+        for it in board["items"].as_array().into_iter().flatten() {
+            let id = it["id"].as_str().unwrap_or_default();
+            let hash = crate::thumbs::hash_bytes(it.to_string().as_bytes());
+            let seen = match before.remove(id) {
+                Some((h, at)) if h == hash => at,
+                _ => rev,
+            };
+            self.items.insert(id.into(), (hash, seen));
+        }
+        self.removed.retain(|(id, _)| !self.items.contains_key(id));
+        self.removed.extend(before.into_keys().map(|id| (id, rev)));
+        if self.removed.len() > 5000 {
+            (self.from, self.removed) = (rev, vec![]);
+        }
+    }
+
+    /// Leave only what changed after revision `since`, if that's known.
+    fn trim(&self, board: &mut Value, since: u64) {
+        if since < self.from || since > board["rev"].as_u64().unwrap_or(0) {
+            return;
+        }
+        if let Some(items) = board["items"].as_array_mut() {
+            items.retain(|i| i["id"].as_str().and_then(|id| self.items.get(id)).is_none_or(|(_, at)| *at > since));
+        }
+        board["removed"] = json!(self.removed.iter().filter(|(_, at)| *at > since).map(|(id, _)| id).collect::<Vec<_>>());
+    }
+}
+
+/// The board for the web page: slim, and only what changed after `since` if
+/// that's given (and known; otherwise all of it).
+pub fn page_view(s: &AppState, b: &Board, since: Option<u64>) -> Value {
+    let mut v = slim_board(board_view(s, b));
+    let mut changes = CHANGES.lock().unwrap();
+    changes.note(&v);
+    if let Some(since) = since {
+        changes.trim(&mut v, since);
+    }
+    v
+}
+
 pub fn item_view(s: &AppState, b: &Board, item: &Item) -> Value {
     serde_json::to_value(item_out(s, b, item)).unwrap()
 }
 
 pub fn board_view(s: &AppState, b: &Board) -> Value {
+    // The places of each thing, looked up once: asking the board for every item would take items² steps.
+    let mut places: HashMap<&str, Vec<&Item>> = HashMap::new();
+    for i in &b.index.items {
+        places.entry(&i.file).or_default().push(i);
+    }
+    let others = |item: &Item| places[item.file.as_str()].iter().copied().filter(|i| i.id != item.id).collect();
     let out = BoardOut {
         path: display_path(&b.root),
         name: b.name(),
         rev: board::rev(),
-        items: b.index.items.iter().map(|i| item_out(s, b, i)).collect(),
+        items: b.index.items.iter().map(|i| item_among(s, b, i, others(i))).collect(),
+        removed: None,
         tags: b.index.tags.clone(),
         pages: b.index.pages.clone(),
         jobs: b.index.generations.iter().filter(|g| g.job.is_some()).map(|g| JobOut { generation: g.clone(), progress: crate::video::progress(&g.id) }).collect(),
@@ -371,6 +456,11 @@ pub async fn current(s: &AppState) -> OpResult {
     Ok(board_view(s, b))
 }
 
+pub async fn current_for_page(s: &AppState, since: Option<u64>) -> OpResult {
+    let app = s.app.lock().await;
+    Ok(page_view(s, app.board.as_ref().ok_or_else(no_board)?, since))
+}
+
 /// Open the board called `name`.
 pub async fn open(s: &Shared, name: &str) -> OpResult {
     let dir = board_dir(name)?;
@@ -378,9 +468,9 @@ pub async fn open(s: &Shared, name: &str) -> OpResult {
     let mut app = s.app.lock().await;
     app.config.touch(&name_of(&board.root));
     crate::video::resume(s, &board);
+    board::bump_rev();
     let view = board_view(s, &board);
     app.board = Some(board);
-    board::bump_rev();
     Ok(view)
 }
 
@@ -777,4 +867,30 @@ fn rescan_due() -> bool {
     }
     *last = Some(now);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_changed() {
+        let board = |rev: u64, items: &[(&str, i64)]| json!({
+            "path": "p", "rev": rev, "items": items.iter().map(|(id, x)| json!({ "id": id, "x": x })).collect::<Vec<_>>(),
+        });
+        let mut c = Changes::default();
+        let mut ask = |rev, items: &[(&str, i64)], since| {
+            let mut b = board(rev, items);
+            c.note(&b);
+            c.trim(&mut b, since);
+            let ids: Vec<String> = b["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().into()).collect();
+            (ids.join(","), b["removed"].as_array().map(|r| r.len()))
+        };
+        assert_eq!(ask(10, &[("a", 1), ("b", 1)], 9), ("a,b".into(), None));          // too old to know
+        assert_eq!(ask(10, &[("a", 1), ("b", 1)], 10), ("".into(), Some(0)));
+        assert_eq!(ask(12, &[("a", 1), ("b", 2), ("c", 1)], 10), ("b,c".into(), Some(0)));
+        assert_eq!(ask(13, &[("b", 2), ("c", 1)], 12), ("".into(), Some(1)));
+        assert_eq!(ask(14, &[("a", 1), ("b", 2), ("c", 1)], 10), ("a,b,c".into(), Some(0)));   // a is back
+        assert_eq!(ask(14, &[("a", 1), ("b", 2), ("c", 1)], 99), ("a,b,c".into(), None));     // from the future
+    }
 }

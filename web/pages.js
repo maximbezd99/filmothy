@@ -151,7 +151,6 @@ function pageMenu(anchor) {
       focus?.();
       lbPlaceLeft();
     };
-    loadCounts().then(() => { if (lbMenu === m && !renaming && !adding) m.refresh(); });
     m.refresh();
   });
   lbPlaceLeft();
@@ -166,16 +165,7 @@ function lbPlaceLeft() {
   lbMenu.root.style.top = r.bottom + 10 + 'px';
 }
 
-// Item counts per page (the browser only holds the current page's items).
-let counts = {};
-const pageCount = (id) => (id === currentPage ? items.size : counts[id]);
-async function loadCounts() {
-  try {
-    const b = await api('GET', '/api/board');
-    counts = {};
-    for (const it of b.items) counts[it.page] = (counts[it.page] || 0) + 1;
-  } catch {}
-}
+const pageCount = (id) => { let n = 0; for (const it of all.values()) if (it.page === id) n++; return n; };
 
 // ---------- moving an item to another page ----------
 // A reference isn't moved: its button goes to the original instead.
@@ -253,7 +243,7 @@ $('#add-ref').insertAdjacentHTML('afterbegin', icon('pages', 18));
 
 $('#add-ref').onclick = async () => {
   let b;
-  try { b = await api('GET', '/api/board'); } catch (err) { return toast(err.message); }
+  try { b = await wholeBoard(); } catch (err) { return toast(err.message); }
   const here = currentPage, at = viewCenter();
   const onHere = (it) => it.page === here || (it.also_on || []).some((p) => p.page === here);
   const from = b.pages.filter((p) => p.id !== here)

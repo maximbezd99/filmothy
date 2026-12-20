@@ -24,7 +24,7 @@ type ApiResult<T = Json<Value>> = Result<T, ApiError>;
 pub async fn state(State(s): State<Shared>) -> ApiResult {
     let app = s.app.lock().await;
     Ok(Json(json!({
-        "board": app.board.as_ref().map(|b| ops::slim_board(ops::board_view(&s, b))),
+        "board": app.board.as_ref().map(|b| ops::page_view(&s, b, None)),
         "boards": ops::boards_view(&app),
         "home": dirs::home_dir().map(|h| display_path(&h)),
         "library": display_path(crate::config::library()),
@@ -43,14 +43,23 @@ pub async fn boards(State(s): State<Shared>) -> ApiResult<Json<Vec<BoardSummary>
 
 /// Get the open board
 ///
-/// The board that's open in the app, with all of its items.
-#[utoipa::path(get, path = "/api/board", tag = "boards",
+/// The board that's open in the app, with all of its items. To keep up with
+/// it, pass the `rev` you have as `since`: if that's recent enough, `items` has
+/// only the new and changed items, and `removed` the ids of those that are gone.
+#[utoipa::path(get, path = "/api/board", tag = "boards", params(BoardQuery),
     responses(
         (status = 200, description = "The open board", body = BoardOut),
         (status = 409, description = "No board is open", body = ErrorOut),
     ))]
-pub async fn current_board(State(s): State<Shared>) -> ApiResult {
-    Ok(Json(ops::slim_board(ops::current(&s).await?)))
+pub async fn current_board(State(s): State<Shared>, Query(q): Query<BoardQuery>) -> ApiResult {
+    Ok(Json(ops::current_for_page(&s, q.since).await?))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct BoardQuery {
+    /// The `rev` of the board you already have: get only what changed after it.
+    since: Option<u64>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -128,7 +137,7 @@ pub struct SyncQuery {
 /// Check for changes
 ///
 /// Picks up files added to or removed from the board folder, and returns the
-/// current revision. Reload `/api/board` when `rev` changes. Pass `wait` with
+/// current revision. When `rev` changes, get what changed with `/api/board?since=`. Pass `wait` with
 /// the last revision you saw to be told about the next change right away
 /// (long polling).
 #[utoipa::path(post, path = "/api/sync", tag = "boards", params(SyncQuery),

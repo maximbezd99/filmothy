@@ -64,13 +64,10 @@ async function copyText(text) {
 // ---------- moving the view to an item ----------
 
 function focusItem(id) {
-  const node = nodes.get(id);
-  if (!node) return false;
+  if (!items.has(id)) return false;
   select(id);
-  const b = {
-    x0: node.offsetLeft, y0: node.offsetTop,
-    x1: node.offsetLeft + node.offsetWidth, y1: node.offsetTop + Math.max(node.offsetHeight, 1),
-  };
+  // (drawn now, if it wasn't: its real height is known)
+  const { x0, y0, x1 } = boxes.get(id), b = { x0, y0, x1, y1: y0 + Math.max(nodes.get(id).offsetHeight, 1) };
   const W = viewport.clientWidth, H = viewport.clientHeight;
   // Show the whole image with room around it, never closer than 100%.
   const fitS = Math.min((W * 0.6) / (b.x1 - b.x0 || 1), (H * 0.6) / (b.y1 - b.y0 || 1));
@@ -83,9 +80,9 @@ function focusItem(id) {
 
 // Board point to the right of an item, for a new image next to it.
 function besideItem(id) {
-  const it = items.get(id), node = nodes.get(id);
-  if (!it || !node) return null;
-  const h = node.querySelector('img, video')?.offsetHeight || node.offsetHeight || it.w;
+  const it = items.get(id);
+  if (!it) return null;
+  const h = it.kind === 'text' ? heightOf(it) : pictureHeight(it);
   return { x: it.x + it.w + 40 + 160, y: it.y + h / 2 };
 }
 
@@ -171,7 +168,7 @@ function renderSummary(summary, d) {
 
 function genRow(g, close) {
   const failed = genFailed(g), running = g.status === 'running', video = g.media === 'video';
-  const live = !failed && g.on_board && g.item && nodes.has(g.item);
+  const live = !failed && g.on_board && g.item && items.has(g.item);
   const row = el('div', 'gen-row-item' + (live ? ' live' : '') + (failed ? ' failed' : ''));
 
   const thumb = el('div', 'gen-thumb');

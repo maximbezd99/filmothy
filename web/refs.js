@@ -226,7 +226,7 @@ $('#gen-prompt').addEventListener('paste', (e) => {
 
 async function pickFromBoard(role = 'ref') {
   let b;
-  try { b = await api('GET', '/api/board'); } catch (err) { return toast(err.message); }
+  try { b = await wholeBoard(); } catch (err) { return toast(err.message); }
   const byId = new Map(b.items.map((i) => [i.id, i]));
   // In order: the order is what the model gets.
   const chosen = withRole(role).filter((r) => byId.has(r.item)).map((r) => r.item);
@@ -342,7 +342,7 @@ async function renderAt() {
   if (!atMenu) {
     const root = el('div', 'menu at-menu');
     root.onpointerdown = (e) => e.preventDefault();   // keep typing in the description
-    atMenu = { root, board: api('GET', '/api/board').catch(() => null), cells: [], at: 0 };
+    atMenu = { root, board: wholeBoard().catch(() => null), cells: [], at: 0 };
     $('#gen').append(root);
     $('#gen-menu').hidden = true;
   }
@@ -481,7 +481,7 @@ async function remake(g) {
   const refs = [];
   if (list.length) {
     let b;
-    try { b = await api('GET', '/api/board'); } catch (err) { toast(err.message); throw err; }
+    try { b = await wholeBoard(); } catch (err) { toast(err.message); throw err; }
     const on = new Map(b.items.map((i) => [i.id, i]));
     const names = [null];   // old number -> new number (0: gone)
     let n = 0;
@@ -525,8 +525,8 @@ function refsSection(g, close) {
       if (r.item) {
         // it may be on another page
         try {
-          const all = (await api('GET', '/api/board')).items.filter((i) => sameImage(i).includes(r.item));
-          const it = all.find((i) => i.page === currentPage) || all[0];   // (here, if it's here too)
+          const places = (await wholeBoard()).items.filter((i) => sameImage(i).includes(r.item));
+          const it = places.find((i) => i.page === currentPage) || places[0];   // (here, if it's here too)
           if (!it) return toast('That image is no longer on the board');
           close();
           if (it.page !== currentPage) await showPage(it.page);
