@@ -53,6 +53,7 @@ const UI: &[(&str, &str, &str)] = &[
     ("/video.js", JS, include_str!("../web/video.js")),
     ("/connect.js", JS, include_str!("../web/connect.js")),
     ("/zones.js", JS, include_str!("../web/zones.js")),
+    ("/scene.js", JS, include_str!("../web/scene.js")),
     ("/zones.css", CSS, include_str!("../web/zones.css")),
     ("/video.css", CSS, include_str!("../web/video.css")),
 ];

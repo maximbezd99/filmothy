@@ -1,7 +1,7 @@
 :root {
   --bg: #f5f3ef;
   --surface: #ffffff;
-  --float: rgba(255, 255, 255, 0.82);
+  --float: #ffffff;   /* solid: a blur behind it would be redone for every frame the board moves */
   --ink: #23211e;
   --ink-2: #5d5953;
   --muted: #9a958c;
@@ -27,7 +27,7 @@
   :root {
     --bg: #1a1918;
     --surface: #252422;
-    --float: rgba(42, 40, 38, 0.82);
+    --float: #2a2826;
     --ink: #eeebe6;
     --ink-2: #bdb8b0;
     --muted: #8a857d;
@@ -140,7 +140,6 @@ input { font: inherit; color: inherit; }
   display: flex; align-items: center; justify-content: center;
   border: 0; border-radius: 999px;
   background: var(--float); color: var(--ink-2);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
 }
 .card:hover .card-acts, .card-acts:focus-within { opacity: 1; }
 .card-act:hover { color: var(--ink); }
@@ -208,16 +207,29 @@ input { font: inherit; color: inherit; }
 #viewport.panning { cursor: grabbing; }
 #viewport.space { cursor: grab; }
 #viewport.space .item { cursor: grab; }
-#grid { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; transform-origin: 0 0; }
+#grid { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; --inv: 1; }
-/* While panning/zooming, move the board as one ready-drawn layer (redrawn sharp when it stops). */
+/* While the board moves, the graphics card draws it (see scene.js), except what's in use. */
+#board-gl { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
+#world.asleep { visibility: hidden; }
+/* With nothing in use the browser skips it as a whole, instead of restyling every part of every item. */
+@supports (content-visibility: hidden) {
+  #world.asleep:not(.partly) { visibility: visible; content-visibility: hidden; }
+}
+#world.covered .item.image img { transition: none; }   /* (no fading in: it's been there all along) */
+#world.asleep > .stays { visibility: visible; }
+#world.asleep > :not(.item) { visibility: visible; }
+/* While panning/zooming, move the board as one ready-drawn layer (see `slides` in app.js). */
 #world.moving { will-change: transform; }
+@media (pointer: coarse) { #world { will-change: transform; } }
 
+/* Layers of their own, always: else Safari makes and drops them as something under
+   them fades in (tags, a video's controls), and they flicker. */
+.float, .gen { will-change: transform; }
 .float {
   position: absolute; z-index: 20;
   display: flex; align-items: center;
   background: var(--float);
-  backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4);
   border: 1px solid var(--hairline);
   border-radius: 999px;
   box-shadow: var(--shadow);
@@ -337,7 +349,6 @@ input { font: inherit; color: inherit; }
 .tools-inner {
   display: flex; align-items: center; gap: 1px; padding: 3px;
   background: var(--float);
-  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--hairline);
   border-radius: 999px;
   box-shadow: var(--shadow);
@@ -422,7 +433,6 @@ input { font: inherit; color: inherit; }
   left: 50%; bottom: 22px; transform: translateX(-50%);
   width: min(620px, calc(100% - 36px));
   background: var(--float);
-  backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4);
   border: 1px solid var(--hairline);
   border-radius: 22px;
   box-shadow: var(--shadow-lg);
@@ -660,7 +670,6 @@ body.locked #empty-hint .keys { display: none; }
 /* Touch screens: frosted-glass blur behind floating bars is costly on phones
    while the board moves underneath. Use plain surfaces instead. */
 @media (pointer: coarse) {
-  .float, .gen, .tools-inner, .lb-pop, .card-remove { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
   .float, .gen, .tools-inner { background: var(--surface); }
 }
 /* Landscape phones: compact, like portrait */
@@ -686,7 +695,6 @@ body.locked #empty-hint .keys { display: none; }
 
 /* Touch screens: the board stays on its own GPU layer, so scrolling only moves
    that layer (no redraw of the pictures on every frame or gesture start). */
-@media (pointer: coarse) { #world { will-change: transform; } }
 
 /* Touch screens: no soft shadow under each picture: redrawing dozens of blurred
    shadows is a big part of what makes a phone stutter while the board moves. */

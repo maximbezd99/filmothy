@@ -60,6 +60,7 @@ function el(tag, cls, text) {
 const hooks = {
   itemTools: [],    // (inner, item, node): add buttons to an item's toolbar (before Remove)
   itemRender: [],   // (node, item): called whenever an item is drawn or updated
+  behind: [],       // (canvas context, width, height): draw behind the items, in screen pixels
   boardShown: [],   // (board): a board was opened (or reloaded from another tab/app)
   pageShown: [],    // (board): another page of the board is now shown
   busy: [],         // (): ids of items that updates from outside must leave alone for now
@@ -610,6 +611,7 @@ function queueSizes() {
     for (const [id, node] of nodes) {
       const it = items.get(id);
       if (it?.kind === 'image') sizeImage(node, it);
+      else if (it?.kind === 'video') sizeStill(node, it);
     }
   }, 300);
 }
@@ -652,6 +654,7 @@ function paint(node, it) {
   node.style.left = it.x + 'px';
   node.style.top = it.y + 'px';
   node.style.width = it.w + 'px';
+  if (it.kind === 'video') node.style.setProperty('--vw', it.w + 'px');
   node.style.zIndex = it.z || 0;
   if (it.kind === 'text') {
     const t = node.querySelector('.text');
@@ -772,7 +775,10 @@ function draw(again) {
   const now = [];
   toDraw = [];
   for (const id of want) if (!nodes.has(id)) (inside(boxes.get(id), see) ? now : toDraw).push(id);
-  for (const id of now.sort((p, q) => order.get(p) - order.get(q))) drawItem(id);
+  now.sort((p, q) => order.get(p) - order.get(q));
+  // (Their cards are there meanwhile: no need to do it all at once.)
+  if (gpuDraws() && scene.covers()) toDraw.push(...now);
+  else for (const id of now) drawItem(id);
   if (toDraw.length) drawRest();
 }
 
@@ -787,6 +793,7 @@ function drawRest() {
       const id = toDraw.pop();
       if (items.has(id) && !nodes.has(id)) drawItem(id);
     }
+    if (gpuDraws()) scene.cover();   // in the same frame as they appear
     if (toDraw.length) drawRest();
   });
 }
@@ -965,20 +972,43 @@ function clampView(v) {
 // Called on every pan/zoom step, so keep it cheap: only the board's transform
 // changes each frame; everything else is updated when its value changes, or
 // shortly after the movement stops.
+// scene.js draws the board while it moves. (It's loaded last, and not there without WebGL 2.)
+const gpuDraws = () => typeof scene !== 'undefined' && !!scene;
 let shownZoom = null, shownInv = null, invTimer = 0, movingTimer = 0;
 const coarse = matchMedia('(pointer: coarse)').matches;
 const zoomIn = $('#zoom-in'), zoomOut = $('#zoom-out');
+// While it moves, the board is slid as one ready-drawn layer, and drawn sharp when
+// it stops. Not in Chrome on a computer: it draws such a layer in pieces, and shows
+// holes where they aren't ready when the board moves fast. There it's drawn as a
+// whole for each frame. (Touch screens keep the layer all the time: see style.css.)
+const slides = !coarse && !/Chrome\//.test(navigator.userAgent);
+
+// Where the board is put: on whole pixels, so that text looks the same wherever it is.
+function placed() {
+  const r = window.devicePixelRatio || 1;
+  return { x: Math.round(view.x * r) / r, y: Math.round(view.y * r) / r };
+}
+
+// A video that has come to lie under the resting pointer gets its controls, as if it had been pointed at.
+let pointerAt = null;
+viewport.addEventListener('pointermove', (e) => { pointerAt = e.pointerType === 'mouse' ? [e.clientX, e.clientY] : null; }, { passive: true });
+viewport.addEventListener('pointerleave', () => { pointerAt = null; });
+function equipPointed() {
+  if (pointerAt && !movingTimer && !drag) document.elementFromPoint(...pointerAt)?.closest('.vid')?._equip();
+}
+
 function applyView() {
   lastViewAt = performance.now();
   Object.assign(view, clampView(view));
-  world.style.transform = zonesUnder.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
-  // move as one layer while the view keeps changing
-  // (Touch screens keep the board on its own layer all the time: see style.css.)
-  if (!movingTimer && !coarse) for (const l of [world, zonesUnder]) l.classList.add('moving');
+  const at = placed();
+  world.style.transform = zonesUnder.style.transform = `translate(${at.x}px, ${at.y}px) scale(${view.s})`;
+  if (!movingTimer && slides && !gpuDraws()) for (const l of [world, zonesUnder]) l.classList.add('moving');
   clearTimeout(movingTimer);
   movingTimer = setTimeout(() => {
     movingTimer = 0;
-    for (const l of [world, zonesUnder]) l.classList.remove('moving');
+    if (slides) for (const l of [world, zonesUnder]) l.classList.remove('moving');
+    if (gpuDraws()) { scene.stopped(); draw(true); scene.cover(); } else drawGrid();   // (the dots, smoothly)
+    setTimeout(equipPointed, 60);
     if (selectedId && !locked) queueToolsFit();   // measuring forces a layout: only once stopped
   }, 180);
   const pct = Math.round(view.s * 100);
@@ -999,8 +1029,9 @@ function applyView() {
       for (const l of [world, zonesUnder]) l.style.setProperty('--inv', shownInv);
     }, shownInv === null ? 0 : 160);
   }
-  draw();
-  queueGrid();
+  // While the graphics card draws it, the page is left alone until it stops.
+  if (gpuDraws() && scene.moved()) toDraw = [];
+  else { draw(); drawGrid(); }
   saveViewSoon();
   queueSizes();
   perfFrame();
@@ -1198,17 +1229,21 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 $('#nav-hint').textContent = `Scroll to move around · hold ${MOD} or Space and scroll to zoom`;
 
-// ---------- dot grid ----------
-// Drawn on a canvas at exact sub-pixel positions so it moves smoothly.
+// ---------- behind the items: the dots and the zones' frames ----------
+// One canvas as large as the window, drawn anew whenever the board moves. (Not
+// elements that move with it: zones are as large as the page, and the browser
+// draws those in pieces, which come late when the board moves fast.)
 // When zooming out, every other dot fades out so the density stays even.
 
 const grid = $('#grid');
-const gctx = grid.getContext('2d');
-let dotColor = '#d3cec4';
+const gctx = grid.getContext('2d', { alpha: false });   // (nothing to blend with)
+let dotColor = '#d3cec4', boardColor = '#f5f3ef';
 let gridQueued = false;
 
 function readColors() {
-  dotColor = getComputedStyle(document.documentElement).getPropertyValue('--dot').trim() || dotColor;
+  const css = getComputedStyle(document.documentElement);
+  dotColor = css.getPropertyValue('--dot').trim() || dotColor;
+  boardColor = css.getPropertyValue('--bg').trim() || boardColor;
 }
 readColors();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readColors(); drawGrid(); });
@@ -1219,41 +1254,11 @@ function queueGrid() {
   requestAnimationFrame(() => { gridQueued = false; drawGrid(); });
 }
 
-// The dot grid is drawn once onto a canvas a little larger than the screen.
-// Scrolling only slides that canvas, and during a zoom it's stretched; it's
-// drawn again only when the stretch gets large or the zoom pauses.
-let gridBase = '', gridP = 32, gridAlpha = -1, gridRedraw = 0;
-const GRID_STRETCH = 1.25;
-function drawGrid(now) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = vpRect.width, h = vpRect.height;   // cached: reading clientWidth would force a layout
-  if (!w || !h) return;
-
-  let L = GRID * view.s;
-  while (L < 16) L *= 2;
-  while (L >= 32) L /= 2;
-  const fineAlpha = (L - 16) / 16;   // 0..1: how visible the in-between dots are
-  const P = 2 * L;                   // tile: 2x2 grid cells, in CSS px
-  const base = [dotColor, w, h, dpr].join('|');
-  let k = P / gridP;                 // stretch of what's drawn
-
-  const fresh = base !== gridBase || k > GRID_STRETCH || k < 1 / GRID_STRETCH;
-  if (fresh || now) {
-    gridBase = base;
-    const T = Math.max(2, Math.round(P * dpr));
-    gridP = T / dpr;
-    gridAlpha = fineAlpha;
-    k = P / gridP;
-    // One fixed size (resizing a canvas is slow): enough to cover the screen
-    // plus a tile of the largest spacing, even when shrunk by GRID_STRETCH.
-    const cw = Math.ceil((w + 2 * 64) * GRID_STRETCH), ch = Math.ceil((h + 2 * 64) * GRID_STRETCH);
-    if (grid._w !== cw || grid._h !== ch || grid._dpr !== dpr) {
-      grid._w = cw; grid._h = ch; grid._dpr = dpr;
-      grid.width = Math.ceil(cw * dpr);
-      grid.height = Math.ceil(ch * dpr);
-      grid.style.width = cw + 'px';
-      grid.style.height = ch + 'px';
-    }
+let dots = null, dotsKey = '', dotsSize = 0;   // a tile of 2x2 dots, as a pattern
+function dotTile(P, fineAlpha, dpr) {
+  const T = Math.max(2, Math.round(P * dpr)), fine = Math.round(fineAlpha * 20) / 20;
+  const key = [T, fine, dotColor, dpr].join('|');
+  if (key !== dotsKey) {
     const tile = document.createElement('canvas');
     tile.width = tile.height = T;
     const t = tile.getContext('2d');
@@ -1261,24 +1266,48 @@ function drawGrid(now) {
     const r = 1.1 * dpr, q = T / 4;
     const dot = (x, y) => { t.beginPath(); t.arc(x, y, r, 0, Math.PI * 2); t.fill(); };
     dot(q, q);
-    if (fineAlpha > 0.01) {
-      t.globalAlpha = fineAlpha;
+    if (fine) {
+      t.globalAlpha = fine;
       dot(3 * q, q); dot(q, 3 * q); dot(3 * q, 3 * q);
     }
-    gctx.setTransform(1, 0, 0, 1, 0, 0);
-    gctx.clearRect(0, 0, grid.width, grid.height);
-    gctx.fillStyle = gctx.createPattern(tile, 'repeat');
-    gctx.fillRect(0, 0, grid.width, grid.height);
-  } else if (Math.abs(k - 1) > 0.001 || Math.abs(fineAlpha - gridAlpha) > 0.02) {
-    // zooming: stretch for now, draw properly once it settles
-    clearTimeout(gridRedraw);
-    gridRedraw = setTimeout(() => drawGrid(true), 150);
+    dots = gctx.createPattern(tile, 'repeat');
+    dotsKey = key;
+    dotsSize = T;
   }
+  return dots;
+}
+
+function drawGrid() {
+  if (gpuDraws()) { scene.render(); return; }
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = vpRect.width, h = vpRect.height;   // cached: reading clientWidth would force a layout
+  if (!w || !h) return;
+  const cw = Math.ceil(w * dpr), ch = Math.ceil(h * dpr);
+  if (grid.width !== cw || grid.height !== ch) {
+    grid.width = cw;
+    grid.height = ch;
+    grid.style.width = cw / dpr + 'px';
+    grid.style.height = ch / dpr + 'px';
+  }
+  gctx.setTransform(1, 0, 0, 1, 0, 0);
+  gctx.fillStyle = boardColor;
+  gctx.fillRect(0, 0, cw, ch);
+
+  let L = GRID * view.s;
+  while (L < 16) L *= 2;
+  while (L >= 32) L /= 2;
+  const P = 2 * L;                   // tile: 2x2 grid cells, in CSS px
+  const tile = dotTile(P, (L - 16) / 16, dpr);   // (16..32: how visible the in-between dots are)
   // Strong dots sit on the board's even grid lines.
-  const Pk = gridP * k;
-  const mod = (a, n) => ((a % n) + n) % n;
-  const tx = mod(view.x - Pk / 4, Pk) - Pk, ty = mod(view.y - Pk / 4, Pk) - Pk;
-  grid.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${k})`;
+  const mod = (a, n) => ((a % n) + n) % n, k = P * dpr / dotsSize;
+  const tx = (mod(view.x - P / 4, P) - P) * dpr, ty = (mod(view.y - P / 4, P) - P) * dpr;
+  gctx.setTransform(k, 0, 0, k, tx, ty);
+  gctx.imageSmoothingEnabled = !movingTimer;   // (quicker while it moves)
+  gctx.fillStyle = tile;
+  gctx.fillRect(0, 0, (cw - tx) / k, (ch - ty) / k);
+
+  gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (const h of hooks.behind) h(gctx, w, vpRect.height);
 }
 
 new ResizeObserver(() => { measureViewport(); drawGrid(); draw(); }).observe(viewport);
@@ -1293,6 +1322,11 @@ const pinchInfo = () => {
 };
 
 viewport.addEventListener('pointerdown', (e) => {
+  let target = e.target;
+  if (gpuDraws() && !touches.size && scene.hurry()) {   // right after a movement: what's really under it
+    draw(true);
+    target = document.elementFromPoint(e.clientX, e.clientY) || target;
+  }
   if (e.pointerType === 'touch') {
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size >= 2) {
@@ -1312,9 +1346,9 @@ viewport.addEventListener('pointerdown', (e) => {
       return;
     }
   }
-  if (e.target.closest('[contenteditable]')) return;
+  if (target.closest('[contenteditable]')) return;
   if (editing) editing.blur();
-  const node = e.target.closest('.item');
+  const node = target.closest('.item');
 
   if (!node || e.button === 1 || spaceHeld || locked) {
     if (e.button !== 0 && e.button !== 1) return;
@@ -1337,7 +1371,7 @@ viewport.addEventListener('pointerdown', (e) => {
     const raised = (it.z || 0) < top || tops > 1;
     if (raised) { it.z = top + 1; node.style.zIndex = it.z; }
     drag = {
-      type: e.target.classList.contains('handle') ? 'resize' : 'move',
+      type: target.classList.contains('handle') ? 'resize' : 'move',
       id: it.id, sx: e.clientX, sy: e.clientY,
       ox: it.x, oy: it.y, ow: it.w, moved: false, raised,
     };
@@ -1380,6 +1414,7 @@ viewport.addEventListener('pointermove', (e) => {
   } else {
     it.w = Math.round(Math.max(60, drag.ow + dx / view.s));
     node.style.width = it.w + 'px';
+    if (it.kind === 'video') node.style.setProperty('--vw', it.w + 'px');
   }
   place(it);
 });

@@ -5,14 +5,7 @@
 @media (pointer: coarse) { #zones { will-change: transform; } }
 
 .zone { position: absolute; --line: calc(1.5px * var(--inv)); }
-.zone-fill {
-  position: absolute; inset: 0;
-  border: var(--line) solid color-mix(in srgb, var(--c) 55%, transparent);
-  border-radius: calc(6px * var(--inv));
-  background: color-mix(in srgb, var(--c) 5%, transparent);
-}
-.zone.skip .zone-fill { border-style: dashed; background: none; }
-.zone.selected .zone-fill { border-color: var(--c); }
+/* (Its frame and tint are drawn on the canvas behind: see drawZones.) */
 
 /* Its name sits on the top edge, the same size at any zoom. */
 .zone-label {

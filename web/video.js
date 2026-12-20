@@ -128,12 +128,10 @@ function buildVideo(node, it) {
   bar.setAttribute('role', 'slider');
   bar.setAttribute('aria-label', 'Position in the video');
   const stop = (e) => e.stopPropagation();   // not a drag or a selection
-  play.innerHTML = icon('play', 22);
   play.title = 'Play';
   play.onpointerdown = stop;
   play.ondblclick = stop;
-  const fill = el('i'), tip = el('span', 'vid-tip');
-  bar.append(fill, tip);
+  const fill = el('i'), tip = el('span', 'vid-tip');   // (put in with the first player)
   box._equip = (must) => {
     if (box._video) return;
     const v = takePlayer(must === true);
@@ -142,7 +140,9 @@ function buildVideo(node, it) {
   // Without a player: the first event gets one, whose own handlers then take over.
   box._idle = () => {
     const first = (k) => (e) => { box._equip(true); if (box._video) k(e); };
-    box.onpointerenter = bar.onfocus = () => box._equip();
+    // (not for one that only passes by under the pointer: see `applyView`)
+    box.onpointerenter = box.onpointermove = () => { if (!movingTimer) box._equip(); };
+    bar.onfocus = () => box._equip();
     play.onclick = first((e) => play.onclick(e));
     bar.onpointerdown = first((e) => bar.onpointerdown(e));
     bar.onkeydown = (e) => { if (/^( |Arrow.*|Home|End)$/.test(e.key)) first((e) => bar.onkeydown(e))(e); };
@@ -157,7 +157,7 @@ function equipVideo(node, box, v, { play, time, bar, fill, tip }) {
   const stop = (e) => e.stopPropagation();
   box._video = v;
   players.push(box);
-  box.onpointerenter = bar.onfocus = null;
+  box.onpointerenter = box.onpointermove = bar.onfocus = null;
   const ctl = el('div', 'vid-ctl');
   const toggle = el('button', 'vid-btn vid-toggle');
   toggle.type = 'button';
@@ -297,6 +297,7 @@ function equipVideo(node, box, v, { play, time, bar, fill, tip }) {
   v.onerror = () => box.classList.add('broken');
   showState();
   ctl.append(toggle, now, end, full);
+  if (!fill.isConnected) bar.append(fill, tip);
   play.before(v);
   bar.before(ctl);
   videoSeen.observe(v);
@@ -308,12 +309,36 @@ function updateVideo(node, it) {
   const still = box.querySelector('.vid-still');
   box.style.aspectRatio = it.iw && it.ih ? `${it.iw} / ${it.ih}` : '';
   if (it.seconds) box.querySelector('.vid-time').textContent = clockTime(it.seconds);
-  const src = it.poster ? fileUrl(it.poster) + '?w=960' : '';
-  still.hidden = !src;
-  if (src && still.getAttribute('src') !== src) still.src = src;
-  if (!src) makeStill(it);
+  still.hidden = !it.poster;
+  if (it.poster) sizeStill(node, it);
+  else makeStill(it);
   noteFile(box, imageUrl(it));
   if (box._video) loadVideo(box, it);
+}
+
+// The still at the size it's shown at: the small copy unless it's zoomed in.
+function sizeStill(node, it) {
+  const still = node.querySelector('img.vid-still');
+  if (!still || !it.poster) return;
+  const need = it.w * view.s * Math.min(window.devicePixelRatio || 1, 2);
+  const base = fileUrl(it.poster), had = still._base === base ? still._w : 0;
+  const w = need > 480 || (had === 960 && need > 370) ? 960 : 480;
+  if (had === w) { still._next = null; return; }
+  const src = base + '?w=' + w;
+  if (!had) {
+    still._base = base; still._w = w; still._next = null; still.src = src;
+    // Until it's there nothing of this is shown: what scene.js drew is still behind it.
+    const box = still.parentElement;
+    box.classList.add('waiting');
+    still.decode().catch(() => {}).then(() => { if (still._base === base) box.classList.remove('waiting'); });
+    return;
+  }
+  if (still._next === src) return;
+  still._next = src;
+  const next = new Image();   // ready before it's swapped in, so it never goes blank
+  next.src = src;
+  next.decode().then(() => { if (still._next === src) { still._next = null; still._w = w; still.src = src; } })
+    .catch(() => { if (still._next === src) still._next = null; });
 }
 
 function loadVideo(box, it) {
