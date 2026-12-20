@@ -1,8 +1,9 @@
 //! REST API.
 //! See /openapi.json for the full list of endpoints.
 
-use crate::board::{self, Board, ItemPatch, Place, display_path};
-use crate::ops::{self, ApiError, BoardOut, BoardSummary, ErrorOut, ItemOut, OkOut, Shared, SyncOut, bad, expand_path, not_found};
+use crate::board::{self, ItemPatch, Place, display_path};
+use crate::board::{Item, Page, Tag, TagColor};
+use crate::ops::{self, ApiError, BoardOut, BoardSummary, DeletedOut, ErrorOut, GenerationsOut, ItemOut, OkOut, Shared, SyncOut, not_found};
 use axum::{
     Json,
     body::Bytes,
@@ -13,7 +14,7 @@ use axum::{
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
+
 
 type ApiResult<T = Json<Value>> = Result<T, ApiError>;
 
@@ -23,18 +24,20 @@ type ApiResult<T = Json<Value>> = Result<T, ApiError>;
 pub async fn state(State(s): State<Shared>) -> ApiResult {
     let app = s.app.lock().await;
     Ok(Json(json!({
-        "board": app.board.as_ref().map(|b| ops::board_view(&s, b)),
-        "recents": ops::recents_view(&app),
+        "board": app.board.as_ref().map(|b| ops::slim_board(ops::board_view(&s, b))),
+        "boards": ops::boards_view(&app),
         "home": dirs::home_dir().map(|h| display_path(&h)),
-        "boards_dir": display_path(&ops::default_boards_dir()),
+        "library": display_path(crate::config::library()),
         "rev": board::rev(),
     })))
 }
 
-/// List recent boards
+/// List boards
+///
+/// Every board in the library, most recently opened first.
 #[utoipa::path(get, path = "/api/boards", tag = "boards",
-    responses((status = 200, description = "Recently opened boards, most recent first", body = Vec<BoardSummary>)))]
-pub async fn boards(State(s): State<Shared>) -> ApiResult {
+    responses((status = 200, description = "Boards, most recently opened first", body = Vec<BoardSummary>)))]
+pub async fn boards(State(s): State<Shared>) -> ApiResult<Json<Vec<BoardSummary>>> {
     Ok(Json(ops::boards(&s).await))
 }
 
@@ -47,47 +50,64 @@ pub async fn boards(State(s): State<Shared>) -> ApiResult {
         (status = 409, description = "No board is open", body = ErrorOut),
     ))]
 pub async fn current_board(State(s): State<Shared>) -> ApiResult {
-    Ok(Json(ops::current(&s).await?))
+    Ok(Json(ops::slim_board(ops::current(&s).await?)))
 }
 
 #[derive(Deserialize, ToSchema)]
-pub struct PathBody {
-    /// Folder path. `~` means the home folder.
-    path: String,
+pub struct NameBody {
+    /// Board name.
+    name: String,
 }
 
 /// Open a board
 ///
-/// Opens a board folder; the app's window switches to it. A folder that isn't
-/// a board yet becomes one (`moodboard.json`, `images/` and `texts/` are added).
-#[utoipa::path(post, path = "/api/open", tag = "boards", request_body = PathBody,
+/// Opens a board by name; the app's window switches to it.
+#[utoipa::path(post, path = "/api/open", tag = "boards", request_body = NameBody,
     responses(
         (status = 200, description = "The board, now open", body = BoardOut),
-        (status = 400, description = "The folder can't be opened", body = ErrorOut),
+        (status = 404, description = "There's no board with that name", body = ErrorOut),
     ))]
-pub async fn open_board(State(s): State<Shared>, Json(b): Json<PathBody>) -> ApiResult {
-    Ok(Json(ops::open(&s, &b.path).await?))
-}
-
-#[derive(Deserialize, ToSchema)]
-pub struct CreateBody {
-    /// Board name, also used as its folder name.
-    name: String,
-    /// Folder to create the board in. Defaults to `~/Moodboards`.
-    parent: Option<String>,
+pub async fn open_board(State(s): State<Shared>, Json(b): Json<NameBody>) -> ApiResult {
+    Ok(Json(ops::slim_board(ops::open(&s, &b.name).await?)))
 }
 
 /// Create a board
 ///
-/// Creates a new, empty board folder and opens it. If the name is taken,
-/// a number is added ("Name 2").
-#[utoipa::path(post, path = "/api/create", tag = "boards", request_body = CreateBody,
+/// Creates a new, empty board in the library and opens it.
+#[utoipa::path(post, path = "/api/create", tag = "boards", request_body = NameBody,
     responses(
         (status = 200, description = "The new board, now open", body = BoardOut),
-        (status = 400, description = "Invalid name, or the folder can't be created", body = ErrorOut),
+        (status = 400, description = "Invalid name, or a board with that name exists", body = ErrorOut),
     ))]
-pub async fn create_board(State(s): State<Shared>, Json(b): Json<CreateBody>) -> ApiResult {
-    Ok(Json(ops::create(&s, &b.name, b.parent.as_deref()).await?))
+pub async fn create_board(State(s): State<Shared>, Json(b): Json<NameBody>) -> ApiResult {
+    Ok(Json(ops::slim_board(ops::create(&s, &b.name).await?)))
+}
+
+/// Rename a board
+#[utoipa::path(patch, path = "/api/boards/{name}", tag = "boards", request_body = NameBody,
+    params(("name" = String, Path, description = "Current board name")),
+    responses(
+        (status = 200, description = "The board, renamed", body = BoardSummary),
+        (status = 400, description = "Invalid name, or a board with that name exists", body = ErrorOut),
+        (status = 404, description = "There's no board with that name", body = ErrorOut),
+    ))]
+pub async fn rename_board(State(s): State<Shared>, UrlPath(name): UrlPath<String>, Json(b): Json<NameBody>) -> ApiResult<Json<BoardSummary>> {
+    Ok(Json(ops::rename_board(&s, &name, &b.name).await?))
+}
+
+/// Delete a board
+///
+/// The board's folder is moved to the library's `.trash` folder, not erased.
+/// If it was open, it's closed.
+#[utoipa::path(delete, path = "/api/boards/{name}", tag = "boards",
+    params(("name" = String, Path, description = "Board name")),
+    responses(
+        (status = 200, description = "The board was deleted", body = OkOut),
+        (status = 404, description = "There's no board with that name", body = ErrorOut),
+    ))]
+pub async fn delete_board(State(s): State<Shared>, UrlPath(name): UrlPath<String>) -> ApiResult {
+    ops::delete_board(&s, &name).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// Close the open board
@@ -97,79 +117,27 @@ pub async fn close_board(State(s): State<Shared>) -> ApiResult {
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SyncQuery {
+    /// The revision you already have. If nothing has changed since, the request
+    /// waits (up to ~25 s) and returns as soon as something changes.
+    wait: Option<u64>,
+}
+
 /// Check for changes
 ///
 /// Picks up files added to or removed from the board folder, and returns the
-/// current revision. Poll this and reload `/api/board` when `rev` changes.
-#[utoipa::path(post, path = "/api/sync", tag = "boards", responses((status = 200, description = "Current revision", body = SyncOut)))]
-pub async fn sync(State(s): State<Shared>) -> ApiResult {
-    Ok(Json(ops::sync(&s).await))
-}
-
-pub async fn forget_recent(State(s): State<Shared>, Json(b): Json<PathBody>) -> ApiResult {
-    let mut app = s.app.lock().await;
-    let path = PathBuf::from(&b.path);
-    let canonical = path.canonicalize().unwrap_or(path.clone());
-    app.config.forget(&path);
-    app.config.forget(&canonical);
-    Ok(Json(json!({ "ok": true })))
-}
-
-// ---------- folder browsing (for the UI's folder picker) ----------
-
-#[derive(Deserialize)]
-pub struct BrowseQuery {
-    path: Option<String>,
-}
-
-pub async fn browse(Query(q): Query<BrowseQuery>) -> ApiResult {
-    let mut requested = match q.path.as_deref().map(str::trim) {
-        Some(p) if !p.is_empty() => expand_path(p),
-        _ => dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")),
-    };
-    // Fall back to the nearest folder that exists (e.g. ~/Moodboards before it's created).
-    while !requested.is_dir() {
-        match requested.parent() {
-            Some(p) if p != requested => requested = p.to_path_buf(),
-            _ => break,
-        }
-    }
-    let dir = requested.canonicalize().map_err(|e| bad(format!("{}: {e}", requested.display())))?;
-    if !dir.is_dir() {
-        return Err(bad(format!("{} is not a folder", display_path(&dir))));
-    }
-    let mut dirs: Vec<Value> = fs::read_dir(&dir)?
-        .flatten()
-        .filter_map(|e| {
-            let path = e.path();
-            let name = e.file_name().to_string_lossy().into_owned();
-            (path.is_dir() && !name.starts_with('.'))
-                .then(|| json!({ "name": name, "path": display_path(&path), "board": Board::is_board(&path) }))
-        })
-        .collect();
-    dirs.sort_by_key(|d| d["name"].as_str().unwrap_or("").to_lowercase());
-    Ok(Json(json!({
-        "path": display_path(&dir),
-        "parent": dir.parent().map(display_path),
-        "board": Board::is_board(&dir),
-        "dirs": dirs,
-    })))
-}
-
-#[derive(Deserialize)]
-pub struct MkdirBody {
-    parent: String,
-    name: String,
-}
-
-pub async fn mkdir(Json(b): Json<MkdirBody>) -> ApiResult {
-    let name = b.name.trim();
-    if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
-        return Err(bad("invalid folder name"));
-    }
-    let path = expand_path(&b.parent).join(name);
-    fs::create_dir(&path).map_err(|e| bad(format!("could not create folder: {e}")))?;
-    Ok(Json(json!({ "path": display_path(&path) })))
+/// current revision. Reload `/api/board` when `rev` changes. Pass `wait` with
+/// the last revision you saw to be told about the next change right away
+/// (long polling).
+#[utoipa::path(post, path = "/api/sync", tag = "boards", params(SyncQuery),
+    responses((status = 200, description = "Current revision", body = SyncOut)))]
+pub async fn sync(State(s): State<Shared>, Query(q): Query<SyncQuery>) -> ApiResult {
+    Ok(Json(match q.wait {
+        Some(since) => ops::sync_wait(&s, since).await,
+        None => ops::sync(&s).await,
+    }))
 }
 
 // ---------- items ----------
@@ -220,6 +188,8 @@ pub struct ImageQuery {
     w: Option<f64>,
     /// Caption shown under the image.
     caption: Option<String>,
+    /// Page to add it to (id or name). Default: the first page.
+    page: Option<String>,
 }
 
 /// Raw file bytes.
@@ -240,7 +210,7 @@ pub struct FileBytes(Vec<u8>);
         (status = 422, description = "Not a supported image", body = ErrorOut),
     ))]
 pub async fn upload_image(State(s): State<Shared>, Query(q): Query<ImageQuery>, body: Bytes) -> ApiResult {
-    let place = Place { x: q.x, y: q.y, w: q.w, font: None, caption: q.caption };
+    let place = Place { x: q.x, y: q.y, w: q.w, font: None, caption: q.caption, page: q.page };
     Ok(Json(ops::add_image(&s, &body, q.name.as_deref().unwrap_or("image"), place, None).await?))
 }
 
@@ -295,17 +265,150 @@ pub async fn update_item(State(s): State<Shared>, UrlPath(id): UrlPath<String>, 
 /// Delete an item
 ///
 /// Removes the item from the board. Its file is moved to the board's `.trash`
-/// folder, not erased.
+/// folder, not erased; `/api/items/restore` puts it back.
 #[utoipa::path(delete, path = "/api/items/{id}", tag = "items",
     params(("id" = String, Path, description = "Item id")),
     responses(
-        (status = 200, description = "The item was removed", body = OkOut),
+        (status = 200, description = "The item was removed", body = DeletedOut),
         (status = 404, description = "No such item", body = ErrorOut),
         (status = 409, description = "No board is open", body = ErrorOut),
     ))]
-pub async fn delete_item(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult {
-    ops::delete(&s, &id).await?;
+pub async fn delete_item(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult<Json<DeletedOut>> {
+    Ok(Json(ops::delete(&s, &id).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct RestoreBody {
+    /// The removed item, as returned by `DELETE /api/items/{id}`.
+    item: Item,
+    /// Where its file went, as returned by `DELETE /api/items/{id}`.
+    trashed: Option<String>,
+}
+
+/// Restore a removed item
+///
+/// Puts a removed item back, with its file from `.trash` (used for undo).
+#[utoipa::path(post, path = "/api/items/restore", tag = "items", request_body = RestoreBody,
+    responses(
+        (status = 200, description = "The restored item", body = ItemOut),
+        (status = 400, description = "The item is already on the board", body = ErrorOut),
+        (status = 404, description = "The file is no longer in .trash", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn restore_item(State(s): State<Shared>, Json(b): Json<RestoreBody>) -> ApiResult {
+    Ok(Json(ops::restore(&s, b.item, b.trashed.as_deref()).await?))
+}
+
+// ---------- tags ----------
+
+#[derive(Deserialize, ToSchema)]
+pub struct TagBody {
+    name: Option<String>,
+    color: Option<TagColor>,
+}
+
+/// Create a tag
+///
+/// Adds a tag to the open board (or returns the existing tag with that name).
+/// Without a colour, the next one in the palette is used.
+#[utoipa::path(post, path = "/api/tags", tag = "tags", request_body = TagBody,
+    responses(
+        (status = 200, description = "The tag", body = Tag),
+        (status = 400, description = "No name", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn create_tag(State(s): State<Shared>, Json(b): Json<TagBody>) -> ApiResult<Json<Tag>> {
+    Ok(Json(ops::add_tag(&s, b.name.as_deref().unwrap_or(""), b.color).await?))
+}
+
+/// Rename or recolour a tag
+#[utoipa::path(patch, path = "/api/tags/{id}", tag = "tags", request_body = TagBody,
+    params(("id" = String, Path, description = "Tag id")),
+    responses(
+        (status = 200, description = "The tag", body = Tag),
+        (status = 404, description = "No such tag", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn update_tag(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Json(b): Json<TagBody>) -> ApiResult<Json<Tag>> {
+    Ok(Json(ops::update_tag(&s, &id, b.name.as_deref(), b.color).await?))
+}
+
+/// Delete a tag
+///
+/// Removes the tag from the board and from every item.
+#[utoipa::path(delete, path = "/api/tags/{id}", tag = "tags",
+    params(("id" = String, Path, description = "Tag id")),
+    responses(
+        (status = 200, description = "The tag was removed", body = OkOut),
+        (status = 404, description = "No such tag", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn delete_tag(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult {
+    ops::delete_tag(&s, &id).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- pages ----------
+
+#[derive(Deserialize, ToSchema)]
+pub struct PageBody {
+    name: String,
+}
+
+/// Add a page
+#[utoipa::path(post, path = "/api/pages", tag = "pages", request_body = PageBody,
+    responses(
+        (status = 200, description = "The new page", body = Page),
+        (status = 400, description = "No name, or a page with that name exists", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn create_page(State(s): State<Shared>, Json(b): Json<PageBody>) -> ApiResult<Json<Page>> {
+    Ok(Json(ops::add_page(&s, &b.name).await?))
+}
+
+/// Rename a page
+#[utoipa::path(patch, path = "/api/pages/{id}", tag = "pages", request_body = PageBody,
+    params(("id" = String, Path, description = "Page id (or name)")),
+    responses(
+        (status = 200, description = "The page", body = Page),
+        (status = 400, description = "No name, or a page with that name exists", body = ErrorOut),
+        (status = 404, description = "No such page", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn rename_page(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Json(b): Json<PageBody>) -> ApiResult<Json<Page>> {
+    Ok(Json(ops::rename_page(&s, &id, &b.name).await?))
+}
+
+/// Delete a page
+///
+/// Deletes the page and everything on it (files go to the board's `.trash`
+/// folder). A board always keeps at least one page.
+#[utoipa::path(delete, path = "/api/pages/{id}", tag = "pages",
+    params(("id" = String, Path, description = "Page id (or name)")),
+    responses(
+        (status = 200, description = "The page was deleted", body = OkOut),
+        (status = 400, description = "It's the only page", body = ErrorOut),
+        (status = 404, description = "No such page", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn delete_page(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult {
+    let removed = ops::delete_page(&s, &id).await?;
+    Ok(Json(json!({ "ok": true, "removed_items": removed })))
+}
+
+// ---------- generations ----------
+
+/// List generations
+///
+/// Every image generated on the open board, newest first, with prompt, model,
+/// cost, and how long it took. Failed attempts are included.
+#[utoipa::path(get, path = "/api/generations", tag = "generate",
+    responses(
+        (status = 200, description = "The generation log", body = GenerationsOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn generations(State(s): State<Shared>) -> ApiResult<Json<GenerationsOut>> {
+    Ok(Json(ops::generations(&s).await?))
 }
 
 // ---------- files ----------
@@ -320,41 +423,85 @@ pub async fn delete_item(State(s): State<Shared>, UrlPath(id): UrlPath<String>) 
         (status = 200, description = "The file", content_type = "application/octet-stream", body = FileBytes),
         (status = 404, description = "No such file, or no board is open", body = ErrorOut),
     ))]
-pub async fn board_file(State(s): State<Shared>, UrlPath(rel): UrlPath<String>) -> Result<Response, ApiError> {
-    let path = {
+pub async fn board_file(
+    State(s): State<Shared>,
+    UrlPath(rel): UrlPath<String>,
+    Query(q): Query<SizeQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, ApiError> {
+    let (path, root) = {
         let app = s.app.lock().await;
         let b = app.board.as_ref().ok_or_else(|| not_found("no board is open"))?;
-        b.resolve(&rel).ok_or_else(|| not_found("not found"))?
+        (b.resolve(&rel).ok_or_else(|| not_found("not found"))?, b.root.clone())
     };
-    serve_file(&path).await
+    // `?v=` names this exact version of the file (see the item's `url`), so the
+    // browser may keep it without asking again.
+    let forever = q.v.is_some();
+    let path = match q.w {
+        Some(w) => crate::thumbs::for_width(&root, &path, w).await,
+        None => path,
+    };
+    let mut resp = serve_file(&path, &headers).await?;
+    if forever && resp.status() == StatusCode::OK {
+        resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    }
+    Ok(resp)
+}
+
+/// `?w=<px>`: the width the image is shown at; a smaller copy is served if that's enough.
+/// `?v=`: the file's version, from the item's `url`.
+#[derive(Deserialize)]
+pub struct SizeQuery {
+    w: Option<u32>,
+    v: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct PreviewQuery {
     board: String,
     file: String,
+    w: Option<u32>,
 }
 
-/// Serve an image from a recent (not necessarily open) board, for home-screen thumbnails.
-pub async fn preview_file(State(s): State<Shared>, Query(q): Query<PreviewQuery>) -> Result<Response, ApiError> {
-    let path = {
-        let app = s.app.lock().await;
-        let root = PathBuf::from(&q.board);
-        let known = app.config.recents.iter().any(|r| display_path(&r.path) == q.board || r.path == root);
-        if !known {
-            return Err(not_found("not found"));
-        }
-        board::resolve_in(&root, &q.file).ok_or_else(|| not_found("not found"))?
+/// Serve an image from any board in the library (not necessarily open), for home-screen thumbnails.
+pub async fn preview_file(
+    Query(q): Query<PreviewQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, ApiError> {
+    let root = ops::board_dir(&q.board)?;
+    let path = board::resolve_in(&root, &q.file).ok_or_else(|| not_found("not found"))?;
+    let path = match q.w {
+        Some(w) => crate::thumbs::for_width(&root, &path, w).await,
+        None => path,
     };
-    serve_file(&path).await
+    serve_file(&path, &headers).await
 }
 
-async fn serve_file(path: &std::path::Path) -> Result<Response, ApiError> {
+async fn serve_file(path: &std::path::Path, req: &axum::http::HeaderMap) -> Result<Response, ApiError> {
+    // A tag from size + modification time, so the browser can ask "still the
+    // same?" and get a tiny 304 instead of the whole file again.
+    let meta = tokio::fs::metadata(path).await?;
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    let etag = format!("\"{:x}-{:x}\"", meta.len(), mtime);
+    let etag_value = HeaderValue::from_str(&etag).unwrap();
+    if req.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').any(|t| t.trim() == etag)) {
+        if std::env::var_os("MOODBOARD_LOG_FILES").is_some() {
+            eprintln!("file {} 304", path.display());
+        }
+        let mut resp = StatusCode::NOT_MODIFIED.into_response();
+        resp.headers_mut().insert(header::ETAG, etag_value);
+        resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        return Ok(resp);
+    }
     let bytes = tokio::fs::read(path).await?;
+    if std::env::var_os("MOODBOARD_LOG_FILES").is_some() {
+        eprintln!("file {} {} bytes", path.display(), bytes.len());
+    }
     let mut resp = bytes.into_response();
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(board::mime_for(path)));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    h.insert(header::ETAG, etag_value);
     // Downloaded SVGs could contain scripts; never let them run in our origin.
     h.insert(
         header::CONTENT_SECURITY_POLICY,

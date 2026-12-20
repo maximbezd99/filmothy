@@ -64,6 +64,146 @@ pub struct Item {
     /// Natural pixel height of an image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ih: Option<u32>,
+    /// How much the item matters: `prioritized` items are the key
+    /// references, `disabled` ones should be ignored.
+    #[serde(default, skip_serializing_if = "Priority::is_default")]
+    pub priority: Priority,
+    /// Ids of the board's tags on this item (see the board's `tags`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// For generated images: how the image was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<Generation>,
+    /// Id of the page the item is on (see the board's `pages`).
+    #[serde(default = "default_page_id")]
+    pub page: String,
+}
+
+pub const DEFAULT_PAGE_ID: &str = "default";
+fn default_page_id() -> String {
+    DEFAULT_PAGE_ID.to_string()
+}
+
+/// A page of a board. Every board has at least one; new boards start with "Default".
+#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+pub struct Page {
+    pub id: String,
+    pub name: String,
+}
+
+impl Page {
+    fn default_page() -> Page {
+        Page { id: DEFAULT_PAGE_ID.into(), name: "Default".into() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    Disabled,
+    #[default]
+    Default,
+    Prioritized,
+}
+
+impl Priority {
+    fn is_default(&self) -> bool {
+        *self == Priority::Default
+    }
+}
+
+/// The colours a tag can have.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TagColor {
+    Gray,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+    Pink,
+}
+
+impl TagColor {
+    pub const ALL: [TagColor; 8] = [
+        TagColor::Gray, TagColor::Red, TagColor::Orange, TagColor::Yellow,
+        TagColor::Green, TagColor::Blue, TagColor::Purple, TagColor::Pink,
+    ];
+}
+
+/// A tag defined on a board.
+#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+pub struct Tag {
+    pub id: String,
+    pub name: String,
+    pub color: TagColor,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum GenerationStatus {
+    Ok,
+    Failed,
+}
+
+/// A reference image given to a generation.
+#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+pub struct GenRef {
+    /// The copy that was sent, relative to the board folder (e.g. `.refs/1a2b….jpg`).
+    pub file: String,
+    /// The board item it came from, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The link it was downloaded from, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// One image generation: kept in the board's generation log, and on the
+/// image it produced.
+#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+pub struct Generation {
+    pub id: String,
+    pub status: GenerationStatus,
+    pub prompt: String,
+    /// OpenRouter model id.
+    pub model: String,
+    /// The model's display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<String>,
+    /// When it was started (Unix seconds).
+    pub started: u64,
+    /// How long it took, in milliseconds.
+    pub duration_ms: u64,
+    /// What OpenRouter charged, in US dollars (when reported).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+    /// The provider that ran the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// OpenRouter's id for the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openrouter_id: Option<String>,
+    /// Pixel size of the image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// The image item it produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Reference images the model was given, in order. Each is a copy kept in
+    /// the board's `.refs` folder, so the record stays whole even if the
+    /// original is deleted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<GenRef>,
 }
 
 impl Item {
@@ -84,8 +224,21 @@ pub fn rev() -> u64 {
     REV.load(Ordering::Relaxed)
 }
 
+/// Wakes everyone waiting for a change (see `changed`).
+static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 pub fn bump_rev() {
     REV.fetch_add(1, Ordering::Relaxed);
+    CHANGED.notify_waiters();
+}
+
+/// Wait until the revision changes, or until `max` has passed.
+pub async fn changed(since: u64, max: std::time::Duration) {
+    let wait = CHANGED.notified();
+    if rev() != since {
+        return;
+    }
+    let _ = tokio::time::timeout(max, wait).await;
 }
 
 #[derive(Serialize, Deserialize)]
@@ -94,6 +247,15 @@ pub struct Index {
     pub version: u32,
     #[serde(default)]
     pub items: Vec<Item>,
+    /// Tags defined on this board.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<Tag>,
+    /// Every image generation on this board, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generations: Vec<Generation>,
+    /// The board's pages, in order. Never empty.
+    #[serde(default)]
+    pub pages: Vec<Page>,
 }
 
 fn one() -> u32 {
@@ -117,6 +279,18 @@ pub struct ItemPatch {
     pub caption: Option<String>,
     /// New text (text items).
     pub text: Option<String>,
+    pub priority: Option<Priority>,
+    /// Tag ids, replacing the item's tags. Unknown ids are ignored.
+    pub tags: Option<Vec<String>>,
+    /// Move the item to this page (id or name).
+    pub page: Option<String>,
+}
+
+/// An item that was removed, and where its file went.
+pub struct Deleted {
+    pub item: Item,
+    /// The file's new place in `.trash/`, relative to the board folder.
+    pub trashed: Option<String>,
 }
 
 pub struct Board {
@@ -138,6 +312,8 @@ pub struct Place {
     pub font: Option<f64>,
     /// Caption (images only).
     pub caption: Option<String>,
+    /// Page to add it to (id or name). Default: the first page.
+    pub page: Option<String>,
 }
 
 impl Board {
@@ -156,19 +332,54 @@ impl Board {
         let index_path = root.join(INDEX_FILE);
         let is_new = !index_path.exists();
         let index = if is_new {
-            Index { version: 1, items: vec![] }
+            Index { version: 1, items: vec![], tags: vec![], generations: vec![], pages: vec![] }
         } else {
             serde_json::from_str(&fs::read_to_string(&index_path)?).map_err(|e| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{INDEX_FILE} is not valid: {e}"))
             })?
         };
         let mut board = Board { root, index };
+        let paged = board.fix_pages();
         let changed = board.rescan()?;
         let filled = board.fill_image_sizes();
-        if (is_new && !changed) || filled {
+        if (is_new && !changed) || filled || paged {
             board.save()?;
         }
         Ok(board)
+    }
+
+    /// Make sure there's at least one page and every item is on a page that exists.
+    fn fix_pages(&mut self) -> bool {
+        let mut changed = false;
+        if self.index.pages.is_empty() {
+            self.index.pages.push(Page::default_page());
+            changed = true;
+        }
+        let first = self.index.pages[0].id.clone();
+        let ids: HashSet<String> = self.index.pages.iter().map(|p| p.id.clone()).collect();
+        for item in &mut self.index.items {
+            if !ids.contains(&item.page) {
+                item.page = first.clone();
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Find a page by id or (case-insensitive) name.
+    pub fn find_page(&self, key: &str) -> Option<&Page> {
+        let key = key.trim();
+        self.index.pages.iter().find(|p| p.id == key).or_else(|| self.index.pages.iter().find(|p| p.name.eq_ignore_ascii_case(key)))
+    }
+
+    /// The page id for a new item: the one asked for, or the first page.
+    fn page_for(&self, key: Option<&str>) -> io::Result<String> {
+        match key.map(str::trim).filter(|k| !k.is_empty()) {
+            Some(k) => self.find_page(k).map(|p| p.id.clone()).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, format!("there's no page called \"{k}\""))
+            }),
+            None => Ok(self.index.pages[0].id.clone()),
+        }
     }
 
     /// Record pixel sizes for images indexed before sizes were tracked.
@@ -288,6 +499,10 @@ impl Board {
                     added: now(),
                     iw: size.as_ref().map(|s| s.width as u32),
                     ih: size.as_ref().map(|s| s.height as u32),
+                    priority: Priority::Default,
+                    tags: vec![],
+                    generation: None,
+                    page: self.index.pages.first().map(|p| p.id.clone()).unwrap_or_else(default_page_id),
                 });
                 z += 1;
             }
@@ -308,11 +523,12 @@ impl Board {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let page = self.page_for(place.page.as_deref())?;
         let dest = unique_path(&self.root.join(IMAGES_DIR), &sanitize(&stem, "image"), ext);
         fs::write(&dest, bytes)?;
         let size = imagesize::blob_size(bytes).ok();
         let w = place.w.unwrap_or(300.0).max(20.0);
-        let (x, y) = self.place(&place, w);
+        let (x, y) = self.place(&place, w, &page);
         let item = Item {
             id: new_id(),
             kind: Kind::Image,
@@ -327,6 +543,10 @@ impl Board {
             added: now(),
             iw: size.as_ref().map(|s| s.width as u32),
             ih: size.as_ref().map(|s| s.height as u32),
+            priority: Priority::Default,
+            tags: vec![],
+            generation: None,
+            page,
         };
         self.index.items.push(item.clone());
         self.save()?;
@@ -334,12 +554,13 @@ impl Board {
     }
 
     pub fn add_text(&mut self, text: &str, place: Place) -> io::Result<Item> {
+        let page = self.page_for(place.page.as_deref())?;
         let words: Vec<&str> = text.split_whitespace().take(6).collect();
         let stem = sanitize(&words.join("-").to_lowercase(), "note");
         let dest = unique_path(&self.root.join(TEXTS_DIR), &stem, "md");
         fs::write(&dest, text)?;
         let w = place.w.unwrap_or(320.0).max(20.0);
-        let (x, y) = self.place(&place, w);
+        let (x, y) = self.place(&place, w, &page);
         let item = Item {
             id: new_id(),
             kind: Kind::Text,
@@ -354,6 +575,10 @@ impl Board {
             added: now(),
             iw: None,
             ih: None,
+            priority: Priority::Default,
+            tags: vec![],
+            generation: None,
+            page,
         };
         self.index.items.push(item.clone());
         self.save()?;
@@ -362,11 +587,11 @@ impl Board {
 
     /// Where to put a new item: the requested position, or else just to the
     /// right of everything already on the board.
-    fn place(&self, place: &Place, _w: f64) -> (f64, f64) {
+    fn place(&self, place: &Place, _w: f64, page: &str) -> (f64, f64) {
         if let (Some(x), Some(y)) = (place.x, place.y) {
             return (x, y);
         }
-        let items = &self.index.items;
+        let items: Vec<&Item> = self.index.items.iter().filter(|i| i.page == page).collect();
         if items.is_empty() {
             return (place.x.unwrap_or(0.0), place.y.unwrap_or(0.0));
         }
@@ -391,27 +616,177 @@ impl Board {
                 fs::write(root.join(&item.file), text)?;
             }
         }
+        if let Some(p) = patch.priority { item.priority = p; }
+        if let Some(key) = patch.page.as_deref() {
+            let key = key.trim();
+            let id = self.index.pages.iter().find(|p| p.id == key)
+                .or_else(|| self.index.pages.iter().find(|p| p.name.eq_ignore_ascii_case(key)))
+                .map(|p| p.id.clone())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("there's no page called \"{key}\"")))?;
+            item.page = id;
+        }
+        if let Some(tags) = patch.tags {
+            let mut seen = HashSet::new();
+            item.tags = tags
+                .into_iter()
+                .filter(|t| self.index.tags.iter().any(|d| &d.id == t) && seen.insert(t.clone()))
+                .collect();
+        }
         let item = item.clone();
         self.save()?;
         Ok(Some(item))
     }
 
     /// Remove an item. Its file is moved to .trash/ rather than deleted.
-    pub fn delete(&mut self, id: &str) -> io::Result<bool> {
+    pub fn delete(&mut self, id: &str) -> io::Result<Option<Deleted>> {
         let Some(pos) = self.index.items.iter().position(|i| i.id == id) else {
-            return Ok(false);
+            return Ok(None);
         };
         let item = self.index.items.remove(pos);
         let src = self.root.join(&item.file);
+        let mut trashed = None;
         if src.is_file() {
             let trash = self.root.join(TRASH_DIR);
             fs::create_dir_all(&trash)?;
             let stem = src.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let ext = ext_of(&src).unwrap_or_default();
-            fs::rename(&src, unique_path(&trash, &stem, &ext))?;
+            let dest = unique_path(&trash, &stem, &ext);
+            fs::rename(&src, &dest)?;
+            trashed = Some(format!("{TRASH_DIR}/{}", dest.file_name().unwrap().to_string_lossy()));
+        }
+        self.save()?;
+        Ok(Some(Deleted { item, trashed }))
+    }
+
+    /// Put back a removed item (for undo): its file comes back from .trash/.
+    pub fn restore(&mut self, mut item: Item, trashed: Option<&str>) -> io::Result<Item> {
+        let invalid = |msg: &str| io::Error::new(io::ErrorKind::InvalidInput, msg.to_string());
+        if self.index.items.iter().any(|i| i.id == item.id) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "that item is already on the board"));
+        }
+        let dir = match item.kind {
+            Kind::Image => IMAGES_DIR,
+            Kind::Text => TEXTS_DIR,
+        };
+        let name = Path::new(&item.file).file_name().ok_or_else(|| invalid("bad file name"))?.to_string_lossy().into_owned();
+        if let Some(t) = trashed {
+            let src = resolve_in(&self.root, t).filter(|p| p.starts_with(self.root.join(TRASH_DIR)) && p.is_file())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the removed file is no longer in .trash"))?;
+            let p = Path::new(&name);
+            let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let ext = ext_of(p).unwrap_or_default();
+            let dest = unique_path(&self.root.join(dir), &stem, &ext);
+            fs::rename(&src, &dest)?;
+            item.file = format!("{dir}/{}", dest.file_name().unwrap().to_string_lossy());
+        } else if !self.root.join(dir).join(&name).is_file() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "the item's file is missing"));
+        }
+        item.tags.retain(|t| self.index.tags.iter().any(|d| &d.id == t));
+        if !self.index.pages.iter().any(|p| p.id == item.page) {
+            item.page = self.index.pages[0].id.clone();
+        }
+        self.index.items.push(item.clone());
+        self.save()?;
+        Ok(item)
+    }
+
+    // ---------- tags ----------
+
+    /// Add a tag, or return the existing one with that name.
+    pub fn add_tag(&mut self, name: &str, color: Option<TagColor>) -> io::Result<Tag> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a tag needs a name"));
+        }
+        if let Some(t) = self.index.tags.iter().find(|t| t.name.eq_ignore_ascii_case(name)) {
+            return Ok(t.clone());
+        }
+        // No colour given: the next one in the palette.
+        let color = color.unwrap_or(TagColor::ALL[(self.index.tags.len() + 1) % TagColor::ALL.len()]);
+        let tag = Tag { id: new_id(), name: name.chars().take(40).collect(), color };
+        self.index.tags.push(tag.clone());
+        self.save()?;
+        Ok(tag)
+    }
+
+    pub fn update_tag(&mut self, id: &str, name: Option<&str>, color: Option<TagColor>) -> io::Result<Option<Tag>> {
+        let Some(tag) = self.index.tags.iter_mut().find(|t| t.id == id) else { return Ok(None) };
+        if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
+            tag.name = n.chars().take(40).collect();
+        }
+        if let Some(c) = color {
+            tag.color = c;
+        }
+        let tag = tag.clone();
+        self.save()?;
+        Ok(Some(tag))
+    }
+
+    /// Remove a tag, and take it off every item.
+    pub fn delete_tag(&mut self, id: &str) -> io::Result<bool> {
+        let before = self.index.tags.len();
+        self.index.tags.retain(|t| t.id != id);
+        if self.index.tags.len() == before {
+            return Ok(false);
+        }
+        for item in &mut self.index.items {
+            item.tags.retain(|t| t != id);
         }
         self.save()?;
         Ok(true)
+    }
+
+    // ---------- pages ----------
+
+    fn page_name(&self, name: &str, except: Option<&str>) -> io::Result<String> {
+        let name: String = name.trim().chars().take(60).collect();
+        if name.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a page needs a name"));
+        }
+        if self.index.pages.iter().any(|p| Some(p.id.as_str()) != except && p.name.eq_ignore_ascii_case(&name)) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("there's already a page called \"{name}\"")));
+        }
+        Ok(name)
+    }
+
+    pub fn add_page(&mut self, name: &str) -> io::Result<Page> {
+        let page = Page { id: new_id(), name: self.page_name(name, None)? };
+        self.index.pages.push(page.clone());
+        self.save()?;
+        Ok(page)
+    }
+
+    pub fn rename_page(&mut self, id: &str, name: &str) -> io::Result<Option<Page>> {
+        let Some(pos) = self.index.pages.iter().position(|p| p.id == id) else { return Ok(None) };
+        let name = self.page_name(name, Some(id))?;
+        self.index.pages[pos].name = name;
+        let page = self.index.pages[pos].clone();
+        self.save()?;
+        Ok(Some(page))
+    }
+
+    /// Delete a page and everything on it (files go to .trash/). The last page can't be deleted.
+    pub fn delete_page(&mut self, id: &str) -> io::Result<Option<usize>> {
+        if !self.index.pages.iter().any(|p| p.id == id) {
+            return Ok(None);
+        }
+        if self.index.pages.len() == 1 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a board needs at least one page"));
+        }
+        let ids: Vec<String> = self.index.items.iter().filter(|i| i.page == id).map(|i| i.id.clone()).collect();
+        for item in &ids {
+            self.delete(item)?;
+        }
+        self.index.pages.retain(|p| p.id != id);
+        self.save()?;
+        Ok(Some(ids.len()))
+    }
+
+    // ---------- generations ----------
+
+    pub fn log_generation(&mut self, g: Generation) -> io::Result<()> {
+        self.index.generations.push(g);
+        self.save()
     }
 }
 
@@ -419,7 +794,7 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn new_id() -> String {
+pub fn new_id() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
     let c = COUNTER.fetch_add(1, Ordering::Relaxed);

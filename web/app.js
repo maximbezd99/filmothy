@@ -5,7 +5,6 @@
 const ZOOM_DEFAULT = 1;     // boards open at 100%
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 3;
-const POLL_MS = 1000;       // how often to check for changes (folder, API, MCP)
 const GRID = 24;            // dot spacing at 100%
 const PAN_MARGIN = 2000;    // max empty canvas space (at 100% zoom: px) between the content and the window edge
 
@@ -33,6 +32,11 @@ const ICONS = {
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>',
+  unlock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 6.8-1.2"/>',
+  history: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9"/><path d="M12 8v4.2l2.8 1.8"/>',
+  sparkle: '<path d="M11 4.5 12.6 9 17 10.6l-4.4 1.6L11 16.7l-1.6-4.5L5 10.6 9.4 9Z"/><path d="m17.5 15 .7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7Z"/>',
 };
 
 function icon(name, size = 18) {
@@ -50,16 +54,24 @@ function el(tag, cls, text) {
   return e;
 }
 
-let pending = 0;             // our own changes still on their way to the server
+// ---------- extension points ----------
+// Other scripts (undo.js, labels.js, generations.js) plug in here. app.js is
+// loaded first; the others add to these when they load.
+const hooks = {
+  itemTools: [],    // (inner, item, node): add buttons to an item's toolbar (before Remove)
+  itemRender: [],   // (node, item): called whenever an item is drawn or updated
+  boardShown: [],   // (board): a board was opened (or reloaded from another tab/app)
+  pageShown: [],    // (board): another page of the board is now shown
+  genControls: [],  // (): the generate panel's controls were redrawn (model changed, opened…)
+  genDrop: [],      // (dropEvent) -> true if it took the drop (e.g. onto the generate panel)
+};
+// Undo. app.js reports each change it makes as { label, undo, redo } (async
+// functions); undo.js replaces `record` and keeps the stack.
+const undoLog = { record(entry) {}, clear() {} };
+
 
 async function api(method, path, body) {
-  const mutating = method !== 'GET' && path !== '/api/sync';
-  if (mutating) pending++;
-  try {
-    return await request(method, path, body);
-  } finally {
-    if (mutating) pending--;
-  }
+  return request(method, path, body);
 }
 
 async function request(method, path, body) {
@@ -87,10 +99,15 @@ function toast(msg, ms = 3200) {
 }
 
 const fileUrl = (file) => '/files/' + file.split('/').map(encodeURIComponent).join('/');
+// An item's image address at a given width (0: full size). The server's `url`
+// carries the file's version, which lets the browser keep the image for good.
+const imageUrl = (it, w) => {
+  const base = it.url || fileUrl(it.file);
+  return w ? base + (base.includes('?') ? '&' : '?') + 'w=' + w : base;
+};
 const isTyping = (e) => !!e.target.closest?.('input, textarea, [contenteditable]');
 
 let HOME = '';
-let BOARDS_DIR = '';
 
 function pretty(p) {
   if (HOME && (p === HOME || p.startsWith(HOME + '/') || p.startsWith(HOME + '\\'))) {
@@ -121,65 +138,62 @@ async function showHome() {
   try {
     const st = await api('GET', '/api/state');
     HOME = st.home || '';
-    BOARDS_DIR = st.boards_dir || '';
-    renderCards(st.recents);
+    renderCards(st.boards);
   } catch (err) { toast(err.message); }
 }
 
-function renderCards(recents) {
+function renderCards(boards) {
   const wrap = $('#cards');
   wrap.replaceChildren();
-  const any = recents.length > 0;
+  const any = boards.length > 0;
   $('#boards-section').hidden = !any;
   $('#home-empty').hidden = any;
   $('.home-actions').style.visibility = any ? '' : 'hidden';
 
-  for (const r of recents) {
-    const card = el('article', 'card' + (r.exists ? '' : ' missing'));
-    card.title = pretty(r.path);
+  for (const r of boards) {
+    const card = el('article', 'card');
 
     const thumb = el('div', 'thumb n' + Math.min(r.previews.length, 4));
     for (const f of r.previews) {
       const img = el('img');
       img.loading = 'lazy';
       img.alt = '';
-      img.src = `/preview?board=${encodeURIComponent(r.path)}&file=${encodeURIComponent(f)}`;
+      img.src = `/preview?board=${encodeURIComponent(r.name)}&file=${encodeURIComponent(f)}&w=480`;
       thumb.append(img);
     }
-    if (!r.previews.length) thumb.append(el('span', 'thumb-empty', r.exists ? 'Empty' : 'Not found'));
+    if (!r.previews.length) thumb.append(el('span', 'thumb-empty', 'Empty'));
 
-    const remove = el('button', 'card-remove');
-    remove.innerHTML = icon('x', 15);
-    remove.title = 'Remove from this list (the folder is kept)';
-    remove.onclick = async (e) => {
-      e.stopPropagation();
-      await api('POST', '/api/recents/forget', { path: r.path }).catch(() => {});
-      showHome();
+    const acts = el('div', 'card-acts');
+    const act = (ic, title, fn, cls = '') => {
+      const b = el('button', 'card-act ' + cls);
+      b.type = 'button';
+      b.innerHTML = icon(ic, 15);
+      b.title = title;
+      b.onclick = (e) => { e.stopPropagation(); fn(); };
+      acts.append(b);
     };
+    act('pencil', 'Rename', () => renameBoardModal(r.name));
+    act('trash', 'Delete board', () => deleteBoardModal(r), 'del');
 
     const info = el('div', 'card-info');
     info.append(
-      el('div', 'card-name', r.name || r.path),
-      el('div', 'card-meta', r.exists
-        ? `${r.count} ${r.count === 1 ? 'item' : 'items'} · ${timeAgo(r.opened)}`
-        : 'The folder was moved or deleted'),
+      el('div', 'card-name', r.name),
+      el('div', 'card-meta', `${r.count} ${r.count === 1 ? 'item' : 'items'}` + (r.opened ? ` · ${timeAgo(r.opened)}` : '')),
     );
-    card.append(thumb, remove, info);
-    card.onclick = () => r.exists ? openBoard(r.path) : toast('This board’s folder was moved or deleted');
+    card.append(thumb, acts, info);
+    card.onclick = () => openBoard(r.name);
     wrap.append(card);
   }
 }
 
-async function openBoard(path) {
+async function openBoard(name) {
   try {
-    showBoard(await api('POST', '/api/open', { path }));
+    showBoard(await api('POST', '/api/open', { name }));
   } catch (err) { toast(err.message); }
 }
 
 $('#new-board-btn').onclick = () => newBoardModal();
 $('#first-board-btn').onclick = () => newBoardModal();
-$('#open-folder-btn').onclick = () => openFolderModal();
-$('#first-open-btn').onclick = () => openFolderModal();
 
 // ---------- modals ----------
 
@@ -208,43 +222,68 @@ function button(label, cls, onclick, type = 'button') {
   return b;
 }
 
-function newBoardModal(location = BOARDS_DIR, name = '') {
+// A small form with one name field.
+function nameModal({ title, sub, value = '', action, submit }) {
   modal((box, close) => {
     const form = el('form');
     const input = el('input', 'field');
     input.placeholder = 'Name your board';
-    input.value = name;
+    input.value = value;
     input.maxLength = 80;
-
-    const loc = el('div', 'location');
-    loc.append('Saved in', el('strong', '', pretty(location)));
-    loc.append(button('Change', 'ghost', () => {
-      const typed = input.value;
-      close();
-      folderModal({
-        title: 'Choose where to save',
-        sub: 'Your new board will be created as a folder inside the one you choose.',
-        action: () => 'Save here',
-        start: location,
-        onChoose: (p) => newBoardModal(p, typed),
-        onCancel: () => newBoardModal(location, typed),
-      });
-    }));
-
     const foot = el('div', 'modal-foot');
-    foot.append(el('span', 'grow'), button('Cancel', 'ghost', close), button('Create board', 'dark', null, 'submit'));
-
-    form.append(input, loc, foot);
+    foot.append(el('span', 'grow'), button('Cancel', 'ghost', close), button(action, 'dark', null, 'submit'));
+    form.append(input, foot);
     form.onsubmit = async (e) => {
       e.preventDefault();
+      const name = input.value.trim();
+      if (!name) return input.focus();
       try {
-        const b = await api('POST', '/api/create', { name: input.value.trim() || 'Untitled', parent: location });
+        await submit(name);
         close();
-        showBoard(b);
       } catch (err) { toast(err.message); }
     };
-    box.append(el('h2', 'modal-title', 'New board'), el('p', 'modal-sub', 'Everything you add is kept in a folder on your computer.'), form);
-    setTimeout(() => input.focus(), 30);
+    box.append(el('h2', 'modal-title', title));
+    if (sub) box.append(el('p', 'modal-sub', sub));
+    box.append(form);
+    setTimeout(() => { input.focus(); input.select(); }, 30);
+  });
+}
+
+function newBoardModal() {
+  nameModal({
+    title: 'New board',
+    action: 'Create board',
+    submit: async (name) => showBoard(await api('POST', '/api/create', { name })),
+  });
+}
+
+function renameBoardModal(name, after = showHome) {
+  nameModal({
+    title: 'Rename board',
+    value: name,
+    action: 'Rename',
+    submit: async (to) => {
+      if (to !== name) await api('PATCH', '/api/boards/' + encodeURIComponent(name), { name: to });
+      after(to);
+    },
+  });
+}
+
+function deleteBoardModal(r) {
+  modal((box, close) => {
+    const foot = el('div', 'modal-foot');
+    foot.append(el('span', 'grow'), button('Cancel', 'ghost', close), button('Delete board', 'danger-solid', async () => {
+      try {
+        await api('DELETE', '/api/boards/' + encodeURIComponent(r.name));
+        close();
+        showHome();
+      } catch (err) { toast(err.message); }
+    }));
+    box.append(
+      el('h2', 'modal-title', `Delete “${r.name}”?`),
+      el('p', 'modal-sub', `The board and its ${r.count} ${r.count === 1 ? 'item' : 'items'} are moved to the library’s .trash folder, so the files can still be recovered from there.`),
+      foot,
+    );
   });
 }
 
@@ -285,112 +324,52 @@ function connectModal() {
       row('Add to Claude Code', `claude mcp add --transport http moodboard ${base}/mcp`),
       row('Add to Codex', `codex mcp add moodboard --url ${base}/mcp`),
       row('REST API (OpenAPI spec)', `${base}/openapi.json`),
+      keyRow(),
       foot,
     );
   }, 'wide');
 }
 
-for (const b of document.querySelectorAll('.info-btn')) b.onclick = connectModal;
-
-function openFolderModal() {
-  folderModal({
-    title: 'Open a folder',
-    sub: 'Choose a folder to use as a board. Images and notes you add are saved inside it.',
-    action: (d) => d.board ? 'Open board' : 'Use this folder',
-    start: HOME,
-    onChoose: openBoard,
-  });
-}
-
-function crumbsFor(path) {
-  const win = /^[A-Za-z]:/.test(path);
-  const sep = win ? '\\' : '/';
-  const out = [];
-  let acc;
-  let parts;
-  if (HOME && (path === HOME || path.startsWith(HOME + sep))) {
-    out.push({ label: 'Home', path: HOME });
-    acc = HOME;
-    parts = path.slice(HOME.length).split(sep).filter(Boolean);
-    for (const s of parts) { acc += sep + s; out.push({ label: s, path: acc }); }
-    return out;
-  }
-  parts = path.split(sep).filter(Boolean);
-  if (!win) out.push({ label: 'Computer', path: '/' });
-  acc = '';
-  parts.forEach((s, i) => {
-    acc = win ? (i === 0 ? s + '\\' : acc.replace(/\\$/, '') + '\\' + s) : acc + '/' + s;
-    out.push({ label: s, path: acc });
-  });
-  return out;
-}
-
-function folderModal({ title, sub, action, start, onChoose, onCancel }) {
-  modal((box, close) => {
-    const crumbs = el('nav', 'crumbs');
-    const list = el('div', 'folder-list');
-    const newRow = el('form', 'new-folder-row');
-    newRow.hidden = true;
-    const newInput = el('input', 'field');
-    newInput.placeholder = 'Folder name';
-    newRow.append(newInput, button('Create', 'dark sm', null, 'submit'), button('Cancel', 'ghost sm', () => { newRow.hidden = true; }));
-
-    const primary = button('Open', 'dark', () => { close(); onChoose(cur.path); });
-    const newBtn = button('', 'ghost', () => { newRow.hidden = false; newInput.value = ''; newInput.focus(); });
-    newBtn.innerHTML = icon('folderPlus', 16) + 'New folder';
-    const cancel = button('Cancel', 'ghost', () => { close(); onCancel?.(); });
-    const foot = el('div', 'modal-foot');
-    foot.append(newBtn, el('span', 'grow'), cancel, primary);
-
-    let cur = null;
-    async function go(path) {
-      let d;
+// OpenRouter key status, with connect / change / remove.
+function keyRow() {
+  const r = el('div', 'connect-row');
+  const line = el('div', 'key-line');
+  r.append(el('label', '', 'OpenRouter key (for generating images)'), line);
+  const status = (text, sub, cls = '') => {
+    const st = el('div', 'key-status ' + cls);
+    st.append(el('div', '', text));
+    if (sub) { const f = el('div', 'key-file', sub); f.title = sub; st.append(f); }
+    return st;
+  };
+  const render = () => {
+    const s = gen.settings?.openrouter;
+    line.replaceChildren();
+    if (!s) return line.append(status('Checking…', '', 'muted'));
+    const change = button(s.connected || s.file ? 'Change' : 'Add key', 'ghost sm', () => keyModal(connectModal, connectModal));
+    const remove = button('Remove', 'ghost sm danger', async () => {
       try {
-        d = await api('GET', '/api/browse?path=' + encodeURIComponent(path));
-      } catch (err) {
-        if (path !== HOME) return go(HOME);
-        return toast(err.message);
-      }
-      cur = d;
-      crumbs.replaceChildren();
-      for (const c of crumbsFor(d.path)) {
-        if (crumbs.children.length) crumbs.append('›');
-        const b = el('button', '', c.label);
-        b.type = 'button';
-        b.onclick = () => go(c.path);
-        crumbs.append(b);
-      }
-      list.replaceChildren();
-      for (const dir of d.dirs) {
-        const row = el('button', 'folder-row');
-        row.type = 'button';
-        row.innerHTML = icon('folder', 18);
-        row.append(el('span', 'name', dir.name));
-        if (dir.board) row.append(el('span', 'tag', 'Board'));
-        row.onclick = () => go(dir.path);
-        list.append(row);
-      }
-      if (!d.dirs.length) list.append(el('div', 'folder-empty', 'No folders inside'));
-      list.scrollTop = 0;
-      primary.textContent = action(d);
-    }
-
-    newRow.onsubmit = async (e) => {
-      e.preventDefault();
-      const name = newInput.value.trim();
-      if (!name) return;
-      try {
-        const r = await api('POST', '/api/mkdir', { parent: cur.path, name });
-        newRow.hidden = true;
-        go(r.path);
+        gen.settings = await request('DELETE', '/api/settings/openrouter');
+        closeGen();
+        render();
       } catch (err) { toast(err.message); }
-    };
-
-    box.classList.add('wide');
-    box.append(el('h2', 'modal-title', title), el('p', 'modal-sub', sub), crumbs, list, newRow, foot);
-    go(start || HOME);
-  }, '', onCancel);
+    });
+    if (s.file && s.file_error) {
+      line.append(status(`Can’t read the key file: ${s.file_error}`, s.file, 'error'), change, remove);
+    } else if (s.file) {
+      remove.title = s.file_managed ? 'Delete the saved key' : 'Stop using this file (the file itself is kept)';
+      line.append(status(`Connected ${s.hint}`, s.file), change, remove);
+    } else if (s.from_env) {
+      line.append(status(`Connected ${s.hint}`, 'from the OPENROUTER_API_KEY environment variable'), change);
+    } else {
+      line.append(status('Not connected', '', 'muted'), change);
+    }
+  };
+  render();
+  request('GET', '/api/settings').then((s) => { gen.settings = s; render(); }).catch(() => {});
+  return r;
 }
+
+for (const b of document.querySelectorAll('.info-btn')) b.onclick = connectModal;
 
 // ---------- board state ----------
 
@@ -407,13 +386,90 @@ let spaceHeld = false;
 const viewport = $('#viewport');
 const world = $('#world');
 
+// The viewport's position on the page. Kept up to date here, because measuring
+// it on every pointer move forces the browser to lay out the page each time.
+let vpRect = viewport.getBoundingClientRect();
+const measureViewport = () => { vpRect = viewport.getBoundingClientRect(); };
+new ResizeObserver(measureViewport).observe(viewport);
+window.addEventListener('resize', measureViewport);
+
+// ---------- read-only lock ----------
+// Locked: look around (pan, zoom, pages, lists) but change nothing — no
+// dragging, editing, adding or deleting. On by default on phones, where it's
+// easy to move things by accident; off on desktop. Remembered per device.
+
+let locked = (() => {
+  try {
+    const v = localStorage.getItem('locked');
+    if (v !== null) return v === '1';
+  } catch {}
+  return matchMedia('(pointer: coarse)').matches || innerWidth <= 640;
+})();
+
+function setLocked(v, announce) {
+  locked = v;
+  try { localStorage.setItem('locked', v ? '1' : '0'); } catch {}
+  document.body.classList.toggle('locked', v);
+  const b = $('#lock-btn');
+  b.innerHTML = icon(v ? 'lock' : 'unlock', 16);
+  b.title = v ? 'Locked — view only. Click to unlock' : 'Lock (view only)';
+  b.classList.toggle('on', v);
+  if (v) {
+    if (editing) editing.blur();
+    select(null);
+    closeGen?.();
+    showLinkInput?.(false);
+  }
+  if (announce) toast(v ? 'Locked — view only' : 'Unlocked', 1600);
+}
+$('#lock-btn').onclick = () => setLocked(!locked, true);
+
+// ---------- pages ----------
+// A board has pages; the browser shows one at a time (remembered per board).
+
+let currentPage = null;
+const pageKey = () => 'page:' + board.path;
+const onPage = (it) => !board?.pages?.length || (it.page || board.pages[0].id) === currentPage;
+
+function pickPage(b) {
+  const ids = (b.pages || []).map((p) => p.id);
+  if (currentPage && ids.includes(currentPage)) return currentPage;
+  let saved = null;
+  try { saved = localStorage.getItem('page:' + b.path); } catch {}
+  return ids.includes(saved) ? saved : ids[0] || null;
+}
+
+// Show another page of the open board.
+async function showPage(id) {
+  if (!board || id === currentPage) return;
+  try {
+    const b = await api('GET', '/api/board');
+    if (!b.pages.some((p) => p.id === id)) return;
+    saveViewNow();
+    currentPage = id;
+    try { localStorage.setItem(pageKey(), id); } catch {}
+    board.pages = b.pages;
+    board.tags = b.tags;
+    renderPage(b);
+    for (const f of hooks.pageShown) f(board);
+  } catch (err) { toast(err.message); }
+}
+
 function showBoard(b) {
   board = b;
+  currentPage = null;
+  currentPage = pickPage(b);
   $('#home').hidden = true;
   $('#board').hidden = false;
   $('#board-name').textContent = b.name;
   $('#board-name').title = pretty(b.path);
   document.title = b.name;
+  renderPage(b);
+  for (const f of hooks.boardShown) f(b);
+}
+
+// Draw the current page's items from a fresh copy of the board.
+function renderPage(b) {
   items.clear();
   nodes.clear();
   world.replaceChildren();
@@ -421,10 +477,120 @@ function showBoard(b) {
   selectedId = null;
   lastPointer = null;
   showLinkInput(false);
+  closeGen();
   for (const it of b.items) upsert(it);
   updateEmpty();
+  undoLog.clear();
   if (!restoreView()) requestAnimationFrame(() => centerContent(ZOOM_DEFAULT));
   else drawGrid();
+}
+
+// ---------- image sizes and loading ----------
+// Images are shown from a copy about as wide as they appear on screen (the
+// server makes 480/960/1920 px copies), and switch to a sharper one as you zoom
+// in — never back down, so zooming out doesn't reload anything. Downloads that
+// fail or stall (flaky mobile connections) are retried.
+
+const IMAGE_SIZES = [480, 960, 1920];
+const sizeRank = (s) => (s ? s : Infinity);    // 0 means the original
+
+// Is the item on screen (or close to it)?
+function nearScreen(it) {
+  const h = it.iw && it.ih ? (it.w * it.ih) / it.iw : it.w;
+  const x = view.x + it.x * view.s, y = view.y + it.y * view.s;
+  const pad = 300;
+  return x + it.w * view.s > -pad && y + h * view.s > -pad &&
+    x < vpRect.width + pad && y < vpRect.height + pad;
+}
+
+// `slack` > 1 asks "is a smaller copy clearly enough?" — used before stepping
+// down, so an image doesn't flip between sizes when the zoom sits at a boundary.
+function wantedSize(it, slack = 1) {
+  // Off screen: the smallest copy for now; a sharper one loads when it scrolls into view.
+  if (!nearScreen(it)) return it.iw > IMAGE_SIZES[0] ? IMAGE_SIZES[0] : 0;
+  // Capped at 2x: phones are often 3x, but that extra detail isn't visible on a
+  // moving board and costs a lot of memory and download time.
+  const need = it.w * view.s * Math.min(window.devicePixelRatio || 1, 2) * slack;
+  const s = IMAGE_SIZES.find((x) => x >= need);
+  return !s || !it.iw || s >= it.iw ? 0 : s;
+}
+
+function sizeImage(node, it, force) {
+  const img = node.querySelector('img');
+  const sameFile = node.dataset.file === (it.url || it.file);
+  const have = +node.dataset.size;
+  let want = wantedSize(it);
+  // Stepping down: only when the smaller copy is clearly enough.
+  if (sameFile && sizeRank(want) < sizeRank(have)) want = wantedSize(it, 1.3);
+  if (sameFile && !force && want === have) { img._pending = null; return; }
+  const url = imageUrl(it, want);
+  const loaded = img.complete && img.naturalWidth > 0;
+  if (!sameFile || force || !loaded) {
+    // Nothing shown yet (or a different file): load it straight away.
+    img._pending = null;
+    node.dataset.file = it.url || it.file;
+    node.dataset.size = String(want);
+    loadImage(img, url);
+    return;
+  }
+  // Showing a picture already: fetch and decode the other size in the
+  // background, then swap — so the image never goes blank.
+  if (img._pending === url) return;
+  img._pending = url;
+  const next = new Image();
+  next.src = url;
+  next.decode().then(() => {
+    if (img._pending !== url || !img.isConnected) return;
+    img._pending = null;
+    img._url = url;
+    img._tries = 0;
+    img.src = url;                 // already decoded: shows at once
+    node.dataset.size = String(want);
+  }).catch(() => {
+    if (img._pending === url) img._pending = null;   // try again after the next move
+  });
+}
+
+function loadImage(img, url) {
+  img._url = url;
+  img._tries = 0;
+  img.src = url;
+  watchImage(img);
+}
+
+// Nothing after 30 s: start the download again.
+function watchImage(img) {
+  clearTimeout(img._watch);
+  img._watch = setTimeout(() => {
+    if (img.isConnected && !(img.complete && img.naturalWidth)) retryImage(img);
+  }, 30000);
+}
+
+function retryImage(img) {
+  clearTimeout(img._watch);
+  const n = (img._tries || 0) + 1;
+  img._tries = n;
+  if (n > 8 || !img.isConnected) { img.classList.add('loaded'); return; }
+  const url = img._url;
+  setTimeout(() => {
+    if (!img.isConnected || img._url !== url) return;
+    img.src = url + (url.includes('?') ? '&' : '?') + 'retry=' + n;
+    watchImage(img);
+  }, Math.min(15000, 500 * 2 ** n));
+}
+
+// After zooming in, load sharper copies of the images on screen.
+let sizesTimer;
+function queueSizes() {
+  clearTimeout(sizesTimer);
+  // Once the board has stopped moving: every image gets the size it needs now
+  // (sharper on screen when zoomed in, smaller when zoomed out or off screen).
+  sizesTimer = setTimeout(() => {
+    for (const [id, node] of nodes) {
+      const it = items.get(id);
+      if (it?.kind === 'image') sizeImage(node, it);
+    }
+  }, 300);
 }
 
 function maxZ() {
@@ -440,14 +606,26 @@ function updateEmpty() {
 // ---------- rendering items ----------
 
 function upsert(it) {
-  boundsChanged();
+  // Not on the page being shown (e.g. moved to another page): take it off screen.
+  if (!onPage(it)) {
+    if (nodes.has(it.id)) removeNode(it.id);
+    return null;
+  }
   items.set(it.id, it);
   let node = nodes.get(it.id);
+  // Unchanged since it was last drawn: leave the page alone. Every refresh
+  // from the server passes every item through here, and rewriting identical
+  // text still makes the browser lay out and redraw it.
+  // (Tags are included: renaming or recolouring one changes how items look.)
+  const sig = JSON.stringify(it) + '|' + (it.id === selectedId) + '|' + JSON.stringify(board?.tags || null);
+  if (node && node._sig === sig) return node;
+  boundsChanged();
   if (!node) {
     node = buildNode(it);
     nodes.set(it.id, node);
     world.append(node);
   }
+  node._sig = sig;
   node.style.left = it.x + 'px';
   node.style.top = it.y + 'px';
   node.style.width = it.w + 'px';
@@ -456,16 +634,19 @@ function upsert(it) {
     const img = node.querySelector('img');
     // Reserve the right height before the image has loaded.
     img.style.aspectRatio = it.iw && it.ih ? `${it.iw} / ${it.ih}` : '';
-    const src = fileUrl(it.file);
-    if (img.getAttribute('src') !== src) img.src = src;
+    sizeImage(node, it);
     const cap = node.querySelector('.caption');
-    if (cap !== editing) cap.textContent = it.caption || '';
+    if (cap !== editing && cap.textContent !== (it.caption || '')) cap.textContent = it.caption || '';
   } else {
     const t = node.querySelector('.text');
-    if (t !== editing) t.textContent = it.text || '';
+    if (t !== editing && t.textContent !== (it.text || '')) t.textContent = it.text || '';
     t.style.fontSize = (it.font || 28) + 'px';
   }
   node.classList.toggle('selected', it.id === selectedId);
+  if (it.id === selectedId) queueToolsFit();
+  for (const f of hooks.itemRender) f(node, it);
+  // Being edited: some of it wasn't written, so draw it again next time.
+  if (editing && node.contains(editing)) node._sig = null;
   return node;
 }
 
@@ -476,8 +657,8 @@ function buildNode(it) {
     const img = el('img');
     img.alt = '';
     img.draggable = false;
-    img.onload = () => { img.classList.add('loaded'); boundsChanged(); };
-    img.onerror = () => img.classList.add('loaded');
+    img.onload = () => { clearTimeout(img._watch); img.classList.add('loaded'); boundsChanged(); };
+    img.onerror = () => retryImage(img);
     node.append(img, el('div', 'caption'));
   } else {
     node.append(el('div', 'text'));
@@ -494,10 +675,8 @@ function buildNode(it) {
     );
   } else {
     inner.append(toolBtn(icon('caption', 17), 'Caption', () => startEdit(node.querySelector('.caption'), it.id)));
-    if (it.source) {
-      inner.append(toolBtn(icon('external', 16), 'Open original', () => window.open(it.source, '_blank', 'noopener')));
-    }
   }
+  for (const f of hooks.itemTools) f(inner, it, node);
   const del = toolBtn(icon('trash', 16), 'Remove', () => deleteItem(it.id));
   del.classList.add('del');
   inner.append(del);
@@ -520,6 +699,31 @@ function select(id) {
   if (selectedId) nodes.get(selectedId)?.classList.remove('selected');
   selectedId = id;
   if (id) nodes.get(id)?.classList.add('selected');
+  queueToolsFit();
+}
+
+// Keep the selected item's toolbar on screen: slide it sideways, or show it
+// below the item when there's no room above (common on phones).
+let toolsQueued = false;
+function queueToolsFit() {
+  if (toolsQueued) return;
+  toolsQueued = true;
+  requestAnimationFrame(() => { toolsQueued = false; fitTools(); });
+}
+function fitTools() {
+  const node = selectedId && nodes.get(selectedId);
+  const tools = node?.querySelector(':scope > .tools');
+  if (!tools) return;
+  const vw = vpRect.width, top = vpRect.top;
+  const nr = node.getBoundingClientRect();
+  tools.style.setProperty('--tdx', '0px');
+  tools.classList.toggle('below', nr.top - top < 120 && nr.bottom - top < vpRect.height - 160);
+  const r = tools.getBoundingClientRect();
+  const margin = 10;
+  let dx = 0;
+  if (r.left < margin) dx = margin - r.left;
+  else if (r.right > vw - margin) dx = vw - margin - r.right;
+  if (dx) tools.style.setProperty('--tdx', dx + 'px');
 }
 
 function removeNode(id) {
@@ -554,33 +758,112 @@ function clampView(v) {
   };
   return {
     s: v.s,
-    x: axis(v.x, b.x0, b.x1, viewport.clientWidth),
-    y: axis(v.y, b.y0, b.y1, viewport.clientHeight),
+    x: axis(v.x, b.x0, b.x1, vpRect.width),
+    y: axis(v.y, b.y0, b.y1, vpRect.height),
   };
 }
 
+// Called on every pan/zoom step, so keep it cheap: only the board's transform
+// changes each frame; everything else is updated when its value changes, or
+// shortly after the movement stops.
+let shownZoom = null, shownInv = null, invTimer = 0, movingTimer = 0;
+const coarse = matchMedia('(pointer: coarse)').matches;
+const zoomIn = $('#zoom-in'), zoomOut = $('#zoom-out');
 function applyView() {
+  lastViewAt = performance.now();
   Object.assign(view, clampView(view));
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
-  world.style.setProperty('--inv', 1 / view.s);
-  zoomLabel.textContent = Math.round(view.s * 100) + '%';
-  $('#zoom-in').disabled = view.s >= ZOOM_MAX - 1e-6;
-  $('#zoom-out').disabled = view.s <= ZOOM_MIN + 1e-6;
+  // move as one layer while the view keeps changing
+  // (Touch screens keep the board on its own layer all the time: see style.css.)
+  if (!movingTimer && !coarse) world.classList.add('moving');
+  clearTimeout(movingTimer);
+  movingTimer = setTimeout(() => {
+    movingTimer = 0;
+    world.classList.remove('moving');
+    if (selectedId && !locked) queueToolsFit();   // measuring forces a layout: only once stopped
+  }, 180);
+  const pct = Math.round(view.s * 100);
+  if (pct !== shownZoom) {
+    shownZoom = pct;
+    zoomLabel.textContent = pct + '%';
+    zoomIn.disabled = view.s >= ZOOM_MAX - 1e-6;
+    zoomOut.disabled = view.s <= ZOOM_MIN + 1e-6;
+  }
+  // --inv keeps toolbars, outlines and tags the same size on screen. Changing it
+  // restyles those elements, so during a zoom do it a few times a second, not every frame.
+  if (1 / view.s !== shownInv && !invTimer) {
+    invTimer = setTimeout(() => {
+      invTimer = 0;
+      shownInv = 1 / view.s;
+      world.style.setProperty('--inv', shownInv);
+    }, shownInv === null ? 0 : 90);
+  }
   queueGrid();
   saveViewSoon();
+  queueSizes();
+  perfFrame();
+}
+// Finger moves can arrive faster than the screen refreshes: apply at most once per frame.
+let viewQueued = false;
+function queueView() {
+  if (viewQueued) return;
+  viewQueued = true;
+  requestAnimationFrame(() => { viewQueued = false; applyView(); });
+}
+
+// Speed probe for real devices: open the board with ?perf once, and each
+// gesture's frame times are sent to the server, which prints them.
+const perfOn = (() => {
+  try {
+    if (new URLSearchParams(location.search).has('perf')) sessionStorage.setItem('perf', '1');
+    return sessionStorage.getItem('perf') === '1';
+  } catch { return false; }
+})();
+let perfRun = null;
+function perfFrame() {
+  if (!perfOn || perfRun) return;
+  perfRun = { start: performance.now(), frames: [], last: performance.now(), idle: 0 };
+  const tick = (t) => {
+    const r = perfRun;
+    r.frames.push(t - r.last); r.last = t;
+    if (lastViewAt < t - 400) { perfRun = null; perfSend(r); return; }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+let lastViewAt = 0;
+function perfSend(r) {
+  const f = r.frames.slice(1).sort((a, b) => a - b);
+  if (f.length < 10) return;
+  const pick = (q) => +f[Math.min(f.length - 1, Math.floor(q * f.length))].toFixed(1);
+  const body = {
+    frames: f.length, ms: Math.round(r.last - r.start),
+    median: pick(0.5), p90: pick(0.9), p99: pick(0.99), max: +f[f.length - 1].toFixed(1),
+    slow: f.filter((x) => x > 25).length,
+    zoom: Math.round(view.s * 100), dpr: window.devicePixelRatio,
+    vw: innerWidth, vh: innerHeight, items: nodes.size,
+    imgs: [...document.querySelectorAll('.item.image img')].map((i) => i.naturalWidth).join(','),
+    ua: navigator.userAgent.slice(0, 120),
+  };
+  fetch('/api/debug/perf', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
 }
 
 let saveViewTimer;
 function saveViewSoon() {
   clearTimeout(saveViewTimer);
   saveViewTimer = setTimeout(() => {
-    try { if (board) localStorage.setItem('view:' + board.path, JSON.stringify(view)); } catch {}
+    saveViewNow();
   }, 300);
+}
+
+const viewKey = () => 'view:' + board.path + (currentPage && currentPage !== board.pages?.[0]?.id ? '#' + currentPage : '');
+function saveViewNow() {
+  try { if (board) localStorage.setItem(viewKey(), JSON.stringify(view)); } catch {}
 }
 
 function restoreView() {
   try {
-    const v = JSON.parse(localStorage.getItem('view:' + board.path));
+    const v = JSON.parse(localStorage.getItem(viewKey()));
     if (v && isFinite(v.x) && isFinite(v.y) && v.s > 0) {
       Object.assign(view, { x: v.x, y: v.y, s: clamp(v.s, ZOOM_MIN, ZOOM_MAX) });
       applyView();
@@ -625,16 +908,16 @@ function zoomStep(dir) {
   const next = dir > 0
     ? steps.find((s) => s > cur + 0.01) ?? ZOOM_MAX
     : [...steps].reverse().find((s) => s < cur - 0.01) ?? ZOOM_MIN;
-  animateTo(zoomTarget(viewport.clientWidth / 2, viewport.clientHeight / 2, next));
+  animateTo(zoomTarget(vpRect.width / 2, vpRect.height / 2, next));
 }
 
 function toWorld(clientX, clientY) {
-  const r = viewport.getBoundingClientRect();
+  const r = vpRect;
   return { x: (clientX - r.left - view.x) / view.s, y: (clientY - r.top - view.y) / view.s };
 }
 
 function viewCenter() {
-  return toWorld(viewport.clientWidth / 2, viewport.clientHeight / 2);
+  return toWorld(vpRect.width / 2, vpRect.height / 2);
 }
 
 function contentBounds() {
@@ -652,7 +935,7 @@ function contentBounds() {
 }
 
 function viewFor(s, b) {
-  const w = viewport.clientWidth, h = viewport.clientHeight;
+  const w = vpRect.width, h = vpRect.height;
   if (!b) return { x: w / 2, y: h / 2, s };
   return {
     s,
@@ -673,8 +956,8 @@ function fit() {
   if (!b) return animateTo(viewFor(ZOOM_DEFAULT, null));
   const pad = 120;
   const s = clamp(Math.min(
-    (viewport.clientWidth - pad * 2) / (b.x1 - b.x0 || 1),
-    (viewport.clientHeight - pad * 2) / (b.y1 - b.y0 || 1),
+    (vpRect.width - pad * 2) / (b.x1 - b.x0 || 1),
+    (vpRect.height - pad * 2) / (b.y1 - b.y0 || 1),
     ZOOM_DEFAULT,
   ), ZOOM_MIN, ZOOM_MAX);
   animateTo(viewFor(s, b));
@@ -688,11 +971,11 @@ zoomLabel.onclick = fit;
 viewport.addEventListener('wheel', (e) => {
   e.preventDefault();
   if (drag) return;
-  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewport.clientHeight : 1;
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? vpRect.height : 1;
   const dx = e.deltaX * unit, dy = e.deltaY * unit;
   if (e.metaKey || e.ctrlKey || spaceHeld) {
     cancelAnimationFrame(anim);
-    const r = viewport.getBoundingClientRect();
+    const r = vpRect;
     const pinch = e.ctrlKey && !e.metaKey && !spaceHeld;   // macOS reports pinch as ctrl+wheel
     const factor = clamp(Math.exp(-dy * (pinch ? 0.01 : 0.004)), 0.8, 1.25);
     zoomAt(e.clientX - r.left, e.clientY - r.top, view.s * factor);
@@ -709,7 +992,7 @@ let gestureBase = 1;
 viewport.addEventListener('gesturestart', (e) => { e.preventDefault(); gestureBase = view.s; });
 viewport.addEventListener('gesturechange', (e) => {
   e.preventDefault();
-  const r = viewport.getBoundingClientRect();
+  const r = vpRect;
   zoomAt(e.clientX - r.left, e.clientY - r.top, gestureBase * e.scale);
 });
 document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -737,58 +1020,112 @@ function queueGrid() {
   requestAnimationFrame(() => { gridQueued = false; drawGrid(); });
 }
 
-function drawGrid() {
-  const dpr = window.devicePixelRatio || 1;
-  const w = viewport.clientWidth, h = viewport.clientHeight;
+// The dot grid is drawn once onto a canvas a little larger than the screen.
+// Scrolling only slides that canvas, and during a zoom it's stretched; it's
+// drawn again only when the stretch gets large or the zoom pauses.
+let gridBase = '', gridP = 32, gridAlpha = -1, gridRedraw = 0;
+const GRID_STRETCH = 1.25;
+function drawGrid(now) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = vpRect.width, h = vpRect.height;   // cached: reading clientWidth would force a layout
   if (!w || !h) return;
-  if (grid.width !== Math.round(w * dpr) || grid.height !== Math.round(h * dpr)) {
-    grid.width = Math.round(w * dpr);
-    grid.height = Math.round(h * dpr);
-  }
-  gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  gctx.clearRect(0, 0, w, h);
 
   let L = GRID * view.s;
   while (L < 16) L *= 2;
   while (L >= 32) L /= 2;
   const fineAlpha = (L - 16) / 16;   // 0..1: how visible the in-between dots are
-  const r = 1.1;
+  const P = 2 * L;                   // tile: 2x2 grid cells, in CSS px
+  const base = [dotColor, w, h, dpr].join('|');
+  let k = P / gridP;                 // stretch of what's drawn
 
-  const i0 = Math.floor(-view.x / L) - 1, i1 = Math.ceil((w - view.x) / L) + 1;
-  const j0 = Math.floor(-view.y / L) - 1, j1 = Math.ceil((h - view.y) / L) + 1;
-  const strong = new Path2D(), faint = new Path2D();
-  for (let i = i0; i <= i1; i++) {
-    const x = view.x + i * L;
-    for (let j = j0; j <= j1; j++) {
-      const y = view.y + j * L;
-      const p = (i % 2 === 0 && j % 2 === 0) ? strong : faint;
-      p.moveTo(x + r, y);
-      p.arc(x, y, r, 0, Math.PI * 2);
+  const fresh = base !== gridBase || k > GRID_STRETCH || k < 1 / GRID_STRETCH;
+  if (fresh || now) {
+    gridBase = base;
+    const T = Math.max(2, Math.round(P * dpr));
+    gridP = T / dpr;
+    gridAlpha = fineAlpha;
+    k = P / gridP;
+    // One fixed size (resizing a canvas is slow): enough to cover the screen
+    // plus a tile of the largest spacing, even when shrunk by GRID_STRETCH.
+    const cw = Math.ceil((w + 2 * 64) * GRID_STRETCH), ch = Math.ceil((h + 2 * 64) * GRID_STRETCH);
+    if (grid._w !== cw || grid._h !== ch || grid._dpr !== dpr) {
+      grid._w = cw; grid._h = ch; grid._dpr = dpr;
+      grid.width = Math.ceil(cw * dpr);
+      grid.height = Math.ceil(ch * dpr);
+      grid.style.width = cw + 'px';
+      grid.style.height = ch + 'px';
     }
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = T;
+    const t = tile.getContext('2d');
+    t.fillStyle = dotColor;
+    const r = 1.1 * dpr, q = T / 4;
+    const dot = (x, y) => { t.beginPath(); t.arc(x, y, r, 0, Math.PI * 2); t.fill(); };
+    dot(q, q);
+    if (fineAlpha > 0.01) {
+      t.globalAlpha = fineAlpha;
+      dot(3 * q, q); dot(q, 3 * q); dot(3 * q, 3 * q);
+    }
+    gctx.setTransform(1, 0, 0, 1, 0, 0);
+    gctx.clearRect(0, 0, grid.width, grid.height);
+    gctx.fillStyle = gctx.createPattern(tile, 'repeat');
+    gctx.fillRect(0, 0, grid.width, grid.height);
+  } else if (Math.abs(k - 1) > 0.001 || Math.abs(fineAlpha - gridAlpha) > 0.02) {
+    // zooming: stretch for now, draw properly once it settles
+    clearTimeout(gridRedraw);
+    gridRedraw = setTimeout(() => drawGrid(true), 150);
   }
-  gctx.fillStyle = dotColor;
-  gctx.fill(strong);
-  if (fineAlpha > 0.01) {
-    gctx.globalAlpha = fineAlpha;
-    gctx.fill(faint);
-    gctx.globalAlpha = 1;
-  }
+  // Strong dots sit on the board's even grid lines.
+  const Pk = gridP * k;
+  const mod = (a, n) => ((a % n) + n) % n;
+  const tx = mod(view.x - Pk / 4, Pk) - Pk, ty = mod(view.y - Pk / 4, Pk) - Pk;
+  grid.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${k})`;
 }
 
-new ResizeObserver(() => drawGrid()).observe(viewport);
+new ResizeObserver(() => { measureViewport(); drawGrid(); }).observe(viewport);
 
 // ---------- pointer: pan, move, resize ----------
 
+// Fingers on the screen (touch only), for pinch-zoom.
+const touches = new Map();   // pointerId -> { x, y }
+const pinchInfo = () => {
+  const [a, b] = [...touches.values()];
+  return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+};
+
 viewport.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch') {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2) {
+      // A second finger: pinch to zoom (and pan). Undo a move the first finger started.
+      if (drag?.type === 'move' && drag.moved) {
+        const it = items.get(drag.id), node = nodes.get(drag.id);
+        if (it && node) { it.x = drag.ox; it.y = drag.oy; node.style.left = it.x + 'px'; node.style.top = it.y + 'px'; }
+      }
+      if (touches.size === 2) {
+        cancelAnimationFrame(anim);
+        const r = vpRect;
+        drag = { type: 'pinch', start: pinchInfo(), view: { ...view }, left: r.left, top: r.top };
+        viewport.classList.add('panning');
+      }
+      viewport.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
+  }
   if (e.target.closest('[contenteditable]')) return;
   if (editing) editing.blur();
   const node = e.target.closest('.item');
 
-  if (!node || e.button === 1 || spaceHeld) {
+  if (!node || e.button === 1 || spaceHeld || locked) {
     if (e.button !== 0 && e.button !== 1) return;
-    if (!spaceHeld) select(null);
+    // Locked: tapping an item selects it (to see its tags), dragging pans.
+    // Selecting waits for the finger to lift, so a scroll that starts on an
+    // image doesn't select it (and restyle it) on the way.
+    const tap = locked ? (node ? node.dataset.id : null) : undefined;
+    if (!spaceHeld && tap === undefined) select(null);
     cancelAnimationFrame(anim);
-    drag = { type: 'pan', sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y };
+    drag = { type: 'pan', sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y, tap };
     viewport.classList.add('panning');
   } else {
     if (e.button !== 0) return;
@@ -810,12 +1147,24 @@ viewport.addEventListener('pointerdown', (e) => {
 
 viewport.addEventListener('pointermove', (e) => {
   lastPointer = toWorld(e.clientX, e.clientY);
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (!drag) return;
+  if (drag.type === 'pinch') {
+    if (touches.size < 2) return;
+    const { start, view: v0, left, top } = drag, now = pinchInfo();
+    const s = clamp(v0.s * now.d / start.d, ZOOM_MIN, ZOOM_MAX);
+    // keep the board point that was between the fingers between them
+    const wx = (start.mx - left - v0.x) / v0.s, wy = (start.my - top - v0.y) / v0.s;
+    Object.assign(view, { s, x: now.mx - left - wx * s, y: now.my - top - wy * s });
+    queueView();
+    return;
+  }
   const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
   if (drag.type === 'pan') {
+    if (!drag.moved && Math.hypot(dx, dy) >= 10) drag.moved = true;
     view.x = drag.ox + dx;
     view.y = drag.oy + dy;
-    applyView();
+    queueView();
     return;
   }
   if (!drag.moved && Math.hypot(dx, dy) < 3) return;
@@ -839,7 +1188,8 @@ function endDrag() {
   const d = drag;
   drag = null;
   viewport.classList.remove('panning');
-  if (d.type === 'pan') return;
+  if (d.type === 'pan' && d.tap !== undefined && !d.moved) select(d.tap);
+  if (d.type === 'pan' || d.type === 'pinch') return;
   const it = items.get(d.id);
   if (!it) return;
   const patch = {};
@@ -847,27 +1197,123 @@ function endDrag() {
   if (d.moved && d.type === 'resize') patch.w = it.w;
   if (d.raised) patch.z = it.z;
   if (Object.keys(patch).length) save(it.id, patch);
+  if (d.moved && d.type === 'move') recordPatch(it.id, 'Move', { x: d.ox, y: d.oy }, { x: it.x, y: it.y });
+  if (d.moved && d.type === 'resize') recordPatch(it.id, 'Resize', { w: d.ow }, { w: it.w });
 }
-viewport.addEventListener('pointerup', endDrag);
-viewport.addEventListener('pointercancel', endDrag);
+// Double-tap: browsers on phones don't send dblclick reliably, so spot two
+// quick taps in the same place ourselves.
+let lastTap = null, lastTouchDouble = 0;
+function touchUp(e) {
+  if (e.pointerType !== 'touch') { endDrag(); return; }
+  const wasPinch = drag?.type === 'pinch';
+  const d = drag;
+  touches.delete(e.pointerId);
+  if (wasPinch) {
+    if (touches.size < 2) { drag = null; viewport.classList.remove('panning'); lastTap = null; }
+    return;
+  }
+  const still = d && !d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 10;
+  endDrag();
+  if (e.type !== 'pointerup' || !still) { lastTap = null; return; }
+  const now = performance.now();
+  if (lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
+    lastTap = null;
+    lastTouchDouble = now;
+    doubleAt(e.target, e.clientX, e.clientY);
+  } else {
+    lastTap = { t: now, x: e.clientX, y: e.clientY };
+  }
+}
+viewport.addEventListener('pointerup', touchUp);
+viewport.addEventListener('pointercancel', touchUp);
 
-viewport.addEventListener('dblclick', (e) => {
-  if (e.target.closest('[contenteditable], .tools')) return;
-  const node = e.target.closest('.item');
+// Double-click / double-tap: edit an item's text or caption, or add text on the board.
+function doubleAt(target, clientX, clientY) {
+  if (locked || target.closest('[contenteditable], .tools')) return;
+  const node = target.closest('.item');
   if (node) {
     const it = items.get(node.dataset.id);
     if (it) startEdit(node.querySelector(it.kind === 'text' ? '.text' : '.caption'), it.id);
   } else {
-    const p = toWorld(e.clientX, e.clientY);
+    const p = toWorld(clientX, clientY);
     newText({ x: p.x, y: p.y - 18 });
   }
+}
+viewport.addEventListener('dblclick', (e) => {
+  if (performance.now() - lastTouchDouble < 600) return;   // already handled as a double-tap
+  doubleAt(e.target, e.clientX, e.clientY);
 });
 
 async function save(id, patch) {
   try {
-    const updated = await api('PATCH', '/api/items/' + encodeURIComponent(id), patch);
-    if (items.has(id)) upsert(Object.assign(items.get(id), updated));
+    const updated = await saving(id, () => api('PATCH', '/api/items/' + encodeURIComponent(id), patch));
+    // Replace, don't merge: fields back at their default are left out of the reply.
+    if (items.has(id)) upsert(updated);
   } catch (err) { toast('Couldn’t save that change: ' + err.message); }
+}
+
+// ---------- changes that can be undone ----------
+// Every change made in this page is reported to undoLog with a way to reverse
+// it. Undo/redo throw if the item is gone (e.g. removed by an AI assistant).
+
+const DEFAULTS = { caption: '', font: 0, priority: 'default', tags: [] };
+
+// Patch an item on the server and show the result (throws on failure).
+async function applyPatch(id, patch) {
+  const updated = await saving(id, () => api('PATCH', '/api/items/' + encodeURIComponent(id), patch));
+  upsert(updated);   // replace, don't merge (see save)
+  updateEmpty();
+  return updated;
+}
+
+// The item's current values for the keys of `patch` (to undo it).
+function valuesBefore(it, patch) {
+  const before = {};
+  for (const k of Object.keys(patch)) {
+    const v = it[k];
+    before[k] = v === undefined || v === null ? DEFAULTS[k] : Array.isArray(v) ? [...v] : v;
+  }
+  return before;
+}
+
+// Change an item right away, save it, and make it undoable.
+// e.g. changeItem(id, 'Prioritize', { priority: 'prioritized' })
+function changeItem(id, label, patch) {
+  const it = items.get(id);
+  if (!it) return;
+  const before = valuesBefore(it, patch);
+  Object.assign(it, patch);
+  upsert(it);
+  save(id, patch);
+  recordPatch(id, label, before, patch);
+}
+
+function recordPatch(id, label, before, after) {
+  undoLog.record({ label, undo: () => applyPatch(id, before), redo: () => applyPatch(id, after) });
+}
+
+// Remove an item (its file goes to the board's .trash). Returns what's needed to restore it.
+async function removeItem(id) {
+  const gone = await api('DELETE', '/api/items/' + encodeURIComponent(id));
+  removeNode(id);
+  return gone;   // { item, trashed }
+}
+
+async function restoreItem(gone) {
+  const it = await api('POST', '/api/items/restore', { item: gone.item, trashed: gone.trashed });
+  upsert(it);
+  updateEmpty();
+  return it;
+}
+
+// A new item was added: undo removes it, redo brings it back.
+function recordAdded(it, label) {
+  let gone;
+  undoLog.record({
+    label,
+    undo: async () => { gone = await removeItem(it.id); },
+    redo: async () => { await restoreItem(gone); },
+  });
 }
 
 // ---------- editing text & captions ----------
@@ -896,10 +1342,15 @@ function startEdit(target, id) {
     if (!it) return;
     if (isCaption) {
       target.textContent = value.trim();
-      if (value.trim() !== (it.caption || '')) save(id, { caption: value });
+      if (value.trim() !== (it.caption || '')) {
+        recordPatch(id, 'Edit caption', { caption: it.caption || '' }, { caption: value.trim() });
+        it.caption = value.trim();
+        save(id, { caption: value });
+      }
     } else if (!value.trim()) {
       deleteItem(id);
     } else if (value !== it.text) {
+      recordPatch(id, 'Edit text', { text: it.text }, { text: value });
       it.text = value;
       save(id, { text: value });
     }
@@ -941,9 +1392,10 @@ async function commitNewText(target, value) {
 
 async function createText(text, at, w) {
   try {
-    const it = await api('POST', '/api/texts', { text, x: Math.round(at.x), y: Math.round(at.y), w });
+    const it = await api('POST', '/api/texts', { text, x: Math.round(at.x), y: Math.round(at.y), w, page: currentPage });
     upsert(it);
     select(it.id);
+    recordAdded(it, 'Add text');
   } catch (err) { toast(err.message); }
   updateEmpty();
 }
@@ -951,15 +1403,21 @@ async function createText(text, at, w) {
 function setFont(id, factor) {
   const it = items.get(id);
   if (!it) return;
+  const before = { font: it.font || 0 };
   it.font = Math.round(clamp((it.font || 28) * factor, 10, 240));
   upsert(it);
   save(id, { font: it.font });
+  recordPatch(id, 'Text size', before, { font: it.font });
 }
 
 async function deleteItem(id) {
   try {
-    await api('DELETE', '/api/items/' + encodeURIComponent(id));
-    removeNode(id);
+    let gone = await removeItem(id);
+    undoLog.record({
+      label: 'Remove',
+      undo: async () => { await restoreItem(gone); },
+      redo: async () => { gone = await removeItem(id); },
+    });
   } catch (err) { toast(err.message); }
 }
 
@@ -975,9 +1433,10 @@ async function uploadFiles(files, at) {
     const x = Math.round(at.x - 150 + i * 36), y = Math.round(at.y - 100 + i * 36);
     i++;
     try {
-      const it = await api('POST', `/api/images?name=${encodeURIComponent(f.name || 'pasted')}&x=${x}&y=${y}`, f);
+      const it = await api('POST', `/api/images?name=${encodeURIComponent(f.name || 'pasted')}&x=${x}&y=${y}&page=${encodeURIComponent(currentPage || '')}`, f);
       upsert(it);
       select(it.id);
+      recordAdded(it, 'Add image');
     } catch (err) { toast(`Couldn’t add ${f.name || 'that image'}: ${err.message}`); }
   }
   updateEmpty();
@@ -990,11 +1449,12 @@ async function addFromUrl(url, at) {
     return uploadFiles([new File([blob], 'pasted.' + ext, { type: blob.type })], at);
   }
   toast('Adding image…', 15000);
-  const it = await api('POST', '/api/images/url', { url, x: Math.round(at.x - 150), y: Math.round(at.y - 100) });
+  const it = await api('POST', '/api/images/url', { url, x: Math.round(at.x - 150), y: Math.round(at.y - 100), page: currentPage });
   $('#toast').classList.remove('show');
   upsert(it);
   select(it.id);
   updateEmpty();
+  recordAdded(it, 'Add image');
 }
 
 // Add a link as an image if it is one (or has a preview image), otherwise as text.
@@ -1050,6 +1510,383 @@ $('#link-input').addEventListener('keydown', (e) => {
 $('#link-input').addEventListener('blur', () => {
   setTimeout(() => { if (!$('#link-input').value.trim()) showLinkInput(false); }, 150);
 });
+// ---------- generating images (OpenRouter) ----------
+
+const ASPECTS = ['1:1', '4:3', '3:4', '16:9', '9:16'];
+const gen = {
+  refs: [],           // reference images for the next generation (see refs.js)
+  settings: null,     // { openrouter: { connected, hint, from_env, file, file_managed, file_error }, model, aspect_ratio }
+  models: null,       // [{ id, name, description, aspect_ratios, created }]
+  model: null,
+  aspect: null,
+  at: null,           // where to put the next image (board coordinates), or the view centre
+};
+
+const ratio = (a) => { const [w, h] = a.split(':').map(Number); return w / h; };
+function nearestAspect(r) {
+  return ASPECTS.reduce((best, a) => Math.abs(Math.log(ratio(a) / r)) < Math.abs(Math.log(ratio(best) / r)) ? a : best);
+}
+// "Google: Nano Banana 2 (Gemini 3.1 Flash Image)" -> ["Nano Banana 2 (Gemini 3.1 Flash Image)", "Google"]
+function splitName(m) {
+  const i = m.name.indexOf(': ');
+  return i > 0 ? [m.name.slice(i + 2), m.name.slice(0, i)] : [m.name || m.id, m.id.split('/')[0]];
+}
+// "Nano Banana 2 (Gemini 3.1 Flash Image)" -> ["Nano Banana 2", "Gemini 3.1 Flash Image"]
+function nameParts(name) {
+  const m = name.match(/^(.*?)\s*\((.+)\)$/);
+  return m ? [m[1], m[2]] : [name, ''];
+}
+const modelInfo = (id) => gen.models?.find((m) => m.id === id);
+
+// "$0.04", "≈ $0.077", "from $0.011"
+function priceLabel(p) {
+  if (!p) return '';
+  const n = p.per_image;
+  const amount = n === 0 ? 'Free' : '$' + (n >= 1 ? n.toFixed(2) : String(Number(n.toPrecision(2))).replace(/^0(?=\.)/, '0'));
+  return (p.varies ? 'from ' : p.estimated ? '≈ ' : '') + amount;
+}
+function priceHint(p) {
+  if (!p) return 'Price unknown';
+  const per = { token: 'per output token', megapixel: 'per megapixel', image: 'per image', request: 'per image' }[p.unit] || 'per ' + p.unit;
+  if (p.varies) return `Price depends on size and quality; ${priceLabel(p).replace('from ', '')} for the smallest`;
+  if (p.estimated) return `Billed ${per} ($${p.unit_cost}): about ${priceLabel(p).replace('≈ ', '')} for a typical 1-megapixel image`;
+  return `${priceLabel(p)} per image`;
+}
+const modelLabel = (id) => { const m = modelInfo(id); return m ? nameParts(splitName(m)[0])[0] : (id || '').split('/').pop(); };
+
+async function openGen(prefill = {}) {
+  if (!gen.settings) {
+    try { gen.settings = await request('GET', '/api/settings'); }
+    catch (err) { return toast(err.message); }
+  }
+  if (!gen.settings.openrouter.connected) {
+    return keyModal(() => openGen(prefill));
+  }
+  showLinkInput(false);
+  $('#dock').hidden = true;
+  $('#gen').hidden = false;
+  gen.at = prefill.at || null;
+  if (prefill.prompt) $('#gen-prompt').value = prefill.prompt;
+  if (prefill.refs) gen.refs = prefill.refs.slice();   // reference images (see refs.js)
+  if (prefill.model) gen.model = prefill.model;
+  if (prefill.aspect) gen.aspect = prefill.aspect;
+  gen.model ||= gen.settings.model;
+  gen.aspect ||= gen.settings.aspect_ratio || '1:1';
+  growPrompt();
+  $('#gen-prompt').focus();
+  $('#gen-prompt').select();
+  renderGenControls();
+  if (!gen.models) {
+    try {
+      gen.models = await request('GET', '/api/images/models');
+      if (!gen.model || !modelInfo(gen.model)) gen.model = defaultModel();
+      renderGenControls();
+    } catch (err) {
+      $('#gen-model .chip-label').textContent = 'Models unavailable';
+      toast(err.message);
+    }
+  }
+}
+
+function defaultModel() {
+  const preferred = ['google/gemini-3.1-flash-image', 'openai/gpt-image-2', 'bytedance-seed/seedream-5-0-lite'];
+  return preferred.find((id) => modelInfo(id)) || gen.models?.[0]?.id || null;
+}
+
+function closeGen() {
+  $('#gen').hidden = true;
+  $('#gen-menu').hidden = true;
+  $('#dock').hidden = false;
+  gen.at = null;
+}
+
+function growPrompt() {
+  const t = $('#gen-prompt');
+  t.style.height = 'auto';
+  t.style.height = Math.min(t.scrollHeight, 180) + 'px';
+}
+
+// The aspect ratios the chosen model takes (all of ours, if it doesn't say).
+function aspectsFor(id) {
+  const m = modelInfo(id);
+  if (!m) return ASPECTS;
+  if (!m.aspect_ratios.length) return [];
+  return ASPECTS.filter((a) => m.aspect_ratios.includes(a));
+}
+
+function renderGenControls() {
+  $('#gen-model .chip-label').textContent = gen.models ? modelLabel(gen.model) : 'Loading models…';
+  const cur = modelInfo(gen.model);
+  $('#gen-model .chip-price').textContent = cur?.price ? priceLabel(cur.price) : '';
+  $('#gen-model .chip-price').title = cur ? priceHint(cur.price) : '';
+  $('#gen-model').title = gen.model ? `Model: ${gen.model}` : 'Choose a model';
+  hooks.genControls.forEach((f) => f());
+  const allowed = aspectsFor(gen.model);
+  if (allowed.length && !allowed.includes(gen.aspect)) gen.aspect = allowed.includes('1:1') ? '1:1' : allowed[0];
+  const box = $('#gen-aspects');
+  box.replaceChildren();
+  for (const a of allowed) {
+    const b = el('button', 'aspect' + (a === gen.aspect ? ' on' : ''));
+    b.type = 'button';
+    b.title = a;
+    const r = ratio(a);
+    const shape = el('i');
+    shape.style.width = Math.round(r >= 1 ? 16 : 16 * r) + 'px';
+    shape.style.height = Math.round(r >= 1 ? 16 / r : 16) + 'px';
+    b.append(shape);
+    b.onclick = () => { gen.aspect = a; renderGenControls(); $('#gen-prompt').focus(); };
+    box.append(b);
+  }
+  const s = gen.settings?.openrouter;
+  $('#gen-key-hint').textContent = s?.from_env ? 'Key from OPENROUTER_API_KEY' : `OpenRouter key ${s?.hint || ''}`;
+  $('#gen-key').hidden = !!s?.from_env;
+}
+
+// model picker
+let menuIndex = 0;
+let menuRows = [];   // the models shown, in order
+
+function openMenu() {
+  if (!gen.models) return;
+  $('#gen-menu').hidden = false;
+  $('#gen-search').value = '';
+  renderMenu();
+  menuIndex = Math.max(0, menuRows.findIndex((m) => m.id === gen.model));
+  markActive(true);
+  $('#gen-search').focus();
+}
+function closeMenu() {
+  $('#gen-menu').hidden = true;
+  $('#gen-prompt').focus();
+}
+// Models matching the search, grouped by provider (A–Z), newest first in each.
+function menuMatches() {
+  const q = $('#gen-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const found = gen.models.filter((m) => {
+    const hay = (m.name + ' ' + m.id).toLowerCase();
+    return q.every((w) => hay.includes(w));
+  });
+  return found
+    .map((m) => ({ m, by: splitName(m)[1] }))
+    .sort((a, b) => a.by.localeCompare(b.by) || b.m.created - a.m.created)
+    .map(({ m }) => m);
+}
+function renderMenu() {
+  const list = $('#gen-list');
+  list.replaceChildren();
+  list.scrollTop = 0;
+  menuRows = menuMatches();
+  if (!menuRows.length) list.append(el('div', 'menu-empty', 'No models match'));
+  let group = null;
+  menuRows.forEach((m, i) => {
+    const [full, by] = splitName(m);
+    if (by !== group) {
+      group = by;
+      list.append(el('div', 'menu-group', by));
+    }
+    const [name, detail] = nameParts(full);
+    const row = el('button', 'menu-item' + (m.id === gen.model ? ' selected' : ''));
+    row.type = 'button';
+    row.dataset.i = i;
+    row.title = m.description || m.id;
+    const label = el('span', 'mi-name', name);
+    if (detail) label.append(el('small', '', detail));
+    const price = el('span', 'mi-price', priceLabel(m.price));
+    price.title = priceHint(m.price);
+    row.append(label);
+    // Models that can work from reference images
+    if (m.max_references) {
+      const r = el('span', 'mi-refs');
+      r.innerHTML = icon('image', 13);
+      r.title = m.min_references
+        ? `Edits images: needs ${m.min_references}${m.max_references > m.min_references ? `–${m.max_references}` : ''} reference image${m.max_references === 1 ? '' : 's'}`
+        : `Takes up to ${m.max_references} reference image${m.max_references === 1 ? '' : 's'}`;
+      row.append(r);
+    }
+    row.append(price);
+    if (m.id === gen.model) row.insertAdjacentHTML('beforeend', icon('check', 16));
+    row.onclick = () => pickModel(m.id);
+    row.onpointermove = () => { if (menuIndex !== i) { menuIndex = i; markActive(false); } };
+    list.append(row);
+  });
+}
+// Highlight the keyboard row, and scroll the list (only the list) to show it.
+function markActive(center) {
+  const list = $('#gen-list');
+  for (const r of list.querySelectorAll('.menu-item.active')) r.classList.remove('active');
+  const row = list.querySelector(`.menu-item[data-i="${menuIndex}"]`);
+  if (!row) return;
+  row.classList.add('active');
+  const top = row.offsetTop, bottom = top + row.offsetHeight;
+  const header = 34;   // room for the sticky provider heading
+  if (center) list.scrollTop = top - list.clientHeight / 2 + row.offsetHeight / 2;
+  else if (top - header < list.scrollTop) list.scrollTop = top - header;
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight + 8;
+}
+function pickModel(id) {
+  gen.model = id;
+  renderGenControls();
+  closeMenu();
+}
+$('#gen-model').onclick = () => ($('#gen-menu').hidden ? openMenu() : closeMenu());
+$('#gen-search').oninput = () => { menuIndex = 0; renderMenu(); markActive(false); };
+$('#gen-search').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    menuIndex = clamp(menuIndex + (e.key === 'ArrowDown' ? 1 : -1), 0, menuRows.length - 1);
+    markActive(false);
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    const m = menuRows[menuIndex];
+    if (m) pickModel(m.id);
+  } else if (e.key === 'Escape') {
+    e.preventDefault(); e.stopPropagation();
+    closeMenu();
+  }
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!$('#gen-menu').hidden && !e.target.closest('#gen-menu, #gen-model')) $('#gen-menu').hidden = true;
+});
+$('#gen-key').onclick = () => { $('#gen-menu').hidden = true; keyModal(() => openGen()); };
+
+$('#add-gen').onclick = () => openGen();
+$('#gen-close').onclick = closeGen;
+$('#gen-prompt').addEventListener('input', growPrompt);
+$('#gen-prompt').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $('#gen').requestSubmit();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    closeGen();
+  }
+});
+$('#gen').onsubmit = (e) => {
+  e.preventDefault();
+  const prompt = $('#gen-prompt').value.trim();
+  if (!prompt) return $('#gen-prompt').focus();
+  if (!gen.model) return toast('Choose a model first');
+  const aspect = aspectsFor(gen.model).length ? gen.aspect : null;
+  generateInPlace({ prompt, model: gen.model, aspect, refs: (gen.refs || []).slice(), at: gen.at || viewCenter() });
+  gen.refs = [];
+  closeGen();
+};
+
+// A reference image as the server takes it: exactly one of item / file / data / url.
+const refInput = (r) => r.item ? { item: r.item } : r.file ? { file: r.file } : r.data ? { data: r.data } : { url: r.url };
+
+// Put a placeholder on the board right away, and swap in the picture when it's ready.
+function generateInPlace(job) {
+  const w = 320;
+  const h = Math.round(w / (job.aspect ? ratio(job.aspect) : 1));
+  // Several at once: step each new one down and to the right.
+  const n = world.querySelectorAll('.generating').length;
+  const x = Math.round(job.at.x - w / 2 + n * 28);
+  const y = Math.round(job.at.y - h / 2 + n * 28);
+
+  const ph = el('div', 'generating');
+  Object.assign(ph.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', zIndex: maxZ() + 1 });
+  const meta = el('div', 'g-meta');
+  meta.append(el('span', 'spin'), el('span', '', `Generating with ${modelLabel(job.model)}`));
+  ph.append(el('div', 'g-prompt', job.prompt), meta);
+  world.append(ph);
+  updateEmpty();
+
+  const forBoard = board.path;
+  // Not through api(): it can take a minute, and syncing shouldn't wait for it.
+  const references = (job.refs || []).map(refInput);
+  request('POST', '/api/images/generate', { prompt: job.prompt, model: job.model, aspect_ratio: job.aspect, references, x, y, w, page: currentPage })
+    .then((it) => {
+      ph.remove();
+      // (if another board was opened meanwhile, the image was saved to the one it was made for)
+      if (board?.path === forBoard) { upsert(it); select(it.id); recordAdded(it, 'Generate image'); }
+      updateEmpty();
+    })
+    .catch((err) => {
+      ph.classList.add('failed');
+      meta.replaceChildren(el('span', '', modelLabel(job.model)));
+      const actions = el('div', 'g-actions');
+      actions.append(
+        button('Try again', 'sm', () => { ph.remove(); generateInPlace({ ...job, at: { x: x + w / 2, y: y + h / 2 } }); }),
+        button('Edit prompt', 'sm', () => { ph.remove(); updateEmpty(); openGen({ ...job, at: { x: x + w / 2, y: y + h / 2 } }); }),
+        button('Dismiss', 'sm', () => { ph.remove(); updateEmpty(); }),
+      );
+      ph.append(el('div', 'g-error', err.message.charAt(0).toUpperCase() + err.message.slice(1)), actions);
+      for (const b of actions.children) b.onpointerdown = (e) => e.stopPropagation();
+      if (/API key/i.test(err.message)) gen.settings = null;   // re-check next time
+    });
+}
+
+// `then` runs after a key is saved; `back` when the dialog is left (cancel, remove).
+// The key is either pasted (the app saves it to its own key file) or read
+// from a file the user already has.
+function keyModal(then, back) {
+  const s = gen.settings?.openrouter;
+  const ownFile = s?.file && !s.file_managed ? s.file : '';
+  let mode = ownFile ? 'file' : 'key';
+  modal((box, close) => {
+    const form = el('form');
+    const input = el('input', 'field');
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    const help = el('p', 'key-help');
+    const toggle = el('button', 'link-btn');
+    toggle.type = 'button';
+
+    const showMode = () => {
+      input.value = mode === 'file' ? ownFile : '';
+      input.type = mode === 'file' ? 'text' : 'password';
+      input.placeholder = mode === 'file' ? '~/.secrets/openrouter' : 'sk-or-…';
+      help.replaceChildren();
+      if (mode === 'file') {
+        help.append('A text file with your OpenRouter key in it. Moodboard reads the key from that file each time and doesn’t copy it anywhere.');
+        toggle.textContent = 'Paste the key instead';
+      } else {
+        const a = el('a', '', 'openrouter.ai/keys');
+        a.href = 'https://openrouter.ai/keys';
+        a.target = '_blank';
+        a.rel = 'noopener';
+        help.append('Create one at ', a, '. It’s saved in its own file in Moodboard’s settings folder, readable only by you. Images you generate are billed to your OpenRouter account.');
+        toggle.textContent = 'Use a key file instead';
+      }
+      input.focus();
+    };
+    toggle.onclick = () => { mode = mode === 'file' ? 'key' : 'file'; showMode(); };
+
+    const foot = el('div', 'modal-foot');
+    foot.append(toggle);
+    const save = button(s?.connected ? 'Save' : 'Connect', 'dark', null, 'submit');
+    foot.append(el('span', 'grow'), button('Cancel', 'ghost', () => { close(); back?.(); }), save);
+    form.append(input, help, foot);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const value = input.value.trim();
+      if (!value) return input.focus();
+      save.disabled = true;
+      save.textContent = 'Checking…';
+      try {
+        gen.settings = await request('PUT', '/api/settings/openrouter', mode === 'file' ? { file: value } : { key: value });
+        close();
+        then?.();
+      } catch (err) {
+        toast(err.message.charAt(0).toUpperCase() + err.message.slice(1));
+        save.disabled = false;
+        save.textContent = s?.connected ? 'Save' : 'Connect';
+        input.select();
+      }
+    };
+    box.append(
+      el('h2', 'modal-title', s?.connected || s?.file ? 'OpenRouter key' : 'Generate images'),
+      el('p', 'modal-sub', s?.connected || s?.file
+        ? 'Paste a new key, or choose a file that holds one. It’s checked with OpenRouter before it’s saved.'
+        : 'Moodboard generates images with OpenRouter, which offers models from Google, OpenAI, Black Forest Labs and others. Add your OpenRouter API key to start.'),
+      form,
+    );
+    showMode();
+    setTimeout(() => input.focus(), 30);
+  }, '', back);
+}
+
 $('#back-btn').onclick = async () => {
   if (editing) editing.blur();
   await api('POST', '/api/close').catch(() => {});
@@ -1059,6 +1896,7 @@ $('#back-btn').onclick = async () => {
 // paste
 document.addEventListener('paste', (e) => {
   if (!board || isTyping(e) || !$('#modal-root').hidden) return;
+  if (locked) return toast('Unlock to add things', 1600);
   const at = dropPoint();
   const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
   e.preventDefault();
@@ -1074,7 +1912,7 @@ document.addEventListener('paste', (e) => {
 let dragDepth = 0;
 const overlay = $('#drop-overlay');
 window.addEventListener('dragenter', (e) => {
-  if (!board) return;
+  if (!board || locked) return;
   e.preventDefault();
   dragDepth++;
   overlay.hidden = false;
@@ -1086,6 +1924,9 @@ window.addEventListener('dragover', (e) => { if (board) e.preventDefault(); });
 window.addEventListener('drop', (e) => {
   if (!board) return;
   e.preventDefault();
+  // Dropped on the open generate panel: attach as reference images (refs.js).
+  if (hooks.genDrop.some((f) => f(e))) { dragDepth = 0; overlay.hidden = true; return; }
+  if (locked) return toast('Unlock to add things', 1600);
   dragDepth = 0;
   overlay.hidden = true;
   const dt = e.dataTransfer;
@@ -1113,9 +1954,11 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault(); zoomStep(-1);
   } else if (mod && e.key === '0') {
     e.preventDefault();
-    animateTo(zoomTarget(viewport.clientWidth / 2, viewport.clientHeight / 2, ZOOM_DEFAULT));
+    animateTo(zoomTarget(vpRect.width / 2, vpRect.height / 2, ZOOM_DEFAULT));
   } else if (e.shiftKey && e.code === 'Digit1') {
     e.preventDefault(); fit();
+  } else if (locked && ['Delete', 'Backspace', 'Enter'].includes(e.key)) {
+    // read-only
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
     e.preventDefault(); deleteItem(selectedId);
   } else if (e.key === 'Escape') {
@@ -1132,55 +1975,94 @@ document.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => { spaceHeld = false; viewport.classList.remove('space'); });
 
 // ---------- keep in sync ----------
-// Changes can come from outside the page: files added to the folder, the REST
-// API, or an AI assistant over MCP. The server keeps a revision number that
-// changes on every edit; when it moves, reload what's shown.
+// The board is shared: an AI assistant (MCP), scripts (REST API), other tabs and
+// the folder itself can change it while you work. The server keeps a revision
+// number that changes on every edit; the page keeps a request open that the
+// server answers as soon as it changes (long polling), then redraws.
+// Updates never pause. Only items you're busy with right now (dragging,
+// editing, or a change of yours still being saved) are left alone until done.
 
 let lastRev = null;
-let syncBusy = false;
+const savingIds = new Map();   // item id -> number of our saves in flight
 
-async function sync() {
-  if (syncBusy || drag || editing || pending > 0 || document.hidden || !$('#modal-root').hidden) return;
-  syncBusy = true;
-  try {
-    const r = await api('POST', '/api/sync');
-    if (r.rev === lastRev) return;
-    if (!r.open) {
-      lastRev = r.rev;
-      showHome();
-      return;
-    }
-    const b = await api('GET', '/api/board');
-    if (drag || editing || pending > 0) return;   // try again on the next tick
-    lastRev = b.rev;
-    if (!board || board.path !== b.path) showBoard(b);
-    else reconcile(b);
-  } catch {
-    // ignore: the next check will try again
-  } finally {
-    syncBusy = false;
+// Run `fn` (a save of item `id`) and protect that item from updates meanwhile.
+async function saving(id, fn) {
+  savingIds.set(id, (savingIds.get(id) || 0) + 1);
+  try { return await fn(); }
+  finally {
+    const n = savingIds.get(id) - 1;
+    if (n > 0) savingIds.set(id, n); else savingIds.delete(id);
   }
 }
 
-function reconcile(b) {
-  board.name = b.name;
-  $('#board-name').textContent = b.name;
-  const keep = new Set(b.items.map((i) => i.id));
-  for (const id of [...items.keys()]) if (!keep.has(id)) removeNode(id);
-  for (const it of b.items) upsert(it);
-  updateEmpty();
+// Items the user is busy with: don't overwrite or remove them from outside.
+function busyIds() {
+  const ids = new Set(savingIds.keys());
+  if (drag?.id) ids.add(drag.id);
+  const ed = editing?.closest?.('.item')?.dataset.id;
+  if (ed) ids.add(ed);
+  return ids;
 }
 
-setInterval(sync, POLL_MS);
-window.addEventListener('focus', sync);
+async function applySync(r) {
+  if (r.rev === lastRev) return;
+  if (!r.open) {
+    lastRev = r.rev;
+    showHome();
+    return;
+  }
+  const b = await api('GET', '/api/board');
+  lastRev = b.rev;
+  if (!board || board.path !== b.path) showBoard(b);
+  else reconcile(b);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async function syncLoop() {
+  for (;;) {
+    try {
+      // In a background tab, check now and then instead of holding a
+      // connection open (browsers allow only a few per server).
+      const wait = lastRev !== null && !document.hidden;
+      const r = await request('POST', '/api/sync' + (wait ? '?wait=' + lastRev : ''));
+      await applySync(r);
+      if (!wait) await sleep(document.hidden ? 3000 : 300);
+    } catch {
+      await sleep(2000);   // server restarting or offline: try again shortly
+    }
+  }
+})();
+
+function reconcile(b) {
+  board.name = b.name;
+  board.tags = b.tags;
+  board.pages = b.pages;
+  $('#board-name').textContent = b.name;
+  // The page we're on was deleted (e.g. by an assistant): go to the first one.
+  if (!b.pages.some((p) => p.id === currentPage)) {
+    currentPage = pickPage(b);
+    renderPage(b);
+    for (const f of hooks.pageShown) f(board);
+    for (const f of hooks.boardShown) f(b);
+    return;
+  }
+  const busy = busyIds();
+  const keep = new Set(b.items.filter(onPage).map((i) => i.id));
+  for (const id of [...items.keys()]) if (!keep.has(id) && !busy.has(id)) removeNode(id);
+  for (const it of b.items) if (!busy.has(it.id)) upsert(it);
+  updateEmpty();
+  for (const f of hooks.boardShown) f(b);
+}
+
 
 // ---------- start ----------
+
+setLocked(locked);
 
 (async () => {
   try {
     const st = await api('GET', '/api/state');
     HOME = st.home || '';
-    BOARDS_DIR = st.boards_dir || '';
     if (st.board) showBoard(st.board);
     else showHome();
   } catch (err) {

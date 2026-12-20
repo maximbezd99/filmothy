@@ -1,7 +1,7 @@
 //! OpenAPI spec for the REST API, generated from the handlers and types in
 //! `api.rs` / `ops.rs`. Served at `/openapi.json`.
 
-use crate::api;
+use crate::{api, generate};
 use crate::ops::Shared;
 use axum::{extract::State, http::header, response::IntoResponse};
 use utoipa::{OpenApi, openapi::server::Server};
@@ -21,6 +21,8 @@ its top-left corner.",
         api::open_board,
         api::create_board,
         api::close_board,
+        api::rename_board,
+        api::delete_board,
         api::sync,
         api::add_text,
         api::upload_image,
@@ -28,19 +30,40 @@ its top-left corner.",
         api::get_item,
         api::update_item,
         api::delete_item,
+        api::restore_item,
+        api::create_tag,
+        api::update_tag,
+        api::delete_tag,
+        api::create_page,
+        api::rename_page,
+        api::delete_page,
+        api::generations,
         api::board_file,
+        generate::list_models,
+        generate::generate_image,
     ),
+    // No authentication.
+    security(()),
     tags(
         (name = "boards", description = "Boards: list, open, create"),
         (name = "items", description = "Images and text on the open board"),
+        (name = "tags", description = "Tags on the open board"),
+        (name = "pages", description = "Pages of the open board (every item is on one page)"),
         (name = "files", description = "Files inside the open board's folder"),
+        (name = "generate", description = "Generate images with OpenRouter (needs an API key, set in the app)"),
     ),
 )]
 pub struct ApiDoc;
 
-pub async fn spec(State(s): State<Shared>) -> impl IntoResponse {
+pub async fn spec(State(s): State<Shared>, headers: axum::http::HeaderMap) -> impl IntoResponse {
     let mut doc = ApiDoc::openapi();
     doc.info.license = None; // no license declared in Cargo.toml
-    doc.servers = Some(vec![Server::new(format!("http://127.0.0.1:{}", s.port))]);
+    // The address the caller used to reach us (localhost, a Tailscale IP, …).
+    let host = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("127.0.0.1:{}", s.port));
+    doc.servers = Some(vec![Server::new(format!("http://{host}"))]);
     ([(header::CONTENT_TYPE, "application/json")], doc.to_pretty_json().unwrap())
 }

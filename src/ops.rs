@@ -1,7 +1,7 @@
 //! Board operations shared by the REST API (`api.rs`) and MCP (`mcp.rs`).
 //! Everything acts on the board that is currently open in the app.
 
-use crate::board::{self, Board, Item, ItemPatch, Kind, Place, display_path};
+use crate::board::{self, Board, Generation, GenerationStatus, Item, ItemPatch, Kind, Page, Place, Tag, TagColor, display_path};
 use crate::config::Config;
 use axum::{
     Json,
@@ -12,7 +12,7 @@ use axum::{
 use serde::Serialize;
 use utoipa::ToSchema;
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{fs, path::{Path, PathBuf}, sync::Arc};
 use tokio::sync::Mutex;
 
 pub const MAX_UPLOAD: usize = 200 * 1024 * 1024;
@@ -61,7 +61,7 @@ pub fn not_found(msg: impl Into<String>) -> ApiError {
     ApiError(StatusCode::NOT_FOUND, msg.into())
 }
 
-fn no_board() -> ApiError {
+pub fn no_board() -> ApiError {
     ApiError(StatusCode::CONFLICT, "no board is open — open or create one first".into())
 }
 
@@ -83,8 +83,16 @@ pub struct ItemOut {
     /// The text (text items only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// URL of the item's file.
+    /// URL of the item's file, relative to the server. For images it ends in
+    /// `?v=<version>`, which changes whenever the file does, so the image can
+    /// be cached for good.
     pub url: String,
+    /// In `GET /api/board` (and `/api/open`, `/api/create`, `/api/state`),
+    /// generated images carry `generated: true` instead of the full
+    /// `generation` record, to keep the board small. Get the record from
+    /// `GET /api/items/{id}` or `GET /api/generations`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub generated: bool,
 }
 
 /// The open board.
@@ -96,21 +104,55 @@ pub struct BoardOut {
     /// Changes whenever anything changes; compare with `/api/sync`.
     pub rev: u64,
     pub items: Vec<ItemOut>,
+    /// Tags defined on this board.
+    pub tags: Vec<Tag>,
+    /// The board's pages, in order (at least one). Each item has a `page` id.
+    pub pages: Vec<Page>,
 }
 
-/// A recently opened board.
+/// A removed item, with where its file went (to undo with `/api/items/restore`).
+#[derive(Serialize, ToSchema)]
+pub struct DeletedOut {
+    pub ok: bool,
+    pub item: ItemOut,
+    /// The file's place in the board's `.trash/` folder.
+    pub trashed: Option<String>,
+}
+
+/// The board's image generations.
+#[derive(Serialize, ToSchema)]
+pub struct GenerationsOut {
+    /// Newest first.
+    pub generations: Vec<GenerationOut>,
+    /// Total cost of all generations, in US dollars.
+    pub total_cost: f64,
+    pub count: usize,
+    pub failed: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GenerationOut {
+    #[serde(flatten)]
+    pub generation: Generation,
+    /// Whether the image is still on the board.
+    pub on_board: bool,
+    /// URL of the image file (relative to the server), if it's still on the board.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// A board in the library.
 #[derive(Serialize, ToSchema)]
 pub struct BoardSummary {
+    /// Board name (also its folder's name in the library).
+    pub name: String,
     /// Board folder.
     pub path: String,
-    pub name: Option<String>,
-    /// False if the folder was moved or deleted.
-    pub exists: bool,
     /// Number of items.
     pub count: usize,
     /// Up to four image files (relative paths) for a thumbnail.
     pub previews: Vec<String>,
-    /// When it was last opened (Unix seconds).
+    /// When it was last opened (Unix seconds; 0 if never).
     pub opened: u64,
     /// Whether this is the board that's open now.
     pub open: bool,
@@ -138,8 +180,37 @@ pub struct ErrorOut {
 
 pub fn item_out(s: &AppState, b: &Board, item: &Item) -> ItemOut {
     let text = (item.kind == Kind::Text).then(|| b.read_text(item));
-    let url = format!("http://127.0.0.1:{}/files/{}", s.port, encode_path(&item.file));
-    ItemOut { item: item.clone(), h: item.height(), text, url }
+    let _ = s;
+    // Relative, so it works however the app is reached (localhost, Tailscale, …).
+    let mut url = format!("/files/{}", encode_path(&item.file));
+    if item.kind == Kind::Image {
+        if let Some(v) = file_version(&b.root.join(&item.file)) {
+            url.push_str("?v=");
+            url.push_str(&v);
+        }
+    }
+    ItemOut { item: item.clone(), h: item.height(), text, url, generated: false }
+}
+
+/// A short tag that changes whenever the file does (size + modification time).
+pub fn file_version(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some(format!("{:x}{:x}", meta.len(), mtime % (1 << 48)))
+}
+
+/// The board as the web page gets it: each generated image's full record is
+/// replaced by `generated: true` (the page loads it when it's needed). This is
+/// sent again after every change, so it pays to keep it small.
+pub fn slim_board(mut v: Value) -> Value {
+    for it in v["items"].as_array_mut().into_iter().flatten() {
+        if let Some(m) = it.as_object_mut() {
+            if m.remove("generation").is_some_and(|g| !g.is_null()) {
+                m.insert("generated".into(), Value::Bool(true));
+            }
+        }
+    }
+    v
 }
 
 pub fn item_view(s: &AppState, b: &Board, item: &Item) -> Value {
@@ -152,6 +223,8 @@ pub fn board_view(s: &AppState, b: &Board) -> Value {
         name: b.name(),
         rev: board::rev(),
         items: b.index.items.iter().map(|i| item_out(s, b, i)).collect(),
+        tags: b.index.tags.clone(),
+        pages: b.index.pages.clone(),
     };
     serde_json::to_value(out).unwrap()
 }
@@ -167,23 +240,71 @@ fn encode_path(p: &str) -> String {
     out
 }
 
-pub fn recents_view(app: &App) -> Vec<BoardSummary> {
-    app.config
-        .recents
-        .iter()
-        .map(|r| {
-            let peek = board::peek(&r.path);
-            BoardSummary {
-                path: display_path(&r.path),
-                name: r.path.file_name().map(|n| n.to_string_lossy().into_owned()),
-                exists: peek.is_some(),
+/// Every board in the library, most recently opened first.
+pub fn boards_view(app: &App) -> Vec<BoardSummary> {
+    let lib = crate::config::library();
+    let mut out: Vec<BoardSummary> = fs::read_dir(lib)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                return None;
+            }
+            let path = e.path();
+            let peek = board::peek(&path);
+            Some(BoardSummary {
+                path: display_path(&path),
                 count: peek.as_ref().map_or(0, |p| p.count),
                 previews: peek.map(|p| p.previews).unwrap_or_default(),
-                opened: r.opened,
-                open: app.board.as_ref().is_some_and(|b| b.root == r.path),
-            }
+                opened: app.config.opened.get(&name).copied().unwrap_or(0),
+                open: app.board.as_ref().is_some_and(|b| b.root.file_name() == Some(e.file_name().as_os_str())),
+                name,
+            })
         })
-        .collect()
+        .collect();
+    out.sort_by(|a, b| b.opened.cmp(&a.opened).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    out
+}
+
+/// A board name, checked: it's used as a folder name.
+fn board_name(name: &str) -> OpResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(bad("give the board a name"));
+    }
+    if name.starts_with('.') || name.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()) {
+        return Err(bad("a board name can't start with a dot or contain / \\ : * ? \" < > |"));
+    }
+    if name.chars().count() > 80 {
+        return Err(bad("that name is too long (80 characters at most)"));
+    }
+    Ok(name.to_string())
+}
+
+/// The folder of the board called `name`, which must exist.
+pub fn board_dir(name: &str) -> OpResult<PathBuf> {
+    let name = board_name(name)?;
+    let dir = crate::config::library().join(&name);
+    if !dir.is_dir() {
+        let names: Vec<String> = fs::read_dir(crate::config::library()).into_iter().flatten().flatten()
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        // Same name in another case: that's the one.
+        if let Some(n) = names.iter().find(|n| n.eq_ignore_ascii_case(&name)) {
+            return Ok(crate::config::library().join(n));
+        }
+        return Err(not_found(format!("there's no board called \"{name}\"")));
+    }
+    Ok(dir)
+}
+
+fn name_of(dir: &Path) -> String {
+    dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 // ---------- paths ----------
@@ -196,15 +317,11 @@ pub fn expand_path(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
-pub fn default_boards_dir() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join("Moodboards")
-}
-
 // ---------- boards ----------
 
-pub async fn boards(s: &AppState) -> Value {
+pub async fn boards(s: &AppState) -> Vec<BoardSummary> {
     let app = s.app.lock().await;
-    json!(recents_view(&app))
+    boards_view(&app)
 }
 
 pub async fn current(s: &AppState) -> OpResult {
@@ -213,33 +330,77 @@ pub async fn current(s: &AppState) -> OpResult {
     Ok(board_view(s, b))
 }
 
-pub async fn open(s: &AppState, path: &str) -> OpResult {
-    let board = Board::open(&expand_path(path)).map_err(|e| bad(format!("could not open board: {e}")))?;
+/// Open the board called `name`.
+pub async fn open(s: &AppState, name: &str) -> OpResult {
+    let dir = board_dir(name)?;
+    let board = Board::open(&dir).map_err(|e| bad(format!("could not open the board: {e}")))?;
     let mut app = s.app.lock().await;
-    app.config.touch(board.root.clone());
+    app.config.touch(&name_of(&board.root));
     let view = board_view(s, &board);
     app.board = Some(board);
     board::bump_rev();
     Ok(view)
 }
 
-/// Create a new board folder named `name` inside `parent` (default ~/Moodboards).
-pub async fn create(s: &AppState, name: &str, parent: Option<&str>) -> OpResult {
-    let name = name.trim();
-    if name.is_empty() || name.contains(['/', '\\', ':']) || name.starts_with('.') {
-        return Err(bad("Please choose a different name"));
+/// Create a new, empty board in the library and open it.
+pub async fn create(s: &AppState, name: &str) -> OpResult {
+    let name = board_name(name)?;
+    let lib = crate::config::library();
+    fs::create_dir_all(lib).map_err(|e| bad(format!("couldn't create the library folder {}: {e}", display_path(lib))))?;
+    if board_dir(&name).is_ok() {
+        return Err(bad(format!("there's already a board called \"{name}\"")));
     }
-    let parent = parent.filter(|p| !p.trim().is_empty()).map(expand_path).unwrap_or_else(default_boards_dir);
-    fs::create_dir_all(&parent).map_err(|e| bad(format!("Couldn't create the folder: {e}")))?;
-    let mut dir = parent.join(name);
+    fs::create_dir(lib.join(&name)).map_err(|e| bad(format!("couldn't create the board: {e}")))?;
+    open(s, &name).await
+}
+
+/// Rename a board (its folder too).
+pub async fn rename_board(s: &AppState, name: &str, to: &str) -> OpResult<BoardSummary> {
+    let from = board_dir(name)?;
+    let old = name_of(&from);
+    let to = board_name(to)?;
+    let dest = crate::config::library().join(&to);
+    // (a change of case only is allowed: it's the same board)
+    if to != old && board_dir(&to).is_ok_and(|d| d != from) {
+        return Err(bad(format!("there's already a board called \"{to}\"")));
+    }
+    let mut app = s.app.lock().await;
+    let was_open = app.board.as_ref().is_some_and(|b| b.root == from.canonicalize().unwrap_or(from.clone()));
+    if to != old {
+        fs::rename(&from, &dest).map_err(|e| bad(format!("couldn't rename the board: {e}")))?;
+        app.config.board_moved(&old, Some(&to));
+        if was_open {
+            app.board = Some(Board::open(&dest)?);
+        }
+        board::bump_rev();
+    }
+    Ok(boards_view(&app).into_iter().find(|b| b.name == to).ok_or_else(|| not_found("the board disappeared"))?)
+}
+
+/// Delete a board: its folder goes to the library's `.trash` folder, not erased.
+pub async fn delete_board(s: &AppState, name: &str) -> OpResult<()> {
+    let dir = board_dir(name)?;
+    let old = name_of(&dir);
+    let trash = crate::config::library().join(TRASH);
+    fs::create_dir_all(&trash)?;
+    let mut dest = trash.join(&old);
     let mut n = 2;
-    while dir.exists() {
-        dir = parent.join(format!("{name} {n}"));
+    while dest.exists() {
+        dest = trash.join(format!("{old} {n}"));
         n += 1;
     }
-    fs::create_dir(&dir).map_err(|e| bad(format!("Couldn't create the folder: {e}")))?;
-    open(s, &dir.to_string_lossy()).await
+    let mut app = s.app.lock().await;
+    if app.board.as_ref().is_some_and(|b| b.root == dir.canonicalize().unwrap_or(dir.clone())) {
+        app.board = None;
+    }
+    fs::rename(&dir, &dest).map_err(|e| bad(format!("couldn't delete the board: {e}")))?;
+    app.config.board_moved(&old, None);
+    board::bump_rev();
+    Ok(())
 }
+
+/// Deleted boards are kept here, inside the library.
+const TRASH: &str = ".trash";
 
 pub async fn close(s: &AppState) {
     let mut app = s.app.lock().await;
@@ -249,12 +410,30 @@ pub async fn close(s: &AppState) {
     board::bump_rev();
 }
 
+/// Like `sync`, but if nothing has changed since revision `since`, wait (up to
+/// ~25 s) and answer as soon as something does. Changes made through the API
+/// or MCP arrive at once; files changed in the folder within a second.
+pub async fn sync_wait(s: &AppState, since: u64) -> Value {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(25);
+    loop {
+        let out = sync(s).await;
+        if out["rev"].as_u64() != Some(since) || tokio::time::Instant::now() >= deadline {
+            return out;
+        }
+        board::changed(since, std::time::Duration::from_secs(1)).await;
+    }
+}
+
 /// Pick up files changed on disk and report the current revision.
 pub async fn sync(s: &AppState) -> Value {
     let mut app = s.app.lock().await;
     let path = match app.board.as_mut() {
         Some(b) => {
-            let _ = b.rescan();
+            // Every open page, phone and assistant asks about once a second;
+            // looking through the folder once a second is enough for all of them.
+            if rescan_due() {
+                let _ = b.rescan();
+            }
             Some(display_path(&b.root))
         }
         None => None,
@@ -277,14 +456,14 @@ pub async fn add_text(s: &AppState, text: &str, place: Place) -> OpResult {
     }
     let mut app = s.app.lock().await;
     let b = app.board.as_mut().ok_or_else(no_board)?;
-    let item = b.add_text(text, place)?;
+    let item = b.add_text(text, place).map_err(input_err)?;
     Ok(item_view(s, b, &item))
 }
 
 pub async fn add_image(s: &AppState, bytes: &[u8], name: &str, place: Place, source: Option<String>) -> OpResult {
     let mut app = s.app.lock().await;
     let b = app.board.as_mut().ok_or_else(no_board)?;
-    let item = b.add_image(bytes, name, place, source)?;
+    let item = b.add_image(bytes, name, place, source).map_err(input_err)?;
     Ok(item_view(s, b, &item))
 }
 
@@ -318,17 +497,133 @@ pub async fn update(s: &AppState, id: &str, mut patch: ItemPatch, to_front: bool
     if to_front {
         patch.z = Some(b.next_z());
     }
-    let item = b.update(id, patch)?.ok_or_else(|| not_found("no such item"))?;
+    let item = b.update(id, patch).map_err(input_err)?.ok_or_else(|| not_found("no such item"))?;
     Ok(item_view(s, b, &item))
 }
 
-pub async fn delete(s: &AppState, id: &str) -> OpResult<()> {
+pub async fn delete(s: &AppState, id: &str) -> OpResult<DeletedOut> {
     let mut app = s.app.lock().await;
     let b = app.board.as_mut().ok_or_else(no_board)?;
-    if !b.delete(id)? {
-        return Err(not_found("no such item"));
+    let d = b.delete(id)?.ok_or_else(|| not_found("no such item"))?;
+    let item = item_out(s, b, &d.item);
+    Ok(DeletedOut { ok: true, item, trashed: d.trashed })
+}
+
+/// Put back a removed item (undo).
+pub async fn restore(s: &AppState, item: Item, trashed: Option<&str>) -> OpResult {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    let item = b.restore(item, trashed).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => not_found(e.to_string()),
+        std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::InvalidInput => bad(e.to_string()),
+        _ => e.into(),
+    })?;
+    Ok(item_view(s, b, &item))
+}
+
+/// Turn "bad input" io errors (e.g. an unknown page) into 400s.
+fn input_err(e: std::io::Error) -> ApiError {
+    match e.kind() {
+        std::io::ErrorKind::InvalidInput | std::io::ErrorKind::AlreadyExists => bad(e.to_string()),
+        std::io::ErrorKind::InvalidData => ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
+        _ => e.into(),
+    }
+}
+
+// ---------- pages ----------
+
+pub async fn add_page(s: &AppState, name: &str) -> OpResult<Page> {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    b.add_page(name).map_err(input_err)
+}
+
+/// Rename a page (found by id or name).
+pub async fn rename_page(s: &AppState, page: &str, name: &str) -> OpResult<Page> {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    let id = b.find_page(page).map(|p| p.id.clone()).ok_or_else(|| not_found("no such page"))?;
+    b.rename_page(&id, name).map_err(input_err)?.ok_or_else(|| not_found("no such page"))
+}
+
+/// Delete a page (found by id or name) and its items. Returns how many items went with it.
+pub async fn delete_page(s: &AppState, page: &str) -> OpResult<usize> {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    let id = b.find_page(page).map(|p| p.id.clone()).ok_or_else(|| not_found("no such page"))?;
+    b.delete_page(&id).map_err(input_err)?.ok_or_else(|| not_found("no such page"))
+}
+
+// ---------- tags ----------
+
+pub async fn add_tag(s: &AppState, name: &str, color: Option<TagColor>) -> OpResult<Tag> {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    b.add_tag(name, color).map_err(|e| bad(e.to_string()))
+}
+
+pub async fn update_tag(s: &AppState, id: &str, name: Option<&str>, color: Option<TagColor>) -> OpResult<Tag> {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    b.update_tag(id, name, color)?.ok_or_else(|| not_found("no such tag"))
+}
+
+pub async fn delete_tag(s: &AppState, id: &str) -> OpResult<()> {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    if !b.delete_tag(id)? {
+        return Err(not_found("no such tag"));
     }
     Ok(())
+}
+
+/// Tag ids for tag names, creating tags that don't exist yet (for MCP).
+pub async fn tag_ids_for(s: &AppState, names: &[String]) -> OpResult<Vec<String>> {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    let mut ids = vec![];
+    for n in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        ids.push(b.add_tag(n, None)?.id);
+    }
+    Ok(ids)
+}
+
+/// The open board's pages (empty if none is open).
+pub async fn pages(s: &AppState) -> Vec<Page> {
+    let app = s.app.lock().await;
+    app.board.as_ref().map(|b| b.index.pages.clone()).unwrap_or_default()
+}
+
+/// The open board's tags (empty if none is open).
+pub async fn tags(s: &AppState) -> Vec<Tag> {
+    let app = s.app.lock().await;
+    app.board.as_ref().map(|b| b.index.tags.clone()).unwrap_or_default()
+}
+
+// ---------- generations ----------
+
+pub async fn generations(s: &AppState) -> OpResult<GenerationsOut> {
+    let app = s.app.lock().await;
+    let b = app.board.as_ref().ok_or_else(no_board)?;
+    let gens = &b.index.generations;
+    let out = gens
+        .iter()
+        .rev()
+        .map(|g| {
+            let item = g.item.as_ref().and_then(|id| b.index.items.iter().find(|i| &i.id == id));
+            GenerationOut {
+                generation: g.clone(),
+                on_board: item.is_some(),
+                url: item.map(|i| item_out(s, b, i).url),
+            }
+        })
+        .collect();
+    Ok(GenerationsOut {
+        generations: out,
+        total_cost: gens.iter().filter_map(|g| g.cost).sum(),
+        count: gens.len(),
+        failed: gens.iter().filter(|g| g.status == GenerationStatus::Failed).count(),
+    })
 }
 
 /// An image item's file, for showing it to an MCP client.
@@ -353,7 +648,7 @@ pub async fn image_ids(s: &AppState) -> OpResult<Vec<String>> {
 
 // ---------- downloading ----------
 
-async fn fetch(http: &reqwest::Client, url: reqwest::Url) -> Result<(Bytes, reqwest::Url), ApiError> {
+pub async fn fetch(http: &reqwest::Client, url: reqwest::Url) -> Result<(Bytes, reqwest::Url), ApiError> {
     let fail = |e: reqwest::Error| ApiError(StatusCode::BAD_GATEWAY, format!("download failed: {e}"));
     let resp = http.get(url).send().await.map_err(fail)?.error_for_status().map_err(fail)?;
     if resp.content_length().is_some_and(|n| n as usize > MAX_UPLOAD) {
@@ -397,4 +692,18 @@ fn find_preview_image(html: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Whether the folder hasn't been looked through in the last ~second (see `sync`).
+fn rescan_due() -> bool {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    let now = Instant::now();
+    if last.is_some_and(|t| now.duration_since(t) < Duration::from_millis(900)) {
+        return false;
+    }
+    *last = Some(now);
+    true
 }
