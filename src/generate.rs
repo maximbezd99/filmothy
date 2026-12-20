@@ -1,11 +1,11 @@
-//! Generating images with OpenRouter's Images API.
+//! Generating images with OpenRouter's Images API (videos: see `video.rs`).
 //! Docs: https://openrouter.ai/docs/guides/overview/multimodal/image-generation
 //!
 //! The API key is kept in the app's config file (or read from the
 //! OPENROUTER_API_KEY environment variable). Images land on the open board
 //! like any other image, and remember the prompt and model they came from.
 
-use crate::board::{Board, GenRef, Generation, GenerationStatus, Kind, Place};
+use crate::board::{Board, GenRef, Generation, GenerationStatus, Kind, Media, Place};
 use crate::ops::{self, ApiError, AppState, ErrorOut, ItemOut, OpResult, Shared, bad};
 use axum::{Json, extract::State, http::StatusCode};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
@@ -24,7 +24,7 @@ const API_URL: &str = "https://openrouter.ai/api/v1";
 const ENV_KEY: &str = "OPENROUTER_API_KEY";
 
 /// OpenRouter's API, or another address set with OPENROUTER_BASE_URL (e.g. a proxy).
-fn api() -> String {
+pub fn api() -> String {
     std::env::var("OPENROUTER_BASE_URL")
         .ok()
         .filter(|u| !u.trim().is_empty())
@@ -37,7 +37,7 @@ const DEFAULT_MODELS: &[&str] = &[
     "openai/gpt-image-2",
     "bytedance-seed/seedream-5-0-lite",
 ];
-const MODELS_TTL: Duration = Duration::from_secs(15 * 60);
+pub const MODELS_TTL: Duration = Duration::from_secs(15 * 60);
 /// Generation can take a while (minutes for the slowest models).
 const GENERATE_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -45,37 +45,37 @@ const GENERATE_TIMEOUT: Duration = Duration::from_secs(300);
 #[derive(Serialize, Clone, ToSchema)]
 pub struct ImageModel {
     /// Model id, e.g. `google/gemini-3.1-flash-image`.
-    id: String,
+    pub id: String,
     /// Display name, e.g. "Google: Nano Banana 2 (Gemini 3.1 Flash Image)".
-    name: String,
-    description: String,
+    pub name: String,
+    pub description: String,
     /// Aspect ratios the model accepts (empty: the model picks the shape).
-    aspect_ratios: Vec<String>,
+    pub aspect_ratios: Vec<String>,
     /// When the model was added to OpenRouter (Unix seconds).
-    created: u64,
+    pub created: u64,
     /// What one image costs, from the cheapest provider (when known).
-    price: Option<ImagePrice>,
+    pub price: Option<ImagePrice>,
     /// How many reference images the model accepts (0: none).
-    max_references: u32,
+    pub max_references: u32,
     /// How many it needs: 1 or more for models that edit an existing image.
-    min_references: u32,
+    pub min_references: u32,
 }
 
 /// The price of one image.
 #[derive(Serialize, Clone, ToSchema)]
 pub struct ImagePrice {
     /// US dollars for one image at the model's default size.
-    per_image: f64,
+    pub per_image: f64,
     /// True when the model is billed by token or megapixel, so `per_image`
     /// is an estimate for a typical ~1 megapixel image.
-    estimated: bool,
+    pub estimated: bool,
     /// How OpenRouter bills it: `image`, `megapixel`, `token` or `request`.
-    unit: String,
+    pub unit: String,
     /// US dollars per unit.
-    unit_cost: f64,
+    pub unit_cost: f64,
     /// True when the price depends on size or quality; `per_image` is then
     /// the lowest tier ("from").
-    varies: bool,
+    pub varies: bool,
 }
 
 /// Output tokens for a typical ~1 megapixel image, for models billed by token.
@@ -167,8 +167,22 @@ fn api_key(config: &Config) -> Option<(String, &'static str)> {
     std::env::var(ENV_KEY).ok().filter(|k| !k.trim().is_empty()).map(|k| (k.trim().to_string(), "env"))
 }
 
-fn upstream(msg: impl Into<String>) -> ApiError {
+pub fn upstream(msg: impl Into<String>) -> ApiError {
     ApiError(StatusCode::BAD_GATEWAY, msg.into())
+}
+
+/// The API key, or an error saying what to do about it.
+pub fn require_key(config: &Config) -> OpResult<String> {
+    api_key(config).map(|(k, _)| k).ok_or_else(|| {
+        let msg = match &config.generate.openrouter_key_file {
+            Some(path) => match read_key_file(path) {
+                Err(e) => format!("can't read the OpenRouter key file {}: {e}", display_path(path)),
+                Ok(_) => "add your OpenRouter API key first".into(),
+            },
+            None => "add your OpenRouter API key first".into(),
+        };
+        ApiError(StatusCode::PRECONDITION_REQUIRED, msg)
+    })
 }
 
 /// Image models, newest first. Cached for a while.
@@ -247,17 +261,7 @@ pub async fn generate(
     let (key, saved_model, root) = {
         let app = s.app.lock().await;
         let root = app.board.as_ref().ok_or_else(ops::no_board)?.root.clone();
-        let (key, _) = api_key(&app.config).ok_or_else(|| {
-            let msg = match &app.config.generate.openrouter_key_file {
-                Some(path) => match read_key_file(path) {
-                    Err(e) => format!("can't read the OpenRouter key file {}: {e}", display_path(path)),
-                    Ok(_) => "add your OpenRouter API key first".into(),
-                },
-                None => "add your OpenRouter API key first".into(),
-            };
-            ApiError(StatusCode::PRECONDITION_REQUIRED, msg)
-        })?;
-        (key, app.config.generate.model.clone(), root)
+        (require_key(&app.config)?, app.config.generate.model.clone(), root)
     };
 
     let list = models(s).await.unwrap_or_default();
@@ -289,19 +293,24 @@ pub async fn generate(
             return Err(bad(format!("{name} edits an existing image — attach at least {} reference image{}", m.min_references, if m.min_references == 1 { "" } else { "s" })));
         }
     }
+    let sent_prompt = name_images(prompt, refs.len(), |n| format!("Image {n}"))?;
     let prepared = prepare_refs(s, &root, refs).await?;
     let (references, data_urls): (Vec<GenRef>, Vec<String>) = prepared.into_iter().unzip();
 
     let started = crate::board::now();
     let clock = Instant::now();
-    let result = request_image(s, &key, &model, prompt, send_aspect, &data_urls).await;
+    let result = request_image(s, &key, &model, &sent_prompt, send_aspect, &data_urls).await;
     let mut record = Generation {
         id: crate::board::new_id(),
+        media: Media::Image,
         status: GenerationStatus::Ok,
         prompt: prompt.to_string(),
         model: model.clone(),
         model_name: list.iter().find(|m| m.id == model).map(|m| m.name.clone()),
         aspect_ratio: send_aspect.map(str::to_string),
+        resolution: None,
+        seconds: None,
+        audio: None,
         started,
         duration_ms: clock.elapsed().as_millis() as u64,
         cost: None,
@@ -312,6 +321,7 @@ pub async fn generate(
         item: None,
         error: None,
         references,
+        job: None,
     };
 
     let mut app = s.app.lock().await;
@@ -349,7 +359,7 @@ pub async fn generate(
 
     // File name from the first few words of the prompt.
     let name: String = prompt.split_whitespace().take(6).collect::<Vec<_>>().join("-").to_lowercase();
-    let mut item = b.add_image(&image.bytes, &name, place, None)?;
+    let mut item = b.add_media(&image.bytes, &name, place, None)?;
     record.width = item.iw;
     record.height = item.ih;
     record.item = Some(item.id.clone());
@@ -368,64 +378,65 @@ const REF_MAX_EDGE: u32 = 2048;
 /// Where copies of reference images are kept, inside the board folder.
 const REFS_DIR: &str = ".refs";
 
-/// A reference image for a generation. Give exactly one of the fields.
+/// An image for a generation to work from. It has to be on the board: add it
+/// there first.
 #[derive(Deserialize, ToSchema, Clone, Debug)]
 pub struct RefInput {
     /// An image item on the open board (any page), by id.
-    #[serde(default)]
-    pub item: Option<String>,
-    /// An http(s) link to an image.
-    #[serde(default)]
-    pub url: Option<String>,
-    /// Image bytes as base64, or a `data:` URL.
-    #[serde(default)]
-    pub data: Option<String>,
-    /// A file inside the board folder, e.g. `images/photo.jpg` or a `.refs/…`
-    /// file from an earlier generation's `references`.
-    #[serde(default)]
-    pub file: Option<String>,
+    pub item: String,
+}
+
+/// Prompts can point at a reference as `@Image1`, `@Image2`…: put it the way
+/// the model expects (`name`, given the number). It has to be one of `count`.
+pub fn name_images(prompt: &str, count: usize, name: impl Fn(usize) -> String) -> OpResult<String> {
+    const TAG: &str = "@image";
+    let mut out = String::new();
+    let mut rest = prompt;
+    while let Some(at) = rest.find('@') {
+        let (before, tail) = rest.split_at(at);
+        out.push_str(before);
+        let digits = match tail.get(..TAG.len()) {
+            Some(t) if t.eq_ignore_ascii_case(TAG) => tail[TAG.len()..].bytes().take_while(u8::is_ascii_digit).count(),
+            _ => 0,
+        };
+        if digits == 0 {
+            out.push('@');
+            rest = &tail[1..];
+            continue;
+        }
+        let end = TAG.len() + digits;
+        match tail[TAG.len()..end].parse::<usize>() {
+            Ok(n) if (1..=count).contains(&n) => out.push_str(&name(n)),
+            _ => return Err(bad(format!("the prompt mentions {}, but {}", &tail[..end], match count {
+                0 => "there are no reference images".to_string(),
+                1 => "there's only 1 reference image".to_string(),
+                n => format!("there are only {n} reference images"),
+            }))),
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// Turn the references into images the model can take: each is copied
 /// (shrunk if large) into the board's `.refs` folder and encoded as a data URL.
-async fn prepare_refs(s: &AppState, root: &Path, refs: &[RefInput]) -> OpResult<Vec<(GenRef, String)>> {
+pub async fn prepare_refs(s: &AppState, root: &Path, refs: &[RefInput]) -> OpResult<Vec<(GenRef, String)>> {
     let mut out = vec![];
     for (n, r) in refs.iter().enumerate() {
         let which = || format!("reference {}", n + 1);
-        let given = [r.item.is_some(), r.url.is_some(), r.data.is_some(), r.file.is_some()].iter().filter(|x| **x).count();
-        if given != 1 {
-            return Err(bad(format!("{}: give exactly one of item, url, data or file", which())));
-        }
-        let mut origin = GenRef { file: String::new(), item: None, url: None };
-        let bytes: Vec<u8> = if let Some(id) = &r.item {
-            let path = {
-                let app = s.app.lock().await;
-                let b = app.board.as_ref().ok_or_else(ops::no_board)?;
-                let it = b.index.items.iter().find(|i| &i.id == id)
-                    .ok_or_else(|| bad(format!("{}: there's no item {id} on this board", which())))?;
-                if it.kind != Kind::Image {
-                    return Err(bad(format!("{}: item {id} is a text, not an image", which())));
-                }
-                b.resolve(&it.file).ok_or_else(|| bad(format!("{}: the image file of item {id} is missing", which())))?
-            };
-            origin.item = Some(id.clone());
-            tokio::fs::read(&path).await?
-        } else if let Some(rel) = &r.file {
-            let path = crate::board::resolve_in(root, rel)
-                .filter(|p| p.is_file())
-                .ok_or_else(|| bad(format!("{}: there's no file {rel} in the board folder", which())))?;
-            tokio::fs::read(&path).await?
-        } else if let Some(u) = &r.url {
-            let url = reqwest::Url::parse(u.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https"))
-                .ok_or_else(|| bad(format!("{}: that isn't an http(s) link", which())))?;
-            origin.url = Some(url.to_string());
-            ops::fetch(&s.http, url).await?.0.to_vec()
-        } else {
-            let d = r.data.as_deref().unwrap_or_default();
-            let d = d.split_once(";base64,").map_or(d, |(_, d)| d);
-            B64.decode(d.trim().replace(['\n', '\r', ' '], ""))
-                .map_err(|_| bad(format!("{}: the data isn't valid base64", which())))?
+        let id = &r.item;
+        let path = {
+            let app = s.app.lock().await;
+            let b = app.board.as_ref().ok_or_else(ops::no_board)?;
+            let it = b.index.items.iter().find(|i| &i.id == id)
+                .ok_or_else(|| bad(format!("{}: there's no item {id} on this board", which())))?;
+            if it.kind != Kind::Image {
+                return Err(bad(format!("{}: item {id} isn't an image", which())));
+            }
+            b.resolve(&it.file).ok_or_else(|| bad(format!("{}: the image file of item {id} is missing", which())))?
         };
+        let bytes = tokio::fs::read(&path).await?;
         let ext = match crate::board::sniff_image(&bytes) {
             Some("svg") => return Err(bad(format!("{}: SVG images can't be used as references", which()))),
             Some(e) => e,
@@ -445,7 +456,7 @@ async fn prepare_refs(s: &AppState, root: &Path, refs: &[RefInput]) -> OpResult<
             tokio::fs::create_dir_all(&dir).await?;
             tokio::fs::write(&dest, &bytes).await?;
         }
-        origin.file = format!("{REFS_DIR}/{name}");
+        let origin = GenRef { file: format!("{REFS_DIR}/{name}"), item: Some(id.clone()), url: None, role: None };
         let mime = crate::board::mime_for(&dest);
         out.push((origin, format!("data:{mime};base64,{}", B64.encode(&bytes))));
     }
@@ -561,6 +572,7 @@ fn settings_view(config: &Config) -> Value {
         },
         "model": config.generate.model,
         "aspect_ratio": config.generate.aspect_ratio,
+        "video": config.generate.video,
     })
 }
 
@@ -587,10 +599,22 @@ pub async fn set_key(State(s): State<Shared>, Json(b): Json<KeyBody>) -> ApiResu
     if key.is_empty() {
         return Err(bad("paste your OpenRouter API key"));
     }
+    store_key(&s, &key, file).await?;
+    Ok(Json(settings_view(&s.app.lock().await.config)))
+}
+
+/// Use this key from now on (one the app was given by signing in).
+pub async fn save_key(s: &AppState, key: &str) -> OpResult<()> {
+    store_key(s, key, None).await
+}
+
+/// Check a key with OpenRouter, then keep it in the app's own key file, or
+/// remember the user's `file` that holds it.
+async fn store_key(s: &AppState, key: &str, file: Option<std::path::PathBuf>) -> OpResult<()> {
     let resp = s
         .http
         .get(format!("{}/key", api()))
-        .bearer_auth(&key)
+        .bearer_auth(key)
         .send()
         .await
         .map_err(|e| upstream(format!("couldn't reach OpenRouter: {e}")))?;
@@ -604,7 +628,7 @@ pub async fn set_key(State(s): State<Shared>, Json(b): Json<KeyBody>) -> ApiResu
         Some(path) => path,
         None => {
             let path = Config::default_key_file().ok_or_else(|| bad("no settings folder on this system"))?;
-            write_private(&path, &key)?;
+            write_private(&path, key)?;
             path
         }
     };
@@ -614,7 +638,7 @@ pub async fn set_key(State(s): State<Shared>, Json(b): Json<KeyBody>) -> ApiResu
         let _ = std::fs::remove_file(old.unwrap());
     }
     app.config.save();
-    Ok(Json(settings_view(&app.config)))
+    Ok(())
 }
 
 /// Forget the OpenRouter API key. A key file the app made is deleted; the
@@ -652,6 +676,7 @@ pub struct GenerateBody {
     aspect_ratio: Option<String>,
     /// Reference images for the model to work from (edit, restyle, combine…),
     /// in order. Only for models whose `max_references` is above 0.
+    /// The prompt can point at them as `@Image1`, `@Image2`…
     #[serde(default)]
     references: Vec<RefInput>,
     #[serde(flatten)]

@@ -1,6 +1,6 @@
 'use strict';
-// Generated images: the list of every generation on the board (#gens-btn), and
-// a details dialog for one generated image (from its toolbar).
+// Generated images and videos: the list of every generation on the board
+// (#gens-btn), and a details dialog for one of them (from its toolbar).
 
 ICONS.genDetails = '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="m12 7.5 1.2 3.3 3.3 1.2-3.3 1.2L12 16.5l-1.2-3.3L7.5 12l3.3-1.2Z"/>';
 
@@ -16,6 +16,7 @@ function fmtUsd(v) {
   if (s.split('.')[1].length < 2) s = v.toFixed(2);
   return '$' + s;
 }
+
 
 // 12400 -> "12.4 s", 65000 -> "1 min 5 s"
 function fmtDuration(ms) {
@@ -84,7 +85,7 @@ function focusItem(id) {
 function besideItem(id) {
   const it = items.get(id), node = nodes.get(id);
   if (!it || !node) return null;
-  const h = node.querySelector('img')?.offsetHeight || node.offsetHeight || it.w;
+  const h = node.querySelector('img, video')?.offsetHeight || node.offsetHeight || it.w;
   return { x: it.x + it.w + 40 + 160, y: it.y + h / 2 };
 }
 
@@ -95,7 +96,7 @@ $('#gens-btn').onclick = () => openGenerations();
 function openGenerations() {
   modal((box, close) => {
     const head = el('div', 'gens-head');
-    const title = el('h2', 'modal-title', 'Generated images');
+    const title = el('h2', 'modal-title', 'Generated');
     const summary = el('div', 'gens-summary');
     const x = el('button', 'icon-btn gens-close');
     x.type = 'button';
@@ -115,7 +116,7 @@ function openGenerations() {
     let shownKey = null;
     const load = () => api('GET', '/api/generations').then((d) => {
       if (!box.isConnected) return;
-      const key = JSON.stringify(d.generations.map((g) => [g.id, g.on_board, g.status]));
+      const key = JSON.stringify(d.generations.map((g) => [g.id, g.on_board, g.status, g.poster_url]));
       if (key === shownKey) return;
       shownKey = key;
       renderSummary(summary, d);
@@ -127,9 +128,9 @@ function openGenerations() {
         const empty = el('div', 'gens-empty');
         const ic = el('div', 'gens-empty-ic');
         ic.innerHTML = icon('sparkle', 26);
-        const start = button('Generate an image', 'dark', () => { close(); openGen(); });
-        empty.append(ic, el('h3', '', 'No generated images yet'),
-          el('p', '', 'Images you generate on this board are listed here, with their prompt, model and cost.'), start);
+        const start = button('Generate something', 'dark', () => { close(); openGen(); });
+        empty.append(ic, el('h3', '', 'Nothing generated yet'),
+          el('p', '', 'Images and videos you generate on this board are listed here, with their prompt, model and cost.'), start);
         list.append(empty);
         return;
       }
@@ -152,7 +153,8 @@ function openGenerations() {
 function renderSummary(summary, d) {
   summary.replaceChildren();
   if (!d.generations.length) return;
-  const ok = d.count - d.failed;
+  const made = d.generations.filter((g) => g.status === 'ok');
+  const videos = made.filter((g) => g.media === 'video').length, ok = made.length - videos;
   const stat = (value, label) => {
     const s = el('div', 'gens-stat');
     s.append(el('strong', '', value), el('span', '', label));
@@ -160,26 +162,37 @@ function renderSummary(summary, d) {
   };
   summary.append(
     stat(fmtUsd(d.total_cost || 0), 'spent'),
-    stat(String(ok), ok === 1 ? 'image' : 'images'),
+    ...(ok || !videos ? [stat(String(ok), ok === 1 ? 'image' : 'images')] : []),
+    ...(videos ? [stat(String(videos), videos === 1 ? 'video' : 'videos')] : []),
   );
+  if (d.running) summary.append(stat(String(d.running), 'being made'));
   if (d.failed) summary.append(stat(String(d.failed), 'failed'));
 }
 
 function genRow(g, close) {
-  const failed = genFailed(g);
+  const failed = genFailed(g), running = g.status === 'running', video = g.media === 'video';
   const live = !failed && g.on_board && g.item && nodes.has(g.item);
   const row = el('div', 'gen-row-item' + (live ? ' live' : '') + (failed ? ' failed' : ''));
 
   const thumb = el('div', 'gen-thumb');
-  if (g.url && !failed) {
+  if (running) {
+    thumb.classList.add('placeholder');
+    thumb.append(el('span', 'spin'), el('span', '', 'Being made'));
+  } else if (g.url && video && !g.poster_url) {
+    const v = el('video');
+    v.muted = true;
+    v.preload = 'metadata';
+    v.src = g.url + '#t=0.1';
+    thumb.append(v);
+  } else if (g.url && !failed) {
     const img = el('img');
     img.alt = '';
     img.loading = 'lazy';
-    img.src = g.url + (g.url.includes('?') ? '&' : '?') + 'w=480';
+    img.src = video ? g.poster_url + '?w=480' : g.url + (g.url.includes('?') ? '&' : '?') + 'w=480';
     thumb.append(img);
   } else {
     thumb.classList.add('placeholder');
-    thumb.innerHTML = icon(failed ? 'x' : 'image', 18);
+    thumb.innerHTML = icon(failed ? 'x' : video ? 'video' : 'image', 18);
     thumb.append(el('span', '', failed ? 'Failed' : 'Removed from board'));
   }
 
@@ -191,8 +204,9 @@ function genRow(g, close) {
   const modelSpan = el('span', '', name);
   modelSpan.title = (full ? full + '\n' : '') + g.model;
   const bits = [modelSpan];
+  if (video) bits.push(el('span', '', `${g.seconds ? g.seconds + ' s ' : ''}video${g.resolution ? ', ' + g.resolution : ''}`));
   if (g.aspect_ratio) bits.push(el('span', '', g.aspect_ratio));
-  if (g.references?.length) bits.push(el('span', '', `${g.references.length} reference${g.references.length === 1 ? '' : 's'}`));
+  if (g.references?.length) bits.push(el('span', '', `${g.references.length} ${recordRole(g, g.references[0], 0) === 'ref' ? 'reference' : 'frame'}${g.references.length === 1 ? '' : 's'}`));
   if (g.cost != null) bits.push(el('span', '', fmtUsd(g.cost)));
   if (g.duration_ms) bits.push(el('span', '', fmtDuration(g.duration_ms)));
   const when = el('span', '', timeAgo(g.started));
@@ -205,9 +219,9 @@ function genRow(g, close) {
   const actions = el('div', 'gen-actions');
   const again = button(failed ? 'Try again' : 'Use prompt', 'ghost sm gd-regen', async (e) => {
     e.stopPropagation();
-    const refs = await refsFromRecord(g);
+    const job = await remake(g);
     close();
-    openGen({ prompt: g.prompt, model: g.model, aspect: g.aspect_ratio || undefined, refs });
+    openGen(job);
   });
   again.title = 'Open the prompt panel with this prompt and model';
   actions.append(again);
@@ -231,10 +245,10 @@ function genRow(g, close) {
   return row;
 }
 
-// ---------- details for one image ----------
+// ---------- details for one image or video ----------
 
 hooks.itemTools.push((inner, item, node) => {
-  if (item.kind !== 'image') return;
+  if (item.kind === 'text') return;
   const b = toolBtn(icon('genDetails', 17), 'Generation details', () => openGenDetails(item.id));
   b.classList.add('gen-tool');
   b.hidden = !(item.generation || item.generated);
@@ -254,14 +268,21 @@ async function openGenDetails(id, fallback) {
   if (!g && it?.generated) {
     try { g = (await api('GET', '/api/items/' + encodeURIComponent(id))).generation; } catch {}
   }
-  if (!g) return toast('No generation details for this image');
-  const url = it ? imageUrl(it, 960) : fallback?.url && fallback.url + (fallback.url.includes('?') ? '&' : '?') + 'w=960';
+  if (!g) return toast('No generation details for this');
+  const video = g.media === 'video';
+  const url = video ? (it ? imageUrl(it) : fallback?.url) : it ? imageUrl(it, 960) : fallback?.url && fallback.url + (fallback.url.includes('?') ? '&' : '?') + 'w=960';
 
   modal((box, close) => {
     const layout = el('div', 'gd-layout');
 
     const pic = el('div', 'gd-image');
-    if (url) {
+    if (url && video) {
+      const v = el('video');
+      v.controls = v.loop = v.playsInline = true;
+      v.preload = 'metadata';
+      v.src = url;
+      pic.append(v);
+    } else if (url) {
       const img = el('img');
       img.alt = '';
       img.src = url;
@@ -270,7 +291,7 @@ async function openGenDetails(id, fallback) {
 
     const side = el('div', 'gd-side');
     const [name, by, full] = genModel(g);
-    side.append(el('h2', 'modal-title', 'Generated image'));
+    side.append(el('h2', 'modal-title', video ? 'Generated video' : 'Generated image'));
     const sub = el('p', 'modal-sub gd-sub');
     sub.textContent = `${name} · ${timeAgo(g.started)}`;
     sub.title = fmtDate(g.started);
@@ -308,6 +329,11 @@ async function openGenDetails(id, fallback) {
     fact('Model', full || name, g.model);
     fact('Provider', g.provider);
     fact('Aspect ratio', g.aspect_ratio);
+    if (video) {
+      fact('Length', it?.seconds ? `${Math.round(it.seconds * 10) / 10} s` : g.seconds ? `${g.seconds} s` : null);
+      fact('Resolution', g.resolution);
+      if (g.audio != null) fact('Sound', g.audio ? 'Yes' : 'No');
+    }
     fact('Size', g.width && g.height ? `${g.width} × ${g.height} px` : (it?.iw && it?.ih ? `${it.iw} × ${it.ih} px` : null));
     fact('Cost', g.cost != null ? fmtUsd(g.cost) : 'Not reported');
     fact('Time taken', g.duration_ms ? fmtDuration(g.duration_ms) : null);
@@ -329,13 +355,13 @@ async function openGenDetails(id, fallback) {
     const copyBtn = button('', 'ghost', doCopy);
     copyBtn.innerHTML = icon('copy', 16) + 'Copy prompt';
     const again = button('', 'dark', async () => {
-      const refs = await refsFromRecord(g);
+      const job = await remake(g);
       close();
-      openGen({ prompt: g.prompt, model: g.model, aspect: g.aspect_ratio || undefined, refs, at: besideItem(id) || undefined });
+      openGen({ ...job, at: besideItem(id) || undefined });
     });
     again.innerHTML = icon('sparkle', 16) + 'Generate again';
     again.classList.add('gd-regen');
-    again.title = 'Open the prompt panel with this prompt; the new image goes next to this one';
+    again.title = 'Open the prompt panel with this prompt; the new one goes next to this one';
     foot.append(copyBtn, el('span', 'grow'), button('Close', 'ghost', close), again);
 
     box.append(layout, foot);

@@ -2,9 +2,12 @@
 //!
 //!   <folder>/moodboard.json   index of every item (position, size, caption...)
 //!   <folder>/images/          image files
+//!   <folder>/videos/          video files
 //!   <folder>/texts/           text references, one .md file each
+//!   <folder>/.posters/        a still from each video (made by the browser)
 //!   <folder>/.trash/          files of deleted items (recoverable by hand)
 
+use crate::probe::{sniff_video, video_info};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use std::{
@@ -17,25 +20,51 @@ use std::{
 
 pub const INDEX_FILE: &str = "moodboard.json";
 pub const IMAGES_DIR: &str = "images";
+pub const VIDEOS_DIR: &str = "videos";
 pub const TEXTS_DIR: &str = "texts";
+pub const POSTERS_DIR: &str = ".posters";
 pub const TRASH_DIR: &str = ".trash";
 
 const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "ico"];
+const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mov", "webm"];
 const TEXT_EXTS: &[&str] = &["md", "txt"];
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Image,
+    Video,
     Text,
 }
 
-/// Something on the board: an image or a piece of text.
+impl Kind {
+    /// The board's subfolder for this kind's files.
+    fn dir(self) -> &'static str {
+        match self {
+            Kind::Image => IMAGES_DIR,
+            Kind::Video => VIDEOS_DIR,
+            Kind::Text => TEXTS_DIR,
+        }
+    }
+
+    /// How wide a new item is, unless asked otherwise.
+    pub fn default_width(self) -> f64 {
+        match self {
+            Kind::Image => 300.0,
+            Kind::Video => 400.0,
+            Kind::Text => 320.0,
+        }
+    }
+}
+
+/// Something on the board: an image, a video or a piece of text.
 #[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
 pub struct Item {
     pub id: String,
     pub kind: Kind,
     /// Path relative to the board folder, always with `/` separators.
+    /// Items with the same file are one thing shown on several pages: only
+    /// their place, size and font size differ (see `Board::share`).
     pub file: String,
     /// Left edge, in canvas px.
     pub x: f64,
@@ -49,7 +78,7 @@ pub struct Item {
     /// Font size for text items, in px (default 28).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font: Option<f64>,
-    /// Caption shown under an image.
+    /// Caption shown under an image or video.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub caption: String,
     /// Where the item came from (URL), if it was downloaded.
@@ -58,20 +87,25 @@ pub struct Item {
     /// When it was added (Unix seconds).
     #[serde(default)]
     pub added: u64,
-    /// Natural pixel size of an image (unknown for some formats, e.g. SVG).
+    /// Natural pixel size of an image or video (unknown for some formats, e.g. SVG).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iw: Option<u32>,
-    /// Natural pixel height of an image.
+    /// Natural pixel height of an image or video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ih: Option<u32>,
-    /// How much the item matters: `prioritized` items are the key
-    /// references, `disabled` ones should be ignored.
+    /// Length of a video, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+    /// A still from a video, relative to the board folder (once a browser has made one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poster: Option<String>,
+    /// `disabled` items stay on the board but should be ignored.
     #[serde(default, skip_serializing_if = "Priority::is_default")]
     pub priority: Priority,
     /// Ids of the board's tags on this item (see the board's `tags`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
-    /// For generated images: how the image was made.
+    /// For generated images and videos: how it was made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<Generation>,
     /// Id of the page the item is on (see the board's `pages`).
@@ -101,9 +135,10 @@ impl Page {
 #[serde(rename_all = "lowercase")]
 pub enum Priority {
     Disabled,
+    // (older boards may still have "prioritized" items: regular ones now)
     #[default]
+    #[serde(alias = "prioritized")]
     Default,
-    Prioritized,
 }
 
 impl Priority {
@@ -146,6 +181,39 @@ pub struct Tag {
 pub enum GenerationStatus {
     Ok,
     Failed,
+    /// Still being made (videos: they take minutes).
+    Running,
+}
+
+/// What a generation makes.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Media {
+    #[default]
+    Image,
+    Video,
+}
+
+impl Media {
+    fn is_image(&self) -> bool {
+        *self == Media::Image
+    }
+}
+
+/// Where a video that's being made goes on the board. Kept on its generation
+/// until it arrives (or, if it failed, until that's dismissed), and shown on
+/// the board as a placeholder.
+#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+pub struct Job {
+    /// Where OpenRouter reports on the job.
+    pub polling_url: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub page: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub caption: String,
 }
 
 /// A reference image given to a generation.
@@ -156,16 +224,35 @@ pub struct GenRef {
     /// The board item it came from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
-    /// The link it was downloaded from, if any.
+    /// The link it was downloaded from (only in older records: now they all
+    /// come from the board).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// For videos: what the image was used as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<RefRole>,
 }
 
-/// One image generation: kept in the board's generation log, and on the
-/// image it produced.
+/// What a video does with an image it's given.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RefRole {
+    /// The video starts on exactly this image.
+    FirstFrame,
+    /// The video ends on exactly this image.
+    LastFrame,
+    /// Guides what the video looks like: a character, an object, a style.
+    Reference,
+}
+
+/// One generation: kept in the board's generation log, and on the image or
+/// video it produced.
 #[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
 pub struct Generation {
     pub id: String,
+    /// `image` (left out) or `video`.
+    #[serde(default, skip_serializing_if = "Media::is_image")]
+    pub media: Media,
     pub status: GenerationStatus,
     pub prompt: String,
     /// OpenRouter model id.
@@ -175,6 +262,15 @@ pub struct Generation {
     pub model_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect_ratio: Option<String>,
+    /// Videos: the resolution asked for, e.g. `720p`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    /// Videos: the length asked for, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u32>,
+    /// Videos: whether it was asked for with sound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<bool>,
     /// When it was started (Unix seconds).
     pub started: u64,
     /// How long it took, in milliseconds.
@@ -188,12 +284,12 @@ pub struct Generation {
     /// OpenRouter's id for the request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openrouter_id: Option<String>,
-    /// Pixel size of the image.
+    /// Pixel size of the result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
-    /// The image item it produced.
+    /// The item it produced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
     /// Why it failed.
@@ -201,16 +297,19 @@ pub struct Generation {
     pub error: Option<String>,
     /// Reference images the model was given, in order. Each is a copy kept in
     /// the board's `.refs` folder, so the record stays whole even if the
-    /// original is deleted.
+    /// original is deleted. For a video: its first frame, then its last frame.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub references: Vec<GenRef>,
+    /// While a video is being made (or failed and not dismissed): its place on the board.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<Job>,
 }
 
 impl Item {
-    /// Displayed height, when it can be known without rendering (images only).
+    /// Displayed height, when it can be known without rendering (images and videos).
     pub fn height(&self) -> Option<f64> {
         match (self.kind, self.iw, self.ih) {
-            (Kind::Image, Some(iw), Some(ih)) if iw > 0 => Some(self.w * ih as f64 / iw as f64),
+            (Kind::Image | Kind::Video, Some(iw), Some(ih)) if iw > 0 => Some(self.w * ih as f64 / iw as f64),
             _ => None,
         }
     }
@@ -250,7 +349,7 @@ pub struct Index {
     /// Tags defined on this board.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<Tag>,
-    /// Every image generation on this board, oldest first.
+    /// Every generation on this board, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub generations: Vec<Generation>,
     /// The board's pages, in order. Never empty.
@@ -275,7 +374,7 @@ pub struct ItemPatch {
     pub z: Option<i64>,
     /// Font size in px (text items). 0 resets to the default.
     pub font: Option<f64>,
-    /// Caption (image items). Empty string removes it.
+    /// Caption (images and videos). Empty string removes it.
     pub caption: Option<String>,
     /// New text (text items).
     pub text: Option<String>,
@@ -306,11 +405,11 @@ pub struct Place {
     pub x: Option<f64>,
     /// Top edge, in canvas px.
     pub y: Option<f64>,
-    /// Width, in canvas px (default 300 for images, 320 for text).
+    /// Width, in canvas px (default 300 for images, 400 for videos, 320 for text).
     pub w: Option<f64>,
     /// Font size in px (text only, default 28).
     pub font: Option<f64>,
-    /// Caption (images only).
+    /// Caption (images and videos).
     pub caption: Option<String>,
     /// Page to add it to (id or name). Default: the first page.
     pub page: Option<String>,
@@ -328,6 +427,7 @@ impl Board {
         }
         let root = dir.canonicalize()?;
         fs::create_dir_all(root.join(IMAGES_DIR))?;
+        fs::create_dir_all(root.join(VIDEOS_DIR))?;
         fs::create_dir_all(root.join(TEXTS_DIR))?;
         let index_path = root.join(INDEX_FILE);
         let is_new = !index_path.exists();
@@ -392,6 +492,24 @@ impl Board {
                 any = true;
             }
         }
+        self.fill_video_sizes(false) || any
+    }
+
+    /// The same for videos. A file still being copied into the folder can't be
+    /// read yet, so `rescan` tries recent ones again (`recent`).
+    fn fill_video_sizes(&mut self, recent: bool) -> bool {
+        let mut any = false;
+        for item in self.index.items.iter_mut().filter(|i| i.kind == Kind::Video && i.iw.is_none()) {
+            let path = self.root.join(&item.file);
+            let age = || fs::metadata(&path).ok()?.modified().ok()?.elapsed().ok();
+            if recent && age().is_some_and(|a| a.as_secs() > 600) {
+                continue;
+            }
+            if let Some(v) = video_info(&path) {
+                (item.iw, item.ih, item.seconds) = (Some(v.width), Some(v.height), v.seconds);
+                any = true;
+            }
+        }
         any
     }
 
@@ -428,8 +546,9 @@ impl Board {
     }
 
     /// Sync the index with what's actually on disk:
-    /// - images dropped straight into the board folder are moved into images/
-    /// - files in images/ and texts/ that aren't indexed yet are added
+    /// - images and videos dropped straight into the board folder are moved into
+    ///   images/ and videos/
+    /// - files in images/, videos/ and texts/ that aren't indexed yet are added
     /// - items whose file was removed are dropped
     ///
     /// Returns whether anything changed (and saves if so).
@@ -438,12 +557,19 @@ impl Board {
 
         for entry in fs::read_dir(&self.root)?.flatten() {
             let path = entry.path();
-            if !path.is_file() || hidden(&path) || !has_ext(&path, IMAGE_EXTS) {
+            if !path.is_file() || hidden(&path) {
                 continue;
             }
-            let stem = sanitize(&path.file_stem().unwrap_or_default().to_string_lossy(), "image");
+            let (dir, fallback) = if has_ext(&path, IMAGE_EXTS) {
+                (IMAGES_DIR, "image")
+            } else if has_ext(&path, VIDEO_EXTS) {
+                (VIDEOS_DIR, "video")
+            } else {
+                continue;
+            };
+            let stem = sanitize(&path.file_stem().unwrap_or_default().to_string_lossy(), fallback);
             let ext = ext_of(&path).unwrap_or_default();
-            let dest = unique_path(&self.root.join(IMAGES_DIR), &stem, &ext);
+            let dest = unique_path(&self.root.join(dir), &stem, &ext);
             fs::rename(&path, dest)?;
         }
 
@@ -454,7 +580,7 @@ impl Board {
 
         let known: HashSet<String> = self.index.items.iter().map(|i| i.file.clone()).collect();
         let mut found = vec![];
-        for (dir, kind, exts) in [(IMAGES_DIR, Kind::Image, IMAGE_EXTS), (TEXTS_DIR, Kind::Text, TEXT_EXTS)] {
+        for (dir, kind, exts) in [(IMAGES_DIR, Kind::Image, IMAGE_EXTS), (VIDEOS_DIR, Kind::Video, VIDEO_EXTS), (TEXTS_DIR, Kind::Text, TEXT_EXTS)] {
             let Ok(entries) = fs::read_dir(root.join(dir)) else { continue };
             let mut names: Vec<String> = entries
                 .flatten()
@@ -491,7 +617,7 @@ impl Board {
                     file: rel,
                     x: start_x + (n % 4) as f64 * 340.0,
                     y: start_y + (n / 4) as f64 * 340.0,
-                    w: if kind == Kind::Image { 300.0 } else { 260.0 },
+                    w: if kind == Kind::Text { 260.0 } else { 300.0 },
                     z,
                     font: None,
                     caption: String::new(),
@@ -499,6 +625,8 @@ impl Board {
                     added: now(),
                     iw: size.as_ref().map(|s| s.width as u32),
                     ih: size.as_ref().map(|s| s.height as u32),
+                    seconds: None,
+                    poster: None,
                     priority: Priority::Default,
                     tags: vec![],
                     generation: None,
@@ -508,6 +636,7 @@ impl Board {
             }
             changed = true;
         }
+        changed |= self.fill_video_sizes(true);
 
         if changed {
             self.save()?;
@@ -515,24 +644,32 @@ impl Board {
         Ok(changed)
     }
 
-    pub fn add_image(&mut self, bytes: &[u8], name_hint: &str, place: Place, source: Option<String>) -> io::Result<Item> {
-        let ext = sniff_image(bytes).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "that file is not a supported image")
-        })?;
+    /// Add an image or a video (which one is told from the bytes).
+    pub fn add_media(&mut self, bytes: &[u8], name_hint: &str, place: Place, source: Option<String>) -> io::Result<Item> {
+        let (kind, ext) = sniff_image(bytes).map(|e| (Kind::Image, e))
+            .or_else(|| sniff_video(bytes).map(|e| (Kind::Video, e)))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "that file is not a supported image or video"))?;
         let stem = Path::new(name_hint)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         let page = self.page_for(place.page.as_deref())?;
-        let dest = unique_path(&self.root.join(IMAGES_DIR), &sanitize(&stem, "image"), ext);
+        let fallback = if kind == Kind::Video { "video" } else { "image" };
+        let dir = kind.dir();
+        let dest = unique_path(&self.root.join(dir), &sanitize(&stem, fallback), ext);
         fs::write(&dest, bytes)?;
-        let size = imagesize::blob_size(bytes).ok();
-        let w = place.w.unwrap_or(300.0).max(20.0);
+        let (size, seconds) = if kind == Kind::Video {
+            let v = video_info(&dest);
+            (v.map(|v| (v.width, v.height)), v.and_then(|v| v.seconds))
+        } else {
+            (imagesize::blob_size(bytes).ok().map(|s| (s.width as u32, s.height as u32)), None)
+        };
+        let w = place.w.unwrap_or(kind.default_width()).max(20.0);
         let (x, y) = self.place(&place, w, &page);
         let item = Item {
             id: new_id(),
-            kind: Kind::Image,
-            file: format!("{IMAGES_DIR}/{}", dest.file_name().unwrap().to_string_lossy()),
+            kind,
+            file: format!("{dir}/{}", dest.file_name().unwrap().to_string_lossy()),
             x,
             y,
             w,
@@ -541,8 +678,10 @@ impl Board {
             caption: place.caption.unwrap_or_default().trim().to_string(),
             source,
             added: now(),
-            iw: size.as_ref().map(|s| s.width as u32),
-            ih: size.as_ref().map(|s| s.height as u32),
+            iw: size.map(|s| s.0),
+            ih: size.map(|s| s.1),
+            seconds,
+            poster: None,
             priority: Priority::Default,
             tags: vec![],
             generation: None,
@@ -559,7 +698,7 @@ impl Board {
         let stem = sanitize(&words.join("-").to_lowercase(), "note");
         let dest = unique_path(&self.root.join(TEXTS_DIR), &stem, "md");
         fs::write(&dest, text)?;
-        let w = place.w.unwrap_or(320.0).max(20.0);
+        let w = place.w.unwrap_or(Kind::Text.default_width()).max(20.0);
         let (x, y) = self.place(&place, w, &page);
         let item = Item {
             id: new_id(),
@@ -575,6 +714,8 @@ impl Board {
             added: now(),
             iw: None,
             ih: None,
+            seconds: None,
+            poster: None,
             priority: Priority::Default,
             tags: vec![],
             generation: None,
@@ -591,20 +732,34 @@ impl Board {
         if let (Some(x), Some(y)) = (place.x, place.y) {
             return (x, y);
         }
-        let items: Vec<&Item> = self.index.items.iter().filter(|i| i.page == page).collect();
-        if items.is_empty() {
+        // (videos still being made have a place too)
+        let jobs = self.index.generations.iter().filter_map(|g| g.job.as_ref()).filter(|j| j.page == page);
+        let taken: Vec<(f64, f64)> = self.index.items.iter().filter(|i| i.page == page)
+            .map(|i| (i.x + i.w, i.y))
+            .chain(jobs.map(|j| (j.x + j.w, j.y)))
+            .collect();
+        if taken.is_empty() {
             return (place.x.unwrap_or(0.0), place.y.unwrap_or(0.0));
         }
-        let right = items.iter().map(|i| i.x + i.w).fold(f64::NEG_INFINITY, f64::max);
-        let top = items.iter().map(|i| i.y).fold(f64::INFINITY, f64::min);
+        let right = taken.iter().map(|t| t.0).fold(f64::NEG_INFINITY, f64::max);
+        let top = taken.iter().map(|t| t.1).fold(f64::INFINITY, f64::min);
         (place.x.unwrap_or(right + 60.0), place.y.unwrap_or(top))
     }
 
     pub fn update(&mut self, id: &str, patch: ItemPatch) -> io::Result<Option<Item>> {
         let root = self.root.clone();
-        let Some(item) = self.index.items.iter_mut().find(|i| i.id == id) else {
-            return Ok(None);
+        let Some(now) = self.index.items.iter().find(|i| i.id == id) else { return Ok(None) };
+        let page = match patch.page.as_deref() {
+            Some(key) => {
+                let page = self.page_without(now, key)?;
+                if page != now.page && self.original(now).is_some() {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "a reference can't be moved to another page: move the original, or add a reference there"));
+                }
+                Some(page)
+            }
+            None => None,
         };
+        let item = self.index.items.iter_mut().find(|i| i.id == id).unwrap();
         if let Some(v) = patch.x { item.x = v; }
         if let Some(v) = patch.y { item.y = v; }
         if let Some(v) = patch.w { item.w = v.max(20.0); }
@@ -617,14 +772,7 @@ impl Board {
             }
         }
         if let Some(p) = patch.priority { item.priority = p; }
-        if let Some(key) = patch.page.as_deref() {
-            let key = key.trim();
-            let id = self.index.pages.iter().find(|p| p.id == key)
-                .or_else(|| self.index.pages.iter().find(|p| p.name.eq_ignore_ascii_case(key)))
-                .map(|p| p.id.clone())
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("there's no page called \"{key}\"")))?;
-            item.page = id;
-        }
+        if let Some(page) = page { item.page = page; }
         if let Some(tags) = patch.tags {
             let mut seen = HashSet::new();
             item.tags = tags
@@ -633,11 +781,63 @@ impl Board {
                 .collect();
         }
         let item = item.clone();
+        self.share(&item);
         self.save()?;
         Ok(Some(item))
     }
 
-    /// Remove an item. Its file is moved to .trash/ rather than deleted.
+    // ---------- one item on several pages ----------
+
+    /// The same thing's other places on the board.
+    pub fn others<'a>(&'a self, item: &'a Item) -> impl Iterator<Item = &'a Item> {
+        self.index.items.iter().filter(|i| i.file == item.file && i.id != item.id)
+    }
+
+    /// For a reference: the item it's a reference to, wherever that is now.
+    /// The original is simply the one that was there first (ids grow with
+    /// time), so if it's deleted, the oldest reference takes over.
+    pub fn original<'a>(&'a self, item: &'a Item) -> Option<&'a Item> {
+        let age = |i: &Item| (i.id.len(), i.id.clone());
+        self.others(item).min_by_key(|i| age(i)).filter(|i| age(i) < age(item))
+    }
+
+    /// Give an item's other places everything that isn't about the place itself.
+    fn share(&mut self, from: &Item) {
+        for i in self.index.items.iter_mut().filter(|i| i.file == from.file && i.id != from.id) {
+            *i = Item { id: i.id.clone(), page: i.page.clone(), x: i.x, y: i.y, w: i.w, z: i.z, font: i.font, ..from.clone() };
+        }
+    }
+
+    /// The id of a page for this item, which mustn't be there already under another id.
+    fn page_without(&self, item: &Item, key: &str) -> io::Result<String> {
+        let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidInput, msg);
+        let page = self.find_page(key).ok_or_else(|| invalid(format!("there's no page called \"{}\"", key.trim())))?;
+        if self.others(item).any(|i| i.page == page.id) {
+            return Err(invalid(format!("it's already on the page \"{}\"", page.name)));
+        }
+        Ok(page.id.clone())
+    }
+
+    /// Show an item on one more page. Nothing is copied: the new item has the
+    /// same file, and its own place and size.
+    pub fn show_on_page(&mut self, id: &str, place: Place) -> io::Result<Option<Item>> {
+        let Some(item) = self.index.items.iter().find(|i| i.id == id).cloned() else { return Ok(None) };
+        let invalid = |msg: &str| io::Error::new(io::ErrorKind::InvalidInput, msg.to_string());
+        let page = self.page_without(&item, place.page.as_deref().ok_or_else(|| invalid("say which page to show it on"))?)?;
+        if page == item.page {
+            return Err(invalid("it's already on that page"));
+        }
+        let w = place.w.unwrap_or(item.w).max(20.0);
+        let (x, y) = self.place(&place, w, &page);
+        let font = place.font.filter(|f| *f > 0.0).map(|f| f.clamp(6.0, 400.0)).or(item.font);
+        let new = Item { id: new_id(), page, x, y, w, z: self.next_z(), font, ..item };
+        self.index.items.push(new.clone());
+        self.save()?;
+        Ok(Some(new))
+    }
+
+    /// Remove an item. Its file is moved to .trash/ rather than deleted, and
+    /// stays where it is while the item is on another page too.
     pub fn delete(&mut self, id: &str) -> io::Result<Option<Deleted>> {
         let Some(pos) = self.index.items.iter().position(|i| i.id == id) else {
             return Ok(None);
@@ -645,7 +845,17 @@ impl Board {
         let item = self.index.items.remove(pos);
         let src = self.root.join(&item.file);
         let mut trashed = None;
-        if src.is_file() {
+        let other = self.others(&item).next().map(|i| i.id.clone());
+        if let Some(other) = &other {
+            // What was made with it, or is it, is still on the board: there.
+            let records = self.index.generations.iter_mut().chain(self.index.items.iter_mut().filter_map(|i| i.generation.as_mut()));
+            for g in records {
+                for id in g.item.iter_mut().chain(g.references.iter_mut().filter_map(|r| r.item.as_mut())) {
+                    if *id == item.id { *id = other.clone(); }
+                }
+            }
+        }
+        if other.is_none() && src.is_file() {
             let trash = self.root.join(TRASH_DIR);
             fs::create_dir_all(&trash)?;
             let stem = src.file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -664,11 +874,9 @@ impl Board {
         if self.index.items.iter().any(|i| i.id == item.id) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "that item is already on the board"));
         }
-        let dir = match item.kind {
-            Kind::Image => IMAGES_DIR,
-            Kind::Text => TEXTS_DIR,
-        };
+        let dir = item.kind.dir();
         let name = Path::new(&item.file).file_name().ok_or_else(|| invalid("bad file name"))?.to_string_lossy().into_owned();
+        let other = self.others(&item).next().cloned();
         if let Some(t) = trashed {
             let src = resolve_in(&self.root, t).filter(|p| p.starts_with(self.root.join(TRASH_DIR)) && p.is_file())
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the removed file is no longer in .trash"))?;
@@ -680,6 +888,12 @@ impl Board {
             item.file = format!("{dir}/{}", dest.file_name().unwrap().to_string_lossy());
         } else if !self.root.join(dir).join(&name).is_file() {
             return Err(io::Error::new(io::ErrorKind::NotFound, "the item's file is missing"));
+        } else if let Some(now) = other {
+            // It stayed on another page, and may have been changed there since.
+            if now.added != item.added {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "the item's file is missing"));
+            }
+            item = Item { id: item.id, page: item.page, x: item.x, y: item.y, w: item.w, z: item.z, font: item.font, ..now };
         }
         item.tags.retain(|t| self.index.tags.iter().any(|d| &d.id == t));
         if !self.index.pages.iter().any(|p| p.id == item.page) {
@@ -788,6 +1002,33 @@ impl Board {
         self.index.generations.push(g);
         self.save()
     }
+
+    /// The page and position for something that will be added later.
+    pub fn reserve(&self, place: &Place, w: f64) -> io::Result<(String, f64, f64)> {
+        let page = self.page_for(place.page.as_deref())?;
+        let (x, y) = self.place(place, w, &page);
+        Ok((page, x, y))
+    }
+
+    /// Keep a still of a video, made by the browser.
+    pub fn set_poster(&mut self, id: &str, jpeg: &[u8]) -> io::Result<Option<Item>> {
+        let Some(item) = self.index.items.iter_mut().find(|i| i.id == id) else { return Ok(None) };
+        if item.kind != Kind::Video || sniff_image(jpeg) != Some("jpg") {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a poster is a JPEG, for a video"));
+        }
+        // Several open pages may send one: the first is enough.
+        if item.poster.as_ref().is_some_and(|p| self.root.join(p).is_file()) {
+            return Ok(Some(item.clone()));
+        }
+        fs::create_dir_all(self.root.join(POSTERS_DIR))?;
+        let rel = format!("{POSTERS_DIR}/{}.jpg", sanitize(&item.id, "video"));
+        fs::write(self.root.join(&rel), jpeg)?;
+        item.poster = Some(rel);
+        let item = item.clone();
+        self.share(&item);
+        self.save()?;
+        Ok(Some(item))
+    }
 }
 
 pub fn now() -> u64 {
@@ -870,6 +1111,9 @@ pub fn mime_for(path: &Path) -> &'static str {
         Some("bmp") => "image/bmp",
         Some("ico") => "image/x-icon",
         Some("svg") => "image/svg+xml",
+        // (.mov too: browsers play it when it's called MP4)
+        Some("mp4" | "m4v" | "mov") => "video/mp4",
+        Some("webm") => "video/webm",
         Some("md" | "txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
@@ -889,11 +1133,19 @@ pub struct Peek {
 
 pub fn peek(dir: &Path) -> Option<Peek> {
     let index: Index = serde_json::from_str(&fs::read_to_string(dir.join(INDEX_FILE)).ok()?).ok()?;
-    let mut images: Vec<&Item> = index.items.iter().filter(|i| i.kind == Kind::Image).collect();
-    images.sort_by_key(|i| std::cmp::Reverse(i.z));
+    // A picture for each image and video (a video's still).
+    // (something on several pages counts once)
+    let mut seen = HashSet::new();
+    let items: Vec<&Item> = index.items.iter().filter(|i| seen.insert(&i.file)).collect();
+    let mut images: Vec<(i64, &String)> = items.iter().filter_map(|i| match i.kind {
+        Kind::Image => Some((i.z, &i.file)),
+        Kind::Video => i.poster.as_ref().map(|p| (i.z, p)),
+        Kind::Text => None,
+    }).collect();
+    images.sort_by_key(|i| std::cmp::Reverse(i.0));
     Some(Peek {
-        count: index.items.len(),
-        previews: images.iter().take(4).map(|i| i.file.clone()).collect(),
+        count: items.len(),
+        previews: images.iter().take(4).map(|i| i.1.clone()).collect(),
     })
 }
 
@@ -902,4 +1154,57 @@ pub fn resolve_in(root: &Path, rel: &str) -> Option<PathBuf> {
     let root = root.canonicalize().ok()?;
     let p = root.join(rel).canonicalize().ok()?;
     (p.starts_with(&root) && p.is_file()).then_some(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_item_on_two_pages() {
+        let dir = std::env::temp_dir().join(format!("moodboard-test-{}", new_id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut b = Board::open(&dir).unwrap();
+        let on = |page: &str| Place { page: Some(page.into()), ..Default::default() };
+        let second = b.add_page("Second").unwrap().id;
+        let third = b.add_page("Third").unwrap().id;
+        let a = b.add_text("hello", Place { x: Some(5.0), y: Some(6.0), ..Default::default() }).unwrap();
+        let c = b.show_on_page(&a.id, on("second")).unwrap().unwrap();
+        assert!(c.file == a.file && c.id != a.id && c.page == second);
+        // once per page, however it gets there
+        assert!(b.show_on_page(&a.id, on("Second")).is_err() && b.show_on_page(&c.id, on("Second")).is_err() && b.show_on_page(&a.id, on("Default")).is_err());
+        assert!(b.update(&a.id, ItemPatch { page: Some("Second".into()), ..Default::default() }).is_err());
+        // the original can move to any page without one, and its references stay what they are
+        assert!(b.original(&a).is_none() && b.original(&c).unwrap().id == a.id);
+        assert!(b.update(&c.id, ItemPatch { page: Some("Third".into()), ..Default::default() }).is_err());
+        b.update(&a.id, ItemPatch { page: Some("Third".into()), ..Default::default() }).unwrap();
+        assert!(b.original(&c).is_some_and(|o| o.id == a.id && o.page == third));
+        b.update(&a.id, ItemPatch { page: Some("Default".into()), ..Default::default() }).unwrap();
+        // the place is its own, the rest is shared
+        b.update(&c.id, ItemPatch { x: Some(900.0), w: Some(50.0), caption: Some("both".into()), priority: Some(Priority::Disabled), text: Some("new".into()), ..Default::default() }).unwrap();
+        let find = |b: &Board, id: &str| b.index.items.iter().find(|i| i.id == id).cloned().unwrap();
+        let a2 = find(&b, &a.id);
+        assert!(a2.x == 5.0 && a2.w == a.w && a2.caption == "both" && a2.priority == Priority::Disabled && b.read_text(&a2) == "new");
+        // looking through the folder, and opening it again, change nothing
+        b.rescan().unwrap();
+        assert_eq!(Board::open(&dir).unwrap().index.items.len(), 2);
+        assert_eq!(peek(&dir).unwrap().count, 1);
+        // the file goes with the last one only, and undo brings both back
+        let first = b.delete(&a.id).unwrap().unwrap();
+        assert!(first.trashed.is_none() && dir.join(&a.file).is_file());
+        assert!(b.original(&find(&b, &c.id)).is_none());   // it took over
+        b.update(&c.id, ItemPatch { caption: Some("later".into()), ..Default::default() }).unwrap();
+        let last = b.delete(&c.id).unwrap().unwrap();
+        assert!(last.trashed.is_some() && !dir.join(&a.file).is_file());
+        assert!(b.restore(first.item.clone(), None).is_err());
+        b.restore(last.item, last.trashed.as_deref()).unwrap();
+        assert_eq!(b.restore(first.item, None).unwrap().caption, "later");
+        assert_eq!(find(&b, &a.id).x, 5.0);
+        assert!(b.original(&find(&b, &c.id)).is_some());   // and is a reference again
+        // a page takes only its own
+        b.show_on_page(&a.id, on(&third)).unwrap();
+        b.delete_page(&second).unwrap();
+        assert!(b.index.items.len() == 2 && dir.join(&a.file).is_file());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

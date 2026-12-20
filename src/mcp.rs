@@ -4,7 +4,7 @@
 //! - Streamable HTTP at `POST /mcp` on the running app (stateless, JSON responses)
 //! - stdio via `moodboard mcp`, which forwards to a running app or starts one
 
-use crate::board::{ItemPatch, Page, Place, Tag};
+use crate::board::{GenerationStatus, ItemPatch, Kind, Media, Page, Place, Tag};
 use crate::ops::{self, ApiError, Shared};
 use axum::{
     Json,
@@ -26,19 +26,21 @@ browser (http://127.0.0.1:{port}); every change you make appears there within a 
 Tools act on the board that is currently open (see open_board / create_board).\n\
 Coordinates are canvas pixels at 100% zoom: x grows to the right, y grows downward, and an item's \
 x/y is its top-left corner. Images default to 300px wide (their height follows the aspect ratio, \
-reported as `height`); text items default to 320px wide with a 28px font. Leave x/y out to place a \
+reported as `height`), videos to 400px; text items default to 320px wide with a 28px font. Leave x/y out to place a \
 new item to the right of existing content. Higher z is drawn on top.\n\
 Use get_board for an overview (pages, tags), get_page to read a page's layout and texts, and \
-view_images to actually look at the pictures.\n\
-Items have a priority the user sets: `prioritized` items are the key references and should weigh \
-most; `disabled` items are kept on the board but should be ignored. Items can also carry tags \
+view_images to actually look at the pictures (for a video: a still from it).\n\
+Items whose priority is `disabled` are kept on the board but should be ignored. Items can also carry tags \
 (user-defined labels with a colour), listed on the board and on each item.\n\
 Replies are kept short to save your context: get_page gives a page's items (long texts cut short, \
-generated images marked `generated`); get_item gives everything about one item, including how a \
-generated image was made.\n\
+generated items marked `generated`); get_item gives everything about one item, including how a \
+generated one was made.\n\
 A board has one or more pages (it starts with one called \"Default\"); every item is on exactly one \
 page, and the user sees one page at a time. Pass `page` (a page name) to put new items on a page \
-(default: the first page) or to move an item with update_item."
+(default: the first page) or to move an item with update_item. To have the same thing on several pages, don't \
+add it again: use show_on_page, which adds a reference to it. Such items list their other places in `also_on`, \
+and a reference says where its `original` is; text, caption, tags and \
+priority are shared between them, place and size are not."
     )
 }
 
@@ -103,14 +105,14 @@ fn tools() -> Value {
         {
             "name": "get_board",
             "title": "Get board",
-            "description": "Overview of the open board: its name, its pages (with how many images and texts each holds) and its tags. Use get_page to read a page's items.",
+            "description": "Overview of the open board: its name, its pages (with how many images, videos and texts each holds) and its tags. Use get_page to read a page's items.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": read_only,
         },
         {
             "name": "get_page",
             "title": "Get page",
-            "description": "The items on one page: id, kind (image/text), position, size, stacking order, text, caption, priority and tags. Texts longer than 200 characters are cut short (`text_truncated`); generated images are marked `generated`. Fields at their default (priority, font size) are left out. Use get_item for everything about one item.",
+            "description": "The items on one page: id, kind (image/video/text), position, size, stacking order, text, caption, priority and tags. Texts longer than 200 characters are cut short (`text_truncated`); generated items are marked `generated`. Fields at their default (priority, font size) are left out. Use get_item for everything about one item.",
             "inputSchema": { "type": "object", "properties": {
                 "page": { "type": "string", "description": "Page name (or id). Default: the first page." },
                 "full_text": { "type": "boolean", "description": "Include every text in full (default false)." }
@@ -120,16 +122,16 @@ fn tools() -> Value {
         {
             "name": "get_item",
             "title": "Get item",
-            "description": "Everything about one item: full text, caption, source link, file, pixel size, and for generated images the generation record (prompt, model, cost, duration).",
+            "description": "Everything about one item: full text, caption, source link, file, pixel size, and for generated items the generation record (prompt, model, cost, duration).",
             "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] },
             "annotations": read_only,
         },
         {
             "name": "view_images",
             "title": "View images",
-            "description": "Look at images on the open board. Returns the pictures themselves, each labelled with its item id. Without ids, returns images in reading order (top to bottom).",
+            "description": "Look at images on the open board. Returns the pictures themselves (for a video, a still from it), each labelled with its item id. Without ids, returns images in reading order (top to bottom).",
             "inputSchema": { "type": "object", "properties": {
-                "ids": { "type": "array", "items": { "type": "string" }, "description": "Image item ids to view." },
+                "ids": { "type": "array", "items": { "type": "string" }, "description": "Image or video item ids to view." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Max images to return (default 6)." }
             } },
             "annotations": read_only,
@@ -146,8 +148,8 @@ fn tools() -> Value {
         },
         {
             "name": "add_image_from_url",
-            "title": "Add image from URL",
-            "description": "Download an image into the board. A link to a web page uses that page's preview image.",
+            "title": "Add image or video from URL",
+            "description": "Download an image or a video file (MP4, MOV, WebM) into the board. A link to a web page uses that page's preview image.",
             "inputSchema": with(json!({
                 "url": { "type": "string" },
                 "caption": { "type": "string" }
@@ -162,22 +164,78 @@ board. Needs an OpenRouter API key, which the user sets in the app (Generate but
 their OpenRouter account, so generate only what the user asked for. Can take up to a few minutes.",
             "inputSchema": with(json!({
                 "prompt": { "type": "string", "description": "What to generate." },
-                "model": { "type": "string", "description": "OpenRouter model id, e.g. google/gemini-3.1-flash-image. Defaults to the model the user used last. Full list: GET /api/images/models." },
+                "model": { "type": "string", "description": "OpenRouter model id, e.g. google/gemini-3.1-flash-image. Defaults to the model the user used last. See list_image_models." },
                 "aspect_ratio": { "type": "string", "description": "e.g. 1:1, 4:3, 3:4, 16:9, 9:16. Defaults to the model's own choice." },
                 "references": {
                     "type": "array",
-                    "description": "Reference images for the model to work from (edit, restyle, combine, keep a character consistent…), in order, up to 16. Each is an image item id from this board (any page), or an object with one of: item (id), url (http link), data (base64 or data: URL), file (path in the board folder, e.g. a `.refs/…` file from an earlier generation). Only some models take references; others reject them with a message.",
-                    "items": { "anyOf": [
-                        { "type": "string" },
-                        { "type": "object", "properties": {
-                            "item": { "type": "string" }, "url": { "type": "string" },
-                            "data": { "type": "string" }, "file": { "type": "string" }
-                        } }
-                    ] }
+                    "description": "Reference images for the model to work from (edit, restyle, combine, keep a character consistent…), in order, up to 16. Each is the id of an image item on this board (any page); to use any other image, add it to the board first. The prompt can point at them as @Image1, @Image2… Only some models take references; others reject them with a message.",
+                    "items": { "type": "string" }
                 },
                 "caption": { "type": "string" }
             }), &["prompt"]),
             "annotations": { "openWorldHint": true },
+        },
+        {
+            "name": "list_image_models",
+            "title": "List image models",
+            "description": "The models generate_image can use: id, name, price per image in USD (`from`: the lowest tier), aspect ratios, and how many reference images each takes (`max_references`; left out: none) or needs.",
+            "inputSchema": { "type": "object", "properties": {
+                "search": { "type": "string", "description": "Only models with this in their name or id." },
+                "references": { "type": "boolean", "description": "Only models that take reference images." }
+            } },
+            "annotations": { "readOnlyHint": true, "openWorldHint": true },
+        },
+        {
+            "name": "list_video_models",
+            "title": "List video models",
+            "description": "The models generate_video can use. They differ a lot: each lists the lengths (seconds), \
+resolutions and aspect ratios it takes, whether it has sound, whether it takes a first and last frame, how many reference images it takes (and the length or resolutions it's limited to with them), and its price per second, \
+in US dollars.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": { "readOnlyHint": true, "openWorldHint": true },
+        },
+        {
+            "name": "generate_video",
+            "title": "Generate video",
+            "description": "Start generating a video from a prompt, optionally animating images from the board. \
+Returns right away with a generation id; a placeholder shows on the board, and the video replaces it when it's done, \
+usually after a few minutes (check_generation waits for it). Billed to the user's OpenRouter account, and much more \
+expensive than images (often $0.50 or more each), so generate only what the user asked for, and see list_video_models \
+for prices and for what each model accepts. A started video can't be cancelled.",
+            "inputSchema": with(json!({
+                "prompt": { "type": "string", "description": "What happens in the video: subject, motion, camera, sound." },
+                "model": { "type": "string", "description": "Model id from list_video_models. Defaults to the one the user used last." },
+                "duration": { "type": "integer", "description": "Length in seconds. Default: 5, or the closest the model has." },
+                "resolution": { "type": "string", "description": "e.g. 720p (the default, if the model has it), 1080p." },
+                "aspect_ratio": { "type": "string", "description": "e.g. 16:9, 9:16. Default: the closest to the first frame, or 16:9." },
+                "audio": { "type": "boolean", "description": "With sound (default true), for models where it's optional." },
+                "first_frame": { "type": "string", "description": "Id of an image item the video starts from." },
+                "last_frame": { "type": "string", "description": "Id of an image item the video ends on (needs first_frame; not every model)." },
+                "references": {
+                    "type": "array", "items": { "type": "string" },
+                    "description": "Images that guide the video (keep a character, an object or a style) without being a frame of it, in order: ids of image items on the board (add an image to the board first to use it). Point at them in the prompt as @Image1, @Image2… Only for models whose `max_references` is above 0, and not together with first_frame/last_frame."
+                },
+                "caption": { "type": "string" }
+            }), &["prompt"]),
+            "annotations": { "openWorldHint": true },
+        },
+        {
+            "name": "check_generation",
+            "title": "Check generation",
+            "description": "How a video generation is doing. If it's still running, waits up to 45 seconds for it to finish; call again if it's still `running`.",
+            "inputSchema": { "type": "object", "properties": {
+                "id": { "type": "string", "description": "Generation id, from generate_video or list_generations." }
+            }, "required": ["id"] },
+            "annotations": read_only,
+        },
+        {
+            "name": "dismiss_generation",
+            "title": "Dismiss failed video",
+            "description": "Take a failed video's placeholder off the board. It stays in list_generations.",
+            "inputSchema": { "type": "object", "properties": {
+                "id": { "type": "string", "description": "Generation id." }
+            }, "required": ["id"] },
+            "annotations": { "idempotentHint": true, "openWorldHint": false },
         },
         {
             "name": "add_image_from_base64",
@@ -198,13 +256,25 @@ their OpenRouter account, so generate only what the user asked for. Can take up 
                 "id": { "type": "string" },
                 "text": { "type": "string", "description": "New text (text items)." },
                 "font_size": { "type": "number", "description": "Font size in px (text items)." },
-                "caption": { "type": "string", "description": "Caption (image items). Empty string removes it." },
+                "caption": { "type": "string", "description": "Caption (images and videos). Empty string removes it." },
                 "z": { "type": "integer", "description": "Stacking order; higher is on top." },
                 "bring_to_front": { "type": "boolean", "description": "Put the item on top of everything." },
-                "priority": { "type": "string", "enum": ["disabled", "default", "prioritized"], "description": "prioritized: a key reference. disabled: to be ignored." },
+                "priority": { "type": "string", "enum": ["disabled", "default"], "description": "disabled: stays on the board, but to be ignored." },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Tag names, replacing the item's tags. Tags that don't exist yet are created." }
             }), &["id"]),
             "annotations": { "idempotentHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "show_on_page",
+            "title": "Show on another page",
+            "description": "Add a reference to an item on one more page, without copying it: the reference has its own id, place and size, while text, caption, tags and priority stay shared. delete_item takes it off one page only. Only the original can be moved to another page (its references keep working).",
+            "inputSchema": with(json!({
+                "id": { "type": "string", "description": "Item id." },
+                "page": { "type": "string", "description": "Page name (or id) to show it on." },
+                "width": { "type": "number", "description": "Width in canvas px (default: the same as the original)." },
+                "font_size": { "type": "number", "description": "Font size in px (text items; default: the same)." }
+            }), &["id", "page"]),
+            "annotations": { "openWorldHint": false },
         },
         {
             "name": "create_tag",
@@ -249,7 +319,7 @@ their OpenRouter account, so generate only what the user asked for. Can take up 
         {
             "name": "list_generations",
             "title": "List generations",
-            "description": "Images generated on the open board, newest first: item id, status, model, aspect ratio, cost in USD, seconds taken, prompt (cut to 120 characters) and errors; plus totals.",
+            "description": "Images and videos generated on the open board, newest first: generation id, item id, status (ok, failed or running), model, aspect ratio, cost in USD, seconds taken, prompt (cut to 120 characters) and errors; plus totals.",
             "inputSchema": { "type": "object", "properties": {
                 "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "How many to list (default 20)." },
                 "full_prompts": { "type": "boolean", "description": "Show prompts in full (default false)." }
@@ -259,7 +329,7 @@ their OpenRouter account, so generate only what the user asked for. Can take up 
         {
             "name": "delete_item",
             "title": "Delete item",
-            "description": "Remove an item from the board. Its file is moved to the board's .trash folder, not erased.",
+            "description": "Remove an item from its page. Its file is moved to the board's .trash folder, not erased. If it's on other pages too (`also_on`), it stays there.",
             "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] },
             "annotations": { "destructiveHint": true, "openWorldHint": false },
         },
@@ -299,6 +369,10 @@ fn px(v: &Value) -> Value {
 
 /// An item for an AI assistant: readable names, tags and pages by name, and
 /// defaults and empty values left out.
+fn page_name<'a>(pages: &'a [Page], id: &'a str) -> &'a str {
+    pages.iter().find(|p| p.id == id).map_or(id, |p| p.name.as_str())
+}
+
 fn present_item(v: &Value, tags: &[Tag], pages: &[Page], detail: Detail, show_page: bool) -> Value {
     let full = detail == Detail::Full;
     let mut out = Map::new();
@@ -306,14 +380,24 @@ fn present_item(v: &Value, tags: &[Tag], pages: &[Page], detail: Detail, show_pa
     out.insert("kind".into(), v["kind"].clone());
     if show_page {
         if let Some(p) = v["page"].as_str() {
-            let name = pages.iter().find(|pg| pg.id == p).map_or(p, |pg| pg.name.as_str());
-            out.insert("page".into(), json!(name));
+            out.insert("page".into(), json!(page_name(pages, p)));
         }
+    }
+    if let Some(also) = v["also_on"].as_array().filter(|a| !a.is_empty()) {
+        out.insert("also_on".into(), json!(also.iter().map(|p| json!({
+            "page": page_name(pages, p["page"].as_str().unwrap_or_default()), "id": p["id"],
+        })).collect::<Vec<_>>()));
+    }
+    if let Some(o) = v.get("original").filter(|o| !o.is_null()) {
+        out.insert("original".into(), json!({ "page": page_name(pages, o["page"].as_str().unwrap_or_default()), "id": o["id"] }));
     }
     for (from, to) in [("x", "x"), ("y", "y"), ("w", "width"), ("h", "height")] {
         if !v[from].is_null() {
             out.insert(to.into(), px(&v[from]));
         }
+    }
+    if let Some(s) = v["seconds"].as_f64() {
+        out.insert("seconds".into(), json!((s * 10.0).round() / 10.0));
     }
     if let Some(z) = v.get("z").filter(|z| !z.is_null()) {
         out.insert("z".into(), z.clone());
@@ -358,7 +442,7 @@ fn present_item(v: &Value, tags: &[Tag], pages: &[Page], detail: Detail, show_pa
         if let Some(g) = generation {
             let mut g = g.clone();
             if let Some(m) = g.as_object_mut() {
-                for k in ["item", "id", "openrouter_id", "width", "height"] {
+                for k in ["item", "id", "openrouter_id", "width", "height", "job"] {
                     m.remove(k);
                 }
             }
@@ -390,6 +474,7 @@ fn present_board(v: &Value) -> Value {
         "pages": pages.iter().map(|p| json!({
             "name": p.name,
             "images": count(&p.id, "image"),
+            "videos": count(&p.id, "video"),
             "texts": count(&p.id, "text"),
         })).collect::<Vec<_>>(),
     });
@@ -423,9 +508,29 @@ fn present_page(v: &Value, page: Option<&str>, full_text: bool) -> Result<Value,
 
 /// list_generations: newest first, prompts cut short unless asked for in full.
 fn present_generations(g: &ops::GenerationsOut, limit: usize, full_prompts: bool) -> Value {
-    let rows: Vec<Value> = g.generations.iter().take(limit).map(|o| {
+    let rows: Vec<Value> = g.generations.iter().take(limit).map(|o| present_generation(o, full_prompts)).collect();
+    let mut out = json!({
+        "count": g.count,
+        "failed": g.failed,
+        "total_cost_usd": (g.total_cost * 10000.0).round() / 10000.0,
+        "generations": rows,
+    });
+    if g.running > 0 {
+        out["running"] = json!(g.running);
+    }
+    if g.generations.len() > limit {
+        out["more"] = json!(format!("showing the newest {limit} of {}; pass a larger limit to see more", g.generations.len()));
+    }
+    out
+}
+
+fn present_generation(o: &ops::GenerationOut, full_prompts: bool) -> Value {
         let x = &o.generation;
         let mut m = Map::new();
+        m.insert("id".into(), json!(x.id));
+        if x.media == Media::Video {
+            m.insert("media".into(), json!("video"));
+        }
         if let Some(id) = x.item.as_ref().filter(|_| o.on_board) {
             m.insert("item".into(), json!(id));
         }
@@ -437,24 +542,40 @@ fn present_generations(g: &ops::GenerationsOut, limit: usize, full_prompts: bool
         if let Some(c) = x.cost {
             m.insert("cost_usd".into(), json!(c));
         }
-        m.insert("seconds".into(), json!((x.duration_ms as f64 / 100.0).round() / 10.0));
+        if let Some(d) = x.seconds {
+            m.insert("video_seconds".into(), json!(d));
+        }
+        if let Some(r) = &x.resolution {
+            m.insert("resolution".into(), json!(r));
+        }
+        // (for one still running: so far)
+        let ms = if x.status == GenerationStatus::Running { crate::board::now().saturating_sub(x.started) * 1000 } else { x.duration_ms };
+        m.insert("seconds".into(), json!((ms as f64 / 100.0).round() / 10.0));
+        if let Some(p) = crate::video::progress(&x.id) {
+            m.insert("percent".into(), json!(p));
+        }
         let prompt = if full_prompts { x.prompt.clone() } else { cut(&x.prompt, BRIEF_PROMPT).0 };
         m.insert("prompt".into(), json!(prompt));
         if let Some(e) = &x.error {
             m.insert("error".into(), json!(e));
         }
         Value::Object(m)
-    }).collect();
-    let mut out = json!({
-        "count": g.count,
-        "failed": g.failed,
-        "total_cost_usd": (g.total_cost * 10000.0).round() / 10000.0,
-        "generations": rows,
-    });
-    if g.generations.len() > limit {
-        out["more"] = json!(format!("showing the newest {limit} of {}; pass a larger limit to see more", g.generations.len()));
+}
+
+/// A generation by id, waiting a while if it's still running.
+async fn check_generation(s: &Shared, id: &str) -> Result<Value, ApiError> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(45);
+    loop {
+        let rev = crate::board::rev();
+        let all = ops::generations(s).await?;
+        let o = all.generations.iter().find(|o| o.generation.id == id)
+            .ok_or_else(|| ops::not_found(format!("there's no generation {id} on this board")))?;
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if o.generation.status != GenerationStatus::Running || left.is_zero() {
+            return Ok(present_generation(o, false));
+        }
+        crate::board::changed(rev, left).await;
     }
-    out
 }
 
 fn text_result(v: &Value) -> Value {
@@ -477,11 +598,11 @@ fn place(args: &Value) -> Place {
     }
 }
 
-/// `references`: board item ids, or objects with one of item / url / data / file.
+/// `references`: ids of image items on the board (or `{ "item": id }`).
 fn refs_arg(args: &Value) -> Result<Vec<crate::generate::RefInput>, ApiError> {
     args["references"].as_array().into_iter().flatten().map(|r| match r {
-        Value::String(id) => Ok(crate::generate::RefInput { item: Some(id.clone()), url: None, data: None, file: None }),
-        v => serde_json::from_value(v.clone()).map_err(|_| ops::bad("each reference is an item id, or an object with item, url, data or file")),
+        Value::String(id) => Ok(crate::generate::RefInput { item: id.clone() }),
+        v => serde_json::from_value(v.clone()).map_err(|_| ops::bad("references are ids of image items on the board — add the image to the board first")),
     }).collect()
 }
 
@@ -554,6 +675,64 @@ async fn call_tool(s: &Shared, name: &str, args: &Value) -> Result<Value, ApiErr
             }
             text_result(&out)
         }
+        "list_image_models" => {
+            let find = args["search"].as_str().unwrap_or("").to_lowercase();
+            let refs = args["references"].as_bool().unwrap_or(false);
+            text_result(&json!(crate::generate::models(s).await?.iter()
+                .filter(|m| m.name.to_lowercase().contains(&find) || m.id.to_lowercase().contains(&find))
+                .filter(|m| !refs || m.max_references > 0)
+                .map(|m| {
+                    let mut o = json!({ "id": m.id, "name": m.name });
+                    if let Some(p) = &m.price {
+                        o[if p.varies { "usd_per_image_from" } else { "usd_per_image" }] = json!((p.per_image * 1e5).round() / 1e5);
+                    }
+                    if !m.aspect_ratios.is_empty() { o["aspect_ratios"] = json!(m.aspect_ratios.join(" ")); }
+                    if m.max_references > 0 { o["max_references"] = json!(m.max_references); }
+                    if m.min_references > 0 { o["min_references"] = json!(m.min_references); }
+                    o
+                }).collect::<Vec<_>>()))
+        }
+        "dismiss_generation" => {
+            let id = str_arg(args, "id")?;
+            crate::video::dismiss(s, id).await?;
+            text_result(&json!({ "dismissed": id }))
+        }
+        "list_video_models" => text_result(&json!(crate::video::models(s).await?.iter().map(|m| {
+            let mut v = serde_json::to_value(m).unwrap();
+            if let Some(o) = v.as_object_mut() {
+                o.remove("created");
+                o.remove("description");
+            }
+            v
+        }).collect::<Vec<_>>())),
+        "generate_video" => {
+            let frame = |key: &str| args[key].as_str().map(|id| {
+                crate::generate::RefInput { item: id.to_string() }
+            });
+            let text = |key: &str| args[key].as_str().map(str::to_string);
+            let body = crate::video::VideoBody {
+                prompt: str_arg(args, "prompt")?.to_string(),
+                model: text("model"),
+                aspect_ratio: text("aspect_ratio"),
+                resolution: text("resolution"),
+                duration: args["duration"].as_f64().map(|d| d.round() as u32),
+                audio: args["audio"].as_bool(),
+                first_frame: frame("first_frame"),
+                last_frame: frame("last_frame"),
+                references: refs_arg(args)?,
+                place: place(args),
+            };
+            // On its own task, so a paid job is recorded even if the caller hangs up.
+            let s = s.clone();
+            let g = tokio::spawn(async move { crate::video::start(&s, body).await }).await
+                .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+            text_result(&json!({
+                "id": g.id, "status": g.status, "model": g.model, "video_seconds": g.seconds,
+                "resolution": g.resolution, "aspect_ratio": g.aspect_ratio, "audio": g.audio,
+                "note": "It takes a few minutes and lands on the board by itself; check_generation waits for it.",
+            }))
+        }
+        "check_generation" => text_result(&check_generation(s, str_arg(args, "id")?).await?),
         "list_generations" => {
             let g = ops::generations(s).await?;
             let limit = args["limit"].as_u64().unwrap_or(20).clamp(1, 500) as usize;
@@ -577,11 +756,11 @@ async fn call_tool(s: &Shared, name: &str, args: &Value) -> Result<Value, ApiErr
                 .decode(data.trim().replace(['\n', '\r', ' '], ""))
                 .map_err(|e| ops::bad(format!("data is not valid base64: {e}")))?;
             let name = args["filename"].as_str().unwrap_or("image");
-            item_result(s, &ops::add_image(s, &bytes, name, place(args), None).await?).await
+            item_result(s, &ops::add_media(s, &bytes, name, place(args), None).await?).await
         }
         "update_item" => {
             let priority = match args["priority"].as_str() {
-                Some(p) => Some(serde_json::from_value(json!(p)).map_err(|_| ops::bad("priority must be disabled, default or prioritized"))?),
+                Some(p) => Some(serde_json::from_value(json!(p)).map_err(|_| ops::bad("priority must be disabled or default"))?),
                 None => None,
             };
             let tags = match args["tags"].as_array() {
@@ -606,10 +785,19 @@ async fn call_tool(s: &Shared, name: &str, args: &Value) -> Result<Value, ApiErr
             let front = args["bring_to_front"].as_bool().unwrap_or(false);
             item_result(s, &ops::update(s, str_arg(args, "id")?, patch, front).await?).await
         }
+        "show_on_page" => {
+            str_arg(args, "page")?;
+            item_result(s, &ops::show_on_page(s, str_arg(args, "id")?, place(args)).await?).await
+        }
         "delete_item" => {
             let id = str_arg(args, "id")?;
-            ops::delete(s, id).await?;
-            text_result(&json!({ "deleted": id }))
+            let gone = ops::delete(s, id).await?;
+            let mut out = json!({ "deleted": id });
+            if !gone.item.also_on.is_empty() {
+                let pages = ops::pages(s).await;
+                out["still_on"] = json!(gone.item.also_on.iter().map(|p| page_name(&pages, &p.page)).collect::<Vec<_>>());
+            }
+            text_result(&out)
         }
         _ => return Err(ops::bad(format!("unknown tool `{name}`"))),
     })
@@ -632,7 +820,7 @@ async fn view_images(s: &Shared, args: &Value) -> Result<Value, ApiError> {
             }
         };
         let mime = crate::board::mime_for(&path);
-        let mut label = format!("Image {id} at ({}, {}), {}px wide", item.x, item.y, item.w);
+        let mut label = format!("{} {id} at ({}, {}), {}px wide", if item.kind == Kind::Video { "Still from video" } else { "Image" }, item.x, item.y, item.w);
         if !item.caption.is_empty() {
             label += &format!(", caption: \"{}\"", item.caption);
         }

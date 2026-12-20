@@ -55,7 +55,7 @@ function el(tag, cls, text) {
 }
 
 // ---------- extension points ----------
-// Other scripts (undo.js, labels.js, generations.js) plug in here. app.js is
+// Other scripts (undo.js, labels.js, generations.js, video.js…) plug in here. app.js is
 // loaded first; the others add to these when they load.
 const hooks = {
   itemTools: [],    // (inner, item, node): add buttons to an item's toolbar (before Remove)
@@ -63,12 +63,17 @@ const hooks = {
   boardShown: [],   // (board): a board was opened (or reloaded from another tab/app)
   pageShown: [],    // (board): another page of the board is now shown
   genControls: [],  // (): the generate panel's controls were redrawn (model changed, opened…)
-  genDrop: [],      // (dropEvent) -> true if it took the drop (e.g. onto the generate panel)
 };
 // Undo. app.js reports each change it makes as { label, undo, redo } (async
 // functions); undo.js replaces `record` and keeps the stack.
 const undoLog = { record(entry) {}, clear() {} };
 
+
+// All scripts are loaded (they define things used when a board is drawn).
+const scriptsReady = new Promise((ok) => {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ok, { once: true });
+  else ok();
+});
 
 async function api(method, path, body) {
   return request(method, path, body);
@@ -334,7 +339,7 @@ function connectModal() {
 function keyRow() {
   const r = el('div', 'connect-row');
   const line = el('div', 'key-line');
-  r.append(el('label', '', 'OpenRouter key (for generating images)'), line);
+  r.append(el('label', '', 'OpenRouter (for generating images and videos)'), line);
   const status = (text, sub, cls = '') => {
     const st = el('div', 'key-status ' + cls);
     st.append(el('div', '', text));
@@ -345,7 +350,7 @@ function keyRow() {
     const s = gen.settings?.openrouter;
     line.replaceChildren();
     if (!s) return line.append(status('Checking…', '', 'muted'));
-    const change = button(s.connected || s.file ? 'Change' : 'Add key', 'ghost sm', () => keyModal(connectModal, connectModal));
+    const change = button(s.connected || s.file ? 'Change' : 'Sign in', 'ghost sm', () => signInModal(connectModal, connectModal));
     const remove = button('Remove', 'ghost sm danger', async () => {
       try {
         gen.settings = await request('DELETE', '/api/settings/openrouter');
@@ -461,6 +466,7 @@ function showBoard(b) {
   currentPage = pickPage(b);
   $('#home').hidden = true;
   $('#board').hidden = false;
+  measureViewport();   // it had no size while hidden, and centring needs it
   $('#board-name').textContent = b.name;
   $('#board-name').title = pretty(b.path);
   document.title = b.name;
@@ -478,7 +484,9 @@ function renderPage(b) {
   lastPointer = null;
   showLinkInput(false);
   closeGen();
+  board.jobs = b.jobs || [];
   for (const it of b.items) upsert(it);
+  renderJobs();
   updateEmpty();
   undoLog.clear();
   if (!restoreView()) requestAnimationFrame(() => centerContent(ZOOM_DEFAULT));
@@ -637,6 +645,10 @@ function upsert(it) {
     sizeImage(node, it);
     const cap = node.querySelector('.caption');
     if (cap !== editing && cap.textContent !== (it.caption || '')) cap.textContent = it.caption || '';
+  } else if (it.kind === 'video') {
+    updateVideo(node, it);
+    const cap = node.querySelector('.caption');
+    if (cap !== editing && cap.textContent !== (it.caption || '')) cap.textContent = it.caption || '';
   } else {
     const t = node.querySelector('.text');
     if (t !== editing && t.textContent !== (it.text || '')) t.textContent = it.text || '';
@@ -660,6 +672,8 @@ function buildNode(it) {
     img.onload = () => { clearTimeout(img._watch); img.classList.add('loaded'); boundsChanged(); };
     img.onerror = () => retryImage(img);
     node.append(img, el('div', 'caption'));
+  } else if (it.kind === 'video') {
+    node.append(buildVideo(node), el('div', 'caption'));
   } else {
     node.append(el('div', 'text'));
   }
@@ -1277,7 +1291,7 @@ function valuesBefore(it, patch) {
 }
 
 // Change an item right away, save it, and make it undoable.
-// e.g. changeItem(id, 'Prioritize', { priority: 'prioritized' })
+// e.g. changeItem(id, 'Disable', { priority: 'disabled' })
 function changeItem(id, label, patch) {
   const it = items.get(id);
   if (!it) return;
@@ -1413,6 +1427,8 @@ function setFont(id, factor) {
 async function deleteItem(id) {
   try {
     let gone = await removeItem(id);
+    const still = (gone.item.also_on || []).map((p) => `“${board.pages.find((x) => x.id === p.page)?.name}”`);
+    if (still.length) toast(`Removed from this page. Still on ${still.join(', ')}`);
     undoLog.record({
       label: 'Remove',
       undo: async () => { await restoreItem(gone); },
@@ -1421,22 +1437,29 @@ async function deleteItem(id) {
   } catch (err) { toast(err.message); }
 }
 
-// ---------- adding images & links ----------
+// ---------- adding images, videos & links ----------
+
+// (some systems don't know the type of a .mov or .webm)
+const isMedia = (f) => /^(image|video)\//.test(f.type) || /\.(mp4|m4v|mov|webm)$/i.test(f.name || '');
 
 const dropPoint = () => lastPointer || viewCenter();
 
 async function uploadFiles(files, at) {
-  const images = [...files].filter((f) => f.type.startsWith('image/'));
-  if (!images.length) return toast('Only images can be added this way');
+  const media = [...files].filter(isMedia);
+  if (!media.length) return toast('Only images and videos can be added this way');
   let i = 0;
-  for (const f of images) {
-    const x = Math.round(at.x - 150 + i * 36), y = Math.round(at.y - 100 + i * 36);
+  for (const f of media) {
+    const video = !f.type.startsWith('image/');
+    const x = Math.round(at.x - (video ? 200 : 150) + i * 36), y = Math.round(at.y - 100 + i * 36);
     i++;
+    if (f.size > 200 * 1024 * 1024) { toast(`${f.name} is too large (200 MB at most)`); continue; }
+    if (f.size > 8e6) toast(`Adding ${f.name || 'it'}…`, 60000);
     try {
       const it = await api('POST', `/api/images?name=${encodeURIComponent(f.name || 'pasted')}&x=${x}&y=${y}&page=${encodeURIComponent(currentPage || '')}`, f);
+      if (f.size > 8e6) $('#toast').classList.remove('show');
       upsert(it);
       select(it.id);
-      recordAdded(it, 'Add image');
+      recordAdded(it, video ? 'Add video' : 'Add image');
     } catch (err) { toast(`Couldn’t add ${f.name || 'that image'}: ${err.message}`); }
   }
   updateEmpty();
@@ -1448,22 +1471,22 @@ async function addFromUrl(url, at) {
     const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/\+.*/, '');
     return uploadFiles([new File([blob], 'pasted.' + ext, { type: blob.type })], at);
   }
-  toast('Adding image…', 15000);
+  toast('Adding…', 60000);
   const it = await api('POST', '/api/images/url', { url, x: Math.round(at.x - 150), y: Math.round(at.y - 100), page: currentPage });
   $('#toast').classList.remove('show');
   upsert(it);
   select(it.id);
   updateEmpty();
-  recordAdded(it, 'Add image');
+  recordAdded(it, it.kind === 'video' ? 'Add video' : 'Add image');
 }
 
-// Add a link as an image if it is one (or has a preview image), otherwise as text.
+// Add a link as an image or video if it is one (or has a preview image), otherwise as text.
 async function addLinkOrText(url, at) {
   try {
     await addFromUrl(url, at);
   } catch (err) {
     if (/not an image/.test(err.message)) {
-      toast('No image found at that link, so it was added as text');
+      toast('No image or video found at that link, so it was added as text');
       await createText(url, at);
     } else {
       toast('Couldn’t add that link: ' + err.message);
@@ -1510,11 +1533,18 @@ $('#link-input').addEventListener('keydown', (e) => {
 $('#link-input').addEventListener('blur', () => {
   setTimeout(() => { if (!$('#link-input').value.trim()) showLinkInput(false); }, 150);
 });
-// ---------- generating images (OpenRouter) ----------
+// ---------- generating images and videos (OpenRouter) ----------
+// (the parts only for videos are in video.js)
 
 const ASPECTS = ['1:1', '4:3', '3:4', '16:9', '9:16'];
+const VIDEO_ASPECTS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
 const gen = {
-  refs: [],           // reference images for the next generation (see refs.js)
+  mode: 'image',      // or 'video'
+  kept: {},           // model and aspect of the other mode
+  videoModels: null,  // like models, for videos
+  resolution: null, duration: null, audio: null,   // for videos
+  frameKey: null,     // the first frame the video's shape was matched to
+  refs: [],           // attached images for the next generation (see refs.js)
   settings: null,     // { openrouter: { connected, hint, from_env, file, file_managed, file_error }, model, aspect_ratio }
   models: null,       // [{ id, name, description, aspect_ratios, created }]
   model: null,
@@ -1536,7 +1566,8 @@ function nameParts(name) {
   const m = name.match(/^(.*?)\s*\((.+)\)$/);
   return m ? [m[1], m[2]] : [name, ''];
 }
-const modelInfo = (id) => gen.models?.find((m) => m.id === id);
+const modelInfo = (id) => gen.models?.find((m) => m.id === id) || gen.videoModels?.find((m) => m.id === id);
+const modeModels = () => (gen.mode === 'video' ? gen.videoModels : gen.models);
 
 // "$0.04", "≈ $0.077", "from $0.011"
 function priceLabel(p) {
@@ -1559,29 +1590,49 @@ async function openGen(prefill = {}) {
     try { gen.settings = await request('GET', '/api/settings'); }
     catch (err) { return toast(err.message); }
   }
-  if (!gen.settings.openrouter.connected) {
-    return keyModal(() => openGen(prefill));
-  }
+  if (!gen.settings.openrouter.connected) return signInModal(() => openGen(prefill));
   showLinkInput(false);
   $('#dock').hidden = true;
   $('#gen').hidden = false;
   gen.at = prefill.at || null;
+  const mode = prefill.mode || gen.mode;
+  if (mode !== gen.mode) {
+    gen.kept[gen.mode] = { model: gen.model, aspect: gen.aspect };
+    ({ model: gen.model = null, aspect: gen.aspect = null } = gen.kept[mode] || {});
+    renumberRefs(() => { gen.mode = mode; });
+    $('#gen-menu').hidden = true;
+  }
   if (prefill.prompt) $('#gen-prompt').value = prefill.prompt;
-  if (prefill.refs) gen.refs = prefill.refs.slice();   // reference images (see refs.js)
-  if (prefill.model) gen.model = prefill.model;
-  if (prefill.aspect) gen.aspect = prefill.aspect;
-  gen.model ||= gen.settings.model;
-  gen.aspect ||= gen.settings.aspect_ratio || '1:1';
+  if (prefill.refs) gen.refs = prefill.refs.slice();   // attached images (see refs.js)
+  const last = mode === 'video' ? gen.settings.video || {} : gen.settings;
+  gen.model = prefill.model || gen.model || last.model;
+  gen.aspect = prefill.aspect || gen.aspect || last.aspect_ratio || (mode === 'video' ? '16:9' : '1:1');
+  if (mode === 'video') {
+    gen.resolution = prefill.resolution || gen.resolution || last.resolution || '720p';
+    gen.duration = prefill.duration || gen.duration || last.duration || 5;
+    gen.audio = prefill.audio ?? gen.audio ?? last.audio ?? true;
+    // Keep the shape asked for, even if the first frame's is different.
+    if (prefill.aspect) gen.frameKey = startKey();
+  }
   growPrompt();
   $('#gen-prompt').focus();
   $('#gen-prompt').select();
   renderGenControls();
-  if (!gen.models) {
+  const known = () => modeModels().some((m) => m.id === gen.model);
+  if (modeModels()) {
+    if (!known()) { gen.model = defaultModel(); renderGenControls(); }
+  } else {
     try {
-      gen.models = await request('GET', '/api/images/models');
-      if (!gen.model || !modelInfo(gen.model)) gen.model = defaultModel();
+      if (mode === 'video') {
+        gen.videoModels = (await request('GET', '/api/videos/models')).map((m) => ({ ...m, video: true, min_references: 0 }));
+      } else {
+        gen.models = await request('GET', '/api/images/models');
+      }
+      if (gen.mode !== mode) return;   // switched meanwhile
+      if (!known()) gen.model = defaultModel();
       renderGenControls();
     } catch (err) {
+      if (gen.mode !== mode) return;
       $('#gen-model .chip-label').textContent = 'Models unavailable';
       toast(err.message);
     }
@@ -1589,6 +1640,7 @@ async function openGen(prefill = {}) {
 }
 
 function defaultModel() {
+  if (gen.mode === 'video') return gen.videoModels[0]?.id || null;   // (the server puts its pick first)
   const preferred = ['google/gemini-3.1-flash-image', 'openai/gpt-image-2', 'bytedance-seed/seedream-5-0-lite'];
   return preferred.find((id) => modelInfo(id)) || gen.models?.[0]?.id || null;
 }
@@ -1609,20 +1661,21 @@ function growPrompt() {
 // The aspect ratios the chosen model takes (all of ours, if it doesn't say).
 function aspectsFor(id) {
   const m = modelInfo(id);
-  if (!m) return ASPECTS;
+  const ours = gen.mode === 'video' ? VIDEO_ASPECTS : ASPECTS;
+  if (!m) return ours;
   if (!m.aspect_ratios.length) return [];
-  return ASPECTS.filter((a) => m.aspect_ratios.includes(a));
+  return ours.filter((a) => m.aspect_ratios.includes(a));
 }
 
 function renderGenControls() {
-  $('#gen-model .chip-label').textContent = gen.models ? modelLabel(gen.model) : 'Loading models…';
+  $('#gen-model .chip-label').textContent = modeModels() ? modelLabel(gen.model) : 'Loading models…';
   const cur = modelInfo(gen.model);
   $('#gen-model .chip-price').textContent = cur?.price ? priceLabel(cur.price) : '';
-  $('#gen-model .chip-price').title = cur ? priceHint(cur.price) : '';
+  $('#gen-model .chip-price').title = cur && !cur.video ? priceHint(cur.price) : '';
   $('#gen-model').title = gen.model ? `Model: ${gen.model}` : 'Choose a model';
-  hooks.genControls.forEach((f) => f());
   const allowed = aspectsFor(gen.model);
-  if (allowed.length && !allowed.includes(gen.aspect)) gen.aspect = allowed.includes('1:1') ? '1:1' : allowed[0];
+  if (allowed.length && !allowed.includes(gen.aspect)) gen.aspect = gen.mode === 'image' && allowed.includes('1:1') ? '1:1' : allowed[0];
+  hooks.genControls.forEach((f) => f());
   const box = $('#gen-aspects');
   box.replaceChildren();
   for (const a of allowed) {
@@ -1640,6 +1693,8 @@ function renderGenControls() {
   const s = gen.settings?.openrouter;
   $('#gen-key-hint').textContent = s?.from_env ? 'Key from OPENROUTER_API_KEY' : `OpenRouter key ${s?.hint || ''}`;
   $('#gen-key').hidden = !!s?.from_env;
+  if (s && !s.connected) { $('#gen-key-hint').textContent = 'OpenRouter isn’t connected'; }
+  $('#gen-key').textContent = s?.connected ? 'Change key' : 'Sign in';
 }
 
 // model picker
@@ -1647,7 +1702,7 @@ let menuIndex = 0;
 let menuRows = [];   // the models shown, in order
 
 function openMenu() {
-  if (!gen.models) return;
+  if (!modeModels()) return;
   $('#gen-menu').hidden = false;
   $('#gen-search').value = '';
   renderMenu();
@@ -1662,7 +1717,7 @@ function closeMenu() {
 // Models matching the search, grouped by provider (A–Z), newest first in each.
 function menuMatches() {
   const q = $('#gen-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const found = gen.models.filter((m) => {
+  const found = modeModels().filter((m) => {
     const hay = (m.name + ' ' + m.id).toLowerCase();
     return q.every((w) => hay.includes(w));
   });
@@ -1688,11 +1743,11 @@ function renderMenu() {
     const row = el('button', 'menu-item' + (m.id === gen.model ? ' selected' : ''));
     row.type = 'button';
     row.dataset.i = i;
-    row.title = m.description || m.id;
+    row.title = m.video ? videoModelHint(m) : m.description || m.id;
     const label = el('span', 'mi-name', name);
     if (detail) label.append(el('small', '', detail));
-    const price = el('span', 'mi-price', priceLabel(m.price));
-    price.title = priceHint(m.price);
+    const price = el('span', 'mi-price', m.video ? videoRateLabel(m) : priceLabel(m.price));
+    price.title = m.video ? videoRateHint(m) : priceHint(m.price);
     row.append(label);
     // Models that can work from reference images
     if (m.max_references) {
@@ -1747,12 +1802,13 @@ $('#gen-search').addEventListener('keydown', (e) => {
 document.addEventListener('pointerdown', (e) => {
   if (!$('#gen-menu').hidden && !e.target.closest('#gen-menu, #gen-model')) $('#gen-menu').hidden = true;
 });
-$('#gen-key').onclick = () => { $('#gen-menu').hidden = true; keyModal(() => openGen()); };
+$('#gen-key').onclick = () => { $('#gen-menu').hidden = true; signInModal(() => openGen()); };
 
 $('#add-gen').onclick = () => openGen();
 $('#gen-close').onclick = closeGen;
 $('#gen-prompt').addEventListener('input', growPrompt);
 $('#gen-prompt').addEventListener('keydown', (e) => {
+  if (atMenuKey(e)) return;   // picking an image after typing @ (refs.js)
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     $('#gen').requestSubmit();
@@ -1767,13 +1823,44 @@ $('#gen').onsubmit = (e) => {
   if (!prompt) return $('#gen-prompt').focus();
   if (!gen.model) return toast('Choose a model first');
   const aspect = aspectsFor(gen.model).length ? gen.aspect : null;
-  generateInPlace({ prompt, model: gen.model, aspect, refs: (gen.refs || []).slice(), at: gen.at || viewCenter() });
+  const job = { prompt, model: gen.model, aspect, refs: gen.refs.slice(), at: gen.at || viewCenter() };
+  if (gen.mode === 'video') {
+    // Started without these fitting the model, it would only be refused.
+    const m = modelInfo(gen.model);
+    if (!m) return toast('The models are still loading');
+    const wrong = refsProblem();
+    if (wrong) return toast(wrong);
+    generateVideo({ ...job, resolution: gen.resolution, duration: gen.duration, audio: gen.audio });
+  } else {
+    generateInPlace(job);
+  }
   gen.refs = [];
   closeGen();
 };
 
-// A reference image as the server takes it: exactly one of item / file / data / url.
-const refInput = (r) => r.item ? { item: r.item } : r.file ? { file: r.file } : r.data ? { data: r.data } : { url: r.url };
+// A reference image as the server takes it.
+const refInput = (r) => ({ item: r.item });
+
+// A picture or video that isn't there yet, drawn on the board.
+function placeholder({ x, y, w, h }, prompt, label) {
+  const ph = el('div', 'generating');
+  Object.assign(ph.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', zIndex: maxZ() + 1 });
+  const meta = el('div', 'g-meta');
+  const text = el('span', '', label);
+  meta.append(el('span', 'spin'), text);
+  ph.append(el('div', 'g-prompt', prompt), meta);
+  world.append(ph);
+  return { ph, meta, text };
+}
+
+function failPlaceholder(ph, meta, label, message, { retry, edit, dismiss }) {
+  ph.classList.add('failed');
+  meta.replaceChildren(el('span', '', label));
+  const actions = el('div', 'g-actions');
+  actions.append(button('Try again', 'sm', retry), button('Edit prompt', 'sm', edit), button('Dismiss', 'sm', dismiss));
+  ph.append(el('div', 'g-error', message.charAt(0).toUpperCase() + message.slice(1)), actions);
+  for (const b of actions.children) b.onpointerdown = (e) => e.stopPropagation();
+}
 
 // Put a placeholder on the board right away, and swap in the picture when it's ready.
 function generateInPlace(job) {
@@ -1784,12 +1871,7 @@ function generateInPlace(job) {
   const x = Math.round(job.at.x - w / 2 + n * 28);
   const y = Math.round(job.at.y - h / 2 + n * 28);
 
-  const ph = el('div', 'generating');
-  Object.assign(ph.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', zIndex: maxZ() + 1 });
-  const meta = el('div', 'g-meta');
-  meta.append(el('span', 'spin'), el('span', '', `Generating with ${modelLabel(job.model)}`));
-  ph.append(el('div', 'g-prompt', job.prompt), meta);
-  world.append(ph);
+  const { ph, meta } = placeholder({ x, y, w, h }, job.prompt, `Generating with ${modelLabel(job.model)}`);
   updateEmpty();
 
   const forBoard = board.path;
@@ -1803,16 +1885,12 @@ function generateInPlace(job) {
       updateEmpty();
     })
     .catch((err) => {
-      ph.classList.add('failed');
-      meta.replaceChildren(el('span', '', modelLabel(job.model)));
-      const actions = el('div', 'g-actions');
-      actions.append(
-        button('Try again', 'sm', () => { ph.remove(); generateInPlace({ ...job, at: { x: x + w / 2, y: y + h / 2 } }); }),
-        button('Edit prompt', 'sm', () => { ph.remove(); updateEmpty(); openGen({ ...job, at: { x: x + w / 2, y: y + h / 2 } }); }),
-        button('Dismiss', 'sm', () => { ph.remove(); updateEmpty(); }),
-      );
-      ph.append(el('div', 'g-error', err.message.charAt(0).toUpperCase() + err.message.slice(1)), actions);
-      for (const b of actions.children) b.onpointerdown = (e) => e.stopPropagation();
+      const at = { x: x + w / 2, y: y + h / 2 };
+      failPlaceholder(ph, meta, modelLabel(job.model), err.message, {
+        retry: () => { ph.remove(); generateInPlace({ ...job, at }); },
+        edit: () => { ph.remove(); updateEmpty(); openGen({ ...job, mode: 'image', at }); },
+        dismiss: () => { ph.remove(); updateEmpty(); },
+      });
       if (/API key/i.test(err.message)) gen.settings = null;   // re-check next time
     });
 }
@@ -1846,7 +1924,7 @@ function keyModal(then, back) {
         a.href = 'https://openrouter.ai/keys';
         a.target = '_blank';
         a.rel = 'noopener';
-        help.append('Create one at ', a, '. It’s saved in its own file in Moodboard’s settings folder, readable only by you. Images you generate are billed to your OpenRouter account.');
+        help.append('Create one at ', a, '. It’s saved in its own file in Moodboard’s settings folder, readable only by you. What you generate is billed to your OpenRouter account.');
         toggle.textContent = 'Use a key file instead';
       }
       input.focus();
@@ -1876,10 +1954,10 @@ function keyModal(then, back) {
       }
     };
     box.append(
-      el('h2', 'modal-title', s?.connected || s?.file ? 'OpenRouter key' : 'Generate images'),
+      el('h2', 'modal-title', 'OpenRouter key'),
       el('p', 'modal-sub', s?.connected || s?.file
         ? 'Paste a new key, or choose a file that holds one. It’s checked with OpenRouter before it’s saved.'
-        : 'Moodboard generates images with OpenRouter, which offers models from Google, OpenAI, Black Forest Labs and others. Add your OpenRouter API key to start.'),
+        : 'Moodboard generates images and videos with OpenRouter, which offers models from Google, OpenAI, Black Forest Labs and others. Add your OpenRouter API key to start.'),
       form,
     );
     showMode();
@@ -1898,7 +1976,7 @@ document.addEventListener('paste', (e) => {
   if (!board || isTyping(e) || !$('#modal-root').hidden) return;
   if (locked) return toast('Unlock to add things', 1600);
   const at = dropPoint();
-  const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+  const files = [...e.clipboardData.files].filter(isMedia);
   e.preventDefault();
   if (files.length) return uploadFiles(files, at);
   const text = e.clipboardData.getData('text/plain').trim();
@@ -1924,13 +2002,12 @@ window.addEventListener('dragover', (e) => { if (board) e.preventDefault(); });
 window.addEventListener('drop', (e) => {
   if (!board) return;
   e.preventDefault();
-  // Dropped on the open generate panel: attach as reference images (refs.js).
-  if (hooks.genDrop.some((f) => f(e))) { dragDepth = 0; overlay.hidden = true; return; }
   if (locked) return toast('Unlock to add things', 1600);
   dragDepth = 0;
   overlay.hidden = true;
   const dt = e.dataTransfer;
-  const at = toWorld(e.clientX, e.clientY);
+  // (dropped on the generate panel: put it where it can be seen)
+  const at = e.target.closest?.('#gen') ? viewCenter() : toWorld(e.clientX, e.clientY);
   if (dt.files.length) return uploadFiles(dt.files, at);
   const htmlSrc = imgSrcFromHtml(dt.getData('text/html'));
   if (htmlSrc) return addLinkOrText(htmlSrc, at);
@@ -2017,8 +2094,25 @@ async function applySync(r) {
   else reconcile(b);
 }
 
+// The app was updated while this page was open: load the new UI, as soon as
+// that doesn't take away something the user is in the middle of.
+let uiVersion = null, saidUpdated = false;
+function checkVersion(now) {
+  uiVersion ??= now;
+  if (!now || now === uiVersion) return;
+  const busy = editing || busyIds().size || !$('#modal-root').hidden
+    || (!$('#gen').hidden && ($('#gen-prompt').value.trim() || gen.refs.length))
+    || (!$('#link-form').hidden && $('#link-input').value)
+    || [...world.querySelectorAll('.generating')].some((n) => !isJobNode(n))   // images being made, or failed
+    || [...document.querySelectorAll('video')].some((v) => !v.paused);
+  if (!busy) return location.reload();
+  if (!saidUpdated) toast('Moodboard was updated. This page reloads when you’re done here.', 6000);
+  saidUpdated = true;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async function syncLoop() {
+  await scriptsReady;
   for (;;) {
     try {
       // In a background tab, check now and then instead of holding a
@@ -2026,6 +2120,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const wait = lastRev !== null && !document.hidden;
       const r = await request('POST', '/api/sync' + (wait ? '?wait=' + lastRev : ''));
       await applySync(r);
+      checkVersion(r.ui);
       if (!wait) await sleep(document.hidden ? 3000 : 300);
     } catch {
       await sleep(2000);   // server restarting or offline: try again shortly
@@ -2037,6 +2132,7 @@ function reconcile(b) {
   board.name = b.name;
   board.tags = b.tags;
   board.pages = b.pages;
+  board.jobs = b.jobs || [];
   $('#board-name').textContent = b.name;
   // The page we're on was deleted (e.g. by an assistant): go to the first one.
   if (!b.pages.some((p) => p.id === currentPage)) {
@@ -2050,6 +2146,7 @@ function reconcile(b) {
   const keep = new Set(b.items.filter(onPage).map((i) => i.id));
   for (const id of [...items.keys()]) if (!keep.has(id) && !busy.has(id)) removeNode(id);
   for (const it of b.items) if (!busy.has(it.id)) upsert(it);
+  renderJobs();
   updateEmpty();
   for (const f of hooks.boardShown) f(b);
 }
@@ -2060,6 +2157,7 @@ function reconcile(b) {
 setLocked(locked);
 
 (async () => {
+  await scriptsReady;
   try {
     const st = await api('GET', '/api/state');
     HOME = st.home || '';

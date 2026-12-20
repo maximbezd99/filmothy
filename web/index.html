@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/generations.css">
 <link rel="stylesheet" href="/refs.css">
 <link rel="stylesheet" href="/pages.css">
+<link rel="stylesheet" href="/video.css">
 <link rel="icon" href="data:,">
 </head>
 <body>
@@ -51,19 +52,20 @@
   </div>
 
   <div class="float corner">
-    <button class="icon-btn" id="gens-btn" title="Generated images" data-icon="history"></button>
+    <button class="icon-btn" id="gens-btn" title="Generated images and videos" data-icon="history"></button>
     <button class="icon-btn info-btn" title="Connect an AI assistant or script" data-icon="info"></button>
   </div>
 
   <div class="float dock" id="dock">
     <div class="dock-buttons">
       <button class="dock-btn" id="add-text" data-icon="type" title="Write text (or double-click the board)"><span>Text</span></button>
-      <button class="dock-btn" id="add-image" data-icon="image" title="Add images from your computer"><span>Image</span></button>
-      <button class="dock-btn" id="add-url" data-icon="link" title="Add an image from a link"><span>Link</span></button>
-      <button class="dock-btn" id="add-gen" data-icon="sparkle" title="Generate an image"><span>Generate</span></button>
+      <button class="dock-btn" id="add-image" data-icon="image" title="Add images or videos from your computer"><span>Media</span></button>
+      <button class="dock-btn" id="add-url" data-icon="link" title="Add an image or video from a link"><span>Link</span></button>
+      <button class="dock-btn" id="add-ref" title="Show something from another page here too" hidden><span>Reference</span></button>
+      <button class="dock-btn" id="add-gen" data-icon="sparkle" title="Generate an image or video"><span>Generate</span></button>
     </div>
     <form id="link-form" hidden>
-      <input id="link-input" placeholder="Paste a link to an image or a page" autocomplete="off" spellcheck="false">
+      <input id="link-input" placeholder="Paste a link to an image, video or page" autocomplete="off" spellcheck="false">
       <button class="btn dark sm" type="submit">Add</button>
     </form>
   </div>
@@ -79,7 +81,12 @@
       <div class="menu-foot"><span id="gen-key-hint"></span><button type="button" class="link-btn" id="gen-key">Change key</button></div>
     </div>
     <textarea id="gen-prompt" rows="1" placeholder="Describe an image…" spellcheck="true"></textarea>
+    <div class="gen-opts" id="gen-opts" hidden></div>
     <div class="gen-row">
+      <div class="gen-mode" role="group" aria-label="What to generate">
+        <button type="button" id="gen-mode-image" title="Image" aria-label="Image"></button>
+        <button type="button" id="gen-mode-video" title="Video" aria-label="Video"></button>
+      </div>
       <div class="gen-model-wrap">
         <button type="button" class="chip" id="gen-model" title="Choose a model"><span class="chip-label">Loading models…</span><span class="chip-price"></span></button>
       </div>
@@ -97,7 +104,7 @@
     <button class="icon-btn sm" id="zoom-in" title="Zoom in" data-icon="plus" data-size="16"></button>
   </div>
 
-  <input type="file" id="file-input" accept="image/*" multiple hidden>
+  <input type="file" id="file-input" accept="image/*,video/mp4,video/webm,video/quicktime" multiple hidden>
 </main>
 
 <div id="modal-root" hidden></div>
@@ -110,5 +117,7 @@
 <script src="/generations.js"></script>
 <script src="/refs.js"></script>
 <script src="/pages.js"></script>
+<script src="/video.js"></script>
+<script src="/connect.js"></script>
 </body>
 </html>

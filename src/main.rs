@@ -1,9 +1,12 @@
 mod api;
 mod board;
 mod config;
+mod connect;
 mod generate;
 mod mcp;
 mod openapi;
+mod probe;
+mod video;
 mod thumbs;
 mod ops;
 
@@ -23,16 +26,44 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Mutex;
+use tower_http::compression::{CompressionLayer, predicate::{DefaultPredicate, NotForContentType, Predicate}};
 
 const DEFAULT_PORT: u16 = 7878;
 
 // ---------- static frontend ----------
 
-/// One of the UI's files, built into the app. It carries a tag that changes
-/// with its content, so a browser that has it already gets a tiny "unchanged"
-/// reply instead of the whole file on every visit.
-fn ui_file(body: &'static str, mime: &'static str, etag: &std::sync::LazyLock<String>, req: &HeaderMap) -> Response {
-    let etag: &str = etag;
+const HTML: &str = "text/html; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+
+/// The UI's files, built into the app: where each is served, its type and content.
+const UI: &[(&str, &str, &str)] = &[
+    ("/", HTML, include_str!("../web/index.html")),
+    ("/app.js", JS, include_str!("../web/app.js")),
+    ("/style.css", CSS, include_str!("../web/style.css")),
+    ("/undo.js", JS, include_str!("../web/undo.js")),
+    ("/labels.js", JS, include_str!("../web/labels.js")),
+    ("/labels.css", CSS, include_str!("../web/labels.css")),
+    ("/generations.js", JS, include_str!("../web/generations.js")),
+    ("/generations.css", CSS, include_str!("../web/generations.css")),
+    ("/pages.js", JS, include_str!("../web/pages.js")),
+    ("/pages.css", CSS, include_str!("../web/pages.css")),
+    ("/refs.js", JS, include_str!("../web/refs.js")),
+    ("/refs.css", CSS, include_str!("../web/refs.css")),
+    ("/video.js", JS, include_str!("../web/video.js")),
+    ("/connect.js", JS, include_str!("../web/connect.js")),
+    ("/video.css", CSS, include_str!("../web/video.css")),
+];
+
+/// A tag for each file that changes with its content, so a browser that has it
+/// already gets a tiny "unchanged" reply instead of the whole file on every visit.
+static UI_TAGS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| UI.iter().map(|f| content_tag(f.2)).collect());
+
+/// Changes when any of the UI's files do: open pages then load the new ones.
+pub static UI_VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| content_tag(&UI_TAGS.concat()).trim_matches('"').to_string());
+
+fn ui_file(n: usize, req: &HeaderMap) -> Response {
+    let ((_, mime, body), etag) = (UI[n], UI_TAGS[n].as_str());
     let tag = header::HeaderValue::from_str(etag).unwrap();
     if req.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').any(|t| t.trim() == etag)) {
         return (axum::http::StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response();
@@ -48,45 +79,14 @@ fn content_tag(body: &str) -> String {
     format!("\"{h:016x}\"")
 }
 
-/// The UI's scripts and styles, by name.
-macro_rules! asset {
-    ($name:ident, $file:literal, $mime:literal) => {
-        async fn $name(req: HeaderMap) -> Response {
-            const BODY: &str = include_str!(concat!("../web/", $file));
-            static TAG: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| content_tag(BODY));
-            ui_file(BODY, $mime, &TAG, &req)
-        }
-    };
-}
-asset!(index_html, "index.html", "text/html; charset=utf-8");
-asset!(app_js, "app.js", "text/javascript; charset=utf-8");
-asset!(style_css, "style.css", "text/css; charset=utf-8");
-asset!(undo_js, "undo.js", "text/javascript; charset=utf-8");
-asset!(labels_js, "labels.js", "text/javascript; charset=utf-8");
-asset!(labels_css, "labels.css", "text/css; charset=utf-8");
-asset!(generations_js, "generations.js", "text/javascript; charset=utf-8");
-asset!(generations_css, "generations.css", "text/css; charset=utf-8");
-asset!(pages_js, "pages.js", "text/javascript; charset=utf-8");
-asset!(pages_css, "pages.css", "text/css; charset=utf-8");
-asset!(refs_js, "refs.js", "text/javascript; charset=utf-8");
-asset!(refs_css, "refs.css", "text/css; charset=utf-8");
-
 // ---------- server ----------
 
 fn router(state: Shared) -> Router {
-    Router::new()
-        .route("/", get(index_html))
-        .route("/app.js", get(app_js))
-        .route("/style.css", get(style_css))
-        .route("/undo.js", get(undo_js))
-        .route("/labels.js", get(labels_js))
-        .route("/labels.css", get(labels_css))
-        .route("/generations.js", get(generations_js))
-        .route("/generations.css", get(generations_css))
-        .route("/pages.js", get(pages_js))
-        .route("/pages.css", get(pages_css))
-        .route("/refs.js", get(refs_js))
-        .route("/refs.css", get(refs_css))
+    let mut ui = Router::new();
+    for (n, (path, ..)) in UI.iter().enumerate() {
+        ui = ui.route(path, get(move |h: HeaderMap| async move { ui_file(n, &h) }));
+    }
+    ui
         .route("/openapi.json", get(openapi::spec))
         // boards
         .route("/api/state", get(api::state))
@@ -110,7 +110,15 @@ fn router(state: Shared) -> Router {
         .route("/api/generations", get(api::generations))
         .route("/api/images/models", get(generate::list_models))
         .route("/api/images/generate", post(generate::generate_image))
+        .route("/api/videos/models", get(video::list_models))
+        .route("/api/videos/generate", post(video::generate_video))
+        .route("/api/generations/{id}/placeholder", axum::routing::delete(video::dismiss_failed))
+        .route("/api/items/{id}/show", post(api::show_item))
+        .route("/api/items/{id}/poster", post(api::set_poster))
         .route("/api/settings", get(generate::get_settings))
+        .route("/api/connect/{id}/start", post(connect::start))
+        .route("/api/connect/{id}", get(connect::status).post(connect::paste))
+        .route("/oauth/openrouter", get(connect::callback))
         .route("/api/settings/openrouter", put(generate::set_key).delete(generate::remove_key))
         .route("/api/items/{id}", get(api::get_item).patch(api::update_item).delete(api::delete_item))
         .route("/api/{*rest}", any(api::not_found_api))
@@ -122,8 +130,8 @@ fn router(state: Shared) -> Router {
         .layer(DefaultBodyLimit::max(MAX_UPLOAD))
         .layer(axum::middleware::map_response(no_stale_ui))
         // Board data, scripts and styles are text: compressed they're 4-5x
-        // smaller (images and live-update streams are left as they are).
-        .layer(tower_http::compression::CompressionLayer::new())
+        // smaller (images, videos and live-update streams are left as they are).
+        .layer(CompressionLayer::new().compress_when(DefaultPredicate::new().and(NotForContentType::const_new("video/"))))
         .with_state(state)
 }
 
@@ -162,6 +170,9 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool) -> Share
         .build()
         .expect("http client");
     let state = Arc::new(AppState { app: Mutex::new(app), http, port });
+    if let Some(b) = &state.app.lock().await.board {
+        video::resume(&state, b);
+    }
     let r = router(state.clone());
     tokio::spawn(async move { axum::serve(listener, r).await.unwrap() });
 

@@ -1,7 +1,7 @@
 //! OpenAPI spec for the REST API, generated from the handlers and types in
 //! `api.rs` / `ops.rs`. Served at `/openapi.json`.
 
-use crate::{api, generate};
+use crate::{api, generate, video};
 use crate::ops::Shared;
 use axum::{extract::State, http::header, response::IntoResponse};
 use utoipa::{OpenApi, openapi::server::Server};
@@ -28,7 +28,9 @@ its top-left corner.",
         api::upload_image,
         api::image_from_url,
         api::get_item,
+        api::set_poster,
         api::update_item,
+        api::show_item,
         api::delete_item,
         api::restore_item,
         api::create_tag,
@@ -41,16 +43,19 @@ its top-left corner.",
         api::board_file,
         generate::list_models,
         generate::generate_image,
+        video::list_models,
+        video::generate_video,
+        video::dismiss_failed,
     ),
     // No authentication.
     security(()),
     tags(
         (name = "boards", description = "Boards: list, open, create"),
-        (name = "items", description = "Images and text on the open board"),
+        (name = "items", description = "Images, videos and text on the open board"),
         (name = "tags", description = "Tags on the open board"),
-        (name = "pages", description = "Pages of the open board (every item is on one page)"),
+        (name = "pages", description = "Pages of the open board (every item is on one page; the same thing can be shown on several)"),
         (name = "files", description = "Files inside the open board's folder"),
-        (name = "generate", description = "Generate images with OpenRouter (needs an API key, set in the app)"),
+        (name = "generate", description = "Generate images and videos with OpenRouter (needs an API key, set in the app)"),
     ),
 )]
 pub struct ApiDoc;

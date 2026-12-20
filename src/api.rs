@@ -173,7 +173,7 @@ pub async fn add_text(State(s): State<Shared>, Json(b): Json<TextBody>) -> ApiRe
     Ok(Json(ops::add_text(&s, &b.text, b.place).await?))
 }
 
-/// Query parameters for a raw image upload. (Spelled out rather than
+/// Query parameters for a raw upload. (Spelled out rather than
 /// flattening `Place`, which doesn't work with query strings.)
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -184,9 +184,9 @@ pub struct ImageQuery {
     x: Option<f64>,
     /// Top edge, in canvas px.
     y: Option<f64>,
-    /// Width, in canvas px (default 300).
+    /// Width, in canvas px (default 300, videos 400).
     w: Option<f64>,
-    /// Caption shown under the image.
+    /// Caption shown under it.
     caption: Option<String>,
     /// Page to add it to (id or name). Default: the first page.
     page: Option<String>,
@@ -198,44 +198,60 @@ pub struct ImageQuery {
 #[allow(dead_code)]
 pub struct FileBytes(Vec<u8>);
 
-/// Upload an image
+/// Upload an image or video
 ///
-/// Send the image file as the request body. The format (PNG, JPEG, GIF, WebP,
-/// AVIF, BMP, ICO or SVG) is detected from the bytes.
+/// Send the file as the request body. The format (PNG, JPEG, GIF, WebP,
+/// AVIF, BMP, ICO or SVG; MP4, MOV or WebM) is detected from the bytes.
 #[utoipa::path(post, path = "/api/images", tag = "items", params(ImageQuery),
-    request_body(content = FileBytes, content_type = "application/octet-stream", description = "Image file"),
+    request_body(content = FileBytes, content_type = "application/octet-stream", description = "Image or video file"),
     responses(
         (status = 200, description = "The new item", body = ItemOut),
         (status = 409, description = "No board is open", body = ErrorOut),
-        (status = 422, description = "Not a supported image", body = ErrorOut),
+        (status = 422, description = "Not a supported image or video", body = ErrorOut),
     ))]
 pub async fn upload_image(State(s): State<Shared>, Query(q): Query<ImageQuery>, body: Bytes) -> ApiResult {
     let place = Place { x: q.x, y: q.y, w: q.w, font: None, caption: q.caption, page: q.page };
-    Ok(Json(ops::add_image(&s, &body, q.name.as_deref().unwrap_or("image"), place, None).await?))
+    Ok(Json(ops::add_media(&s, &body, q.name.as_deref().unwrap_or("image"), place, None).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct UrlBody {
-    /// Link to an image, or to a web page (its preview image is used).
+    /// Link to an image or video file, or to a web page (its preview image is used).
     url: String,
     #[serde(flatten)]
     place: Place,
 }
 
-/// Add an image from a link
+/// Add an image or video from a link
 ///
-/// Downloads the image into the board folder. For a link to a web page, the
+/// Downloads the file into the board folder. For a link to a web page, the
 /// page's preview image (og:image) is used.
 #[utoipa::path(post, path = "/api/images/url", tag = "items", request_body = UrlBody,
     responses(
         (status = 200, description = "The new item", body = ItemOut),
         (status = 400, description = "Not a valid http(s) link", body = ErrorOut),
         (status = 409, description = "No board is open", body = ErrorOut),
-        (status = 422, description = "No image found at the link", body = ErrorOut),
+        (status = 422, description = "No image or video found at the link", body = ErrorOut),
         (status = 502, description = "Download failed", body = ErrorOut),
     ))]
 pub async fn image_from_url(State(s): State<Shared>, Json(b): Json<UrlBody>) -> ApiResult {
     Ok(Json(ops::add_image_url(&s, &b.url, b.place).await?))
+}
+
+/// Set a video's still
+///
+/// A JPEG of one of the video's frames, shown before it's played. The app's own
+/// page sends this when it first shows a video; later ones are ignored.
+#[utoipa::path(post, path = "/api/items/{id}/poster", tag = "items",
+    params(("id" = String, Path, description = "Item id")),
+    request_body(content = FileBytes, content_type = "image/jpeg", description = "JPEG"),
+    responses(
+        (status = 200, description = "The item", body = ItemOut),
+        (status = 400, description = "Not a JPEG, or not a video item", body = ErrorOut),
+        (status = 404, description = "No such item", body = ErrorOut),
+    ))]
+pub async fn set_poster(State(s): State<Shared>, UrlPath(id): UrlPath<String>, body: Bytes) -> ApiResult {
+    Ok(Json(ops::set_poster(&s, &id, &body).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -262,10 +278,46 @@ pub async fn update_item(State(s): State<Shared>, UrlPath(id): UrlPath<String>, 
     Ok(Json(ops::update(&s, &id, b.patch, b.front).await?))
 }
 
+/// Show an item on another page too
+///
+/// Adds a reference to the item on one more page (`page` is required), without
+/// copying its file. The original can move to other pages freely; references
+/// stay on theirs, and say where the original is in `original`. The new item has its own id, place, size and font size;
+/// everything else (text, caption, tags, priority…) is shared, so changing it
+/// on one page changes it on all. The other places are listed in `also_on`.
+#[utoipa::path(post, path = "/api/items/{id}/show", tag = "items",
+    params(("id" = String, Path, description = "Item id (any of its places)")),
+    request_body = ShowBody,
+    responses(
+        (status = 200, description = "The new item, on that page", body = ItemOut),
+        (status = 400, description = "No such page, or it's already on it", body = ErrorOut),
+        (status = 404, description = "No such item", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn show_item(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Json(b): Json<ShowBody>) -> ApiResult {
+    let place = Place { page: Some(b.page), x: b.x, y: b.y, w: b.w, font: b.font, caption: None };
+    Ok(Json(ops::show_on_page(&s, &id, place).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ShowBody {
+    /// The page to show it on (id or name).
+    page: String,
+    /// Left edge, in canvas px. Leave out x/y to place it to the right of what's there.
+    x: Option<f64>,
+    /// Top edge, in canvas px.
+    y: Option<f64>,
+    /// Width, in canvas px. Default: the same as the original.
+    w: Option<f64>,
+    /// Font size in px (text only). Default: the same as the original.
+    font: Option<f64>,
+}
+
 /// Delete an item
 ///
-/// Removes the item from the board. Its file is moved to the board's `.trash`
-/// folder, not erased; `/api/items/restore` puts it back.
+/// Removes the item from its page. Its file is moved to the board's `.trash`
+/// folder, not erased; `/api/items/restore` puts it back. If the same thing is
+/// on other pages too (`also_on`), it stays there, and so does its file.
 #[utoipa::path(delete, path = "/api/items/{id}", tag = "items",
     params(("id" = String, Path, description = "Item id")),
     responses(
@@ -400,8 +452,9 @@ pub async fn delete_page(State(s): State<Shared>, UrlPath(id): UrlPath<String>) 
 
 /// List generations
 ///
-/// Every image generated on the open board, newest first, with prompt, model,
-/// cost, and how long it took. Failed attempts are included.
+/// Every image and video generated on the open board, newest first, with prompt,
+/// model, cost, and how long it took. Failed attempts are included, and videos
+/// still being made (`running`).
 #[utoipa::path(get, path = "/api/generations", tag = "generate",
     responses(
         (status = 200, description = "The generation log", body = GenerationsOut),
@@ -442,7 +495,7 @@ pub async fn board_file(
         None => path,
     };
     let mut resp = serve_file(&path, &headers).await?;
-    if forever && resp.status() == StatusCode::OK {
+    if forever && resp.status().is_success() {
         resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
     }
     Ok(resp)
@@ -477,6 +530,42 @@ pub async fn preview_file(
     serve_file(&path, &headers).await
 }
 
+/// The most sent for one range request; the browser asks for the rest as it plays.
+const MAX_PART: u64 = 4 * 1024 * 1024;
+
+/// A `Range` header for a file of `len` bytes: first and last byte to send,
+/// `Some(None)` if it's outside the file, None if it's a kind we don't do
+/// (several ranges at once: the whole file is sent instead).
+fn parse_range(h: &str, len: u64) -> Option<Option<(u64, u64)>> {
+    let (a, b) = h.strip_prefix("bytes=")?.trim().split_once('-')?;
+    let (from, to) = match (a.is_empty(), b.is_empty()) {
+        (true, true) => return None,
+        (true, false) => (len.saturating_sub(b.parse().ok()?), len.saturating_sub(1)),
+        (false, true) => (a.parse().ok()?, len.saturating_sub(1)),
+        (false, false) => (a.parse().ok()?, b.parse::<u64>().ok()?.min(len.saturating_sub(1))),
+    };
+    if from >= len || (a.is_empty() && b == "0") {
+        return Some(None);
+    }
+    if from > to {
+        return None;
+    }
+    Some(Some((from, to.min(from + MAX_PART - 1))))
+}
+
+#[cfg(test)]
+#[test]
+fn ranges() {
+    assert_eq!(parse_range("bytes=0-1", 100), Some(Some((0, 1))));
+    assert_eq!(parse_range("bytes=90-", 100), Some(Some((90, 99))));
+    assert_eq!(parse_range("bytes=-10", 100), Some(Some((90, 99))));
+    assert_eq!(parse_range("bytes=50-999", 100), Some(Some((50, 99))));
+    assert_eq!(parse_range("bytes=100-", 100), Some(None));
+    assert_eq!(parse_range("bytes=0-", 0), Some(None));
+    assert_eq!(parse_range("bytes=0-1,5-6", 100), None);
+    assert_eq!(parse_range("bytes=0-", MAX_PART * 2), Some(Some((0, MAX_PART - 1))));
+}
+
 async fn serve_file(path: &std::path::Path, req: &axum::http::HeaderMap) -> Result<Response, ApiError> {
     // A tag from size + modification time, so the browser can ask "still the
     // same?" and get a tiny 304 instead of the whole file again.
@@ -493,12 +582,37 @@ async fn serve_file(path: &std::path::Path, req: &axum::http::HeaderMap) -> Resu
         resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
         return Ok(resp);
     }
-    let bytes = tokio::fs::read(path).await?;
+    // Videos are asked for in parts (Safari plays them no other way).
+    let range = req.get(header::RANGE).and_then(|v| v.to_str().ok())
+        .filter(|_| req.get(header::IF_RANGE).is_none_or(|v| v == &etag_value))
+        .and_then(|r| parse_range(r, meta.len()));
+    if let Some(None) = range {
+        let all = format!("bytes */{}", meta.len());
+        return Ok((StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, all)]).into_response());
+    }
+    let part = range.flatten();
+    let bytes = match part {
+        Some((from, to)) => {
+            use tokio::io::{AsyncReadExt, AsyncSeekExt};
+            let mut f = tokio::fs::File::open(path).await?;
+            f.seek(std::io::SeekFrom::Start(from)).await?;
+            let mut buf = vec![0; (to - from + 1) as usize];
+            f.read_exact(&mut buf).await?;
+            buf
+        }
+        None => tokio::fs::read(path).await?,
+    };
     if std::env::var_os("MOODBOARD_LOG_FILES").is_some() {
         eprintln!("file {} {} bytes", path.display(), bytes.len());
     }
     let mut resp = bytes.into_response();
+    if let Some((from, to)) = part {
+        *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
+        let v = HeaderValue::from_str(&format!("bytes {from}-{to}/{}", meta.len())).unwrap();
+        resp.headers_mut().insert(header::CONTENT_RANGE, v);
+    }
     let h = resp.headers_mut();
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(board::mime_for(path)));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     h.insert(header::ETAG, etag_value);

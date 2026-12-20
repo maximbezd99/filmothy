@@ -39,7 +39,7 @@ pub struct Config {
     // Older versions listed boards by folder path.
     #[serde(default, rename = "recents", skip_serializing)]
     legacy_recents: Vec<Recent>,
-    /// Image generation settings.
+    /// Image and video generation settings.
     #[serde(default, skip_serializing_if = "GenerateSettings::is_empty")]
     pub generate: GenerateSettings,
 
@@ -65,11 +65,35 @@ pub struct GenerateSettings {
     /// Aspect ratio used last, e.g. "4:3".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect_ratio: Option<String>,
+    /// The choices made for the last video.
+    #[serde(default, skip_serializing_if = "VideoSettings::is_empty")]
+    pub video: VideoSettings,
+}
+
+#[derive(Serialize, Deserialize, Default, PartialEq)]
+pub struct VideoSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    /// Length in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<bool>,
+}
+
+impl VideoSettings {
+    fn is_empty(&self) -> bool {
+        *self == VideoSettings::default()
+    }
 }
 
 impl GenerateSettings {
     fn is_empty(&self) -> bool {
-        self.openrouter_key_file.is_none() && self.model.is_none() && self.aspect_ratio.is_none()
+        self.openrouter_key_file.is_none() && self.model.is_none() && self.aspect_ratio.is_none() && self.video.is_empty()
     }
 }
 

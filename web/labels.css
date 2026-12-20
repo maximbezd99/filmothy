@@ -1,4 +1,4 @@
-/* ---------- priority & tags ---------- */
+/* ---------- disabled items & tags ---------- */
 
 /* Tag palette: --c is the color itself (dots, swatches), --c-ink is text on a soft tint. */
 .lb-c-gray   { --c: #9a968f; --c-ink: #5f5b55; }
@@ -21,19 +21,6 @@
 }
 
 /* ----- on the board ----- */
-
-/* Prioritized: a small accent badge on the top-left corner, kept legible at any zoom. */
-.lb-badge {
-  position: absolute; left: 0; top: 0; z-index: 1;
-  width: 22px; height: 22px;
-  display: flex; align-items: center; justify-content: center;
-  border-radius: 999px;
-  background: var(--accent); color: #fff;
-  box-shadow: 0 0 0 2px var(--bg), var(--shadow-sm);
-  transform: translate(-50%, -50%) scale(clamp(0.6, var(--inv), 1.6));
-  pointer-events: none;
-}
-.item.text .lb-badge { left: -6px; top: 2px; }
 
 /* Disabled: faded and desaturated, still selectable and editable. */
 .item.lb-disabled img,
@@ -80,9 +67,8 @@
   white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* toolbar buttons */
-.tools .lb-prio-btn[data-p="prioritized"] { color: var(--accent); }
-.tools .lb-prio-btn[data-p="disabled"] { color: var(--muted); }
+/* toolbar button: on when the item is disabled */
+.tools .lb-off-btn.has { color: var(--accent); }
 
 /* ----- popover menus (screen space) ----- */
 
@@ -101,29 +87,6 @@
 @keyframes lb-in { from { opacity: 0; transform: translateY(-4px) scale(.985); } }
 :where(.lb-pop) button { border: 0; background: none; color: inherit; font: inherit; padding: 0; }
 .lb-check { flex: none; width: 16px; height: 16px; color: var(--accent); }
-
-/* priority */
-.lb-prio { width: 300px; }
-.lb-opt {
-  display: flex; align-items: flex-start; gap: 12px; width: 100%;
-  padding: 10px 12px;
-  border-radius: 11px;
-  text-align: left;
-  transition: background .12s;
-}
-.lb-opt:hover { background: var(--hover); }
-.lb-opt-ic {
-  flex: none; width: 30px; height: 30px; margin-top: 1px;
-  display: flex; align-items: center; justify-content: center;
-  border-radius: 999px;
-  background: var(--hover); color: var(--ink-2);
-}
-.lb-opt-ic.prioritized { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
-.lb-opt-ic.disabled { color: var(--muted); }
-.lb-opt-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.lb-opt-name { font-weight: 500; font-size: 14px; }
-.lb-opt-hint { font-size: 12.5px; line-height: 1.4; color: var(--muted); }
-.lb-opt .lb-check { margin-top: 7px; }
 
 /* tags */
 .lb-tags { width: 284px; }

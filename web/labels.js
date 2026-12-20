@@ -1,29 +1,15 @@
-// Priority and tags for items: toolbar buttons, their menus, and how
-// prioritized / disabled / tagged items look on the board.
+// Disabling and tagging items: toolbar buttons, the tag menu, and how disabled
+// and tagged items look on the board.
 
-ICONS.star = '<path d="M12 4.2l2.4 4.9 5.4.8-3.9 3.8.9 5.3-4.8-2.5-4.8 2.5.9-5.3-3.9-3.8 5.4-.8Z"/>';
 ICONS.eyeOff = '<path d="M4 4l16 16"/><path d="M10.3 6.2A9 9 0 0 1 12 6c4.8 0 8 4.2 8.6 6-.3.9-1.2 2.4-2.6 3.7M6.8 7.8C5 9 3.8 10.8 3.4 12c.6 1.8 3.8 6 8.6 6 1.5 0 2.9-.4 4-1"/><path d="M10 10a3 3 0 0 0 4 4"/>';
 ICONS.tag = '<path d="M4 12.2V5.5A1.5 1.5 0 0 1 5.5 4h6.7a1.5 1.5 0 0 1 1 .4l6.9 6.9a1.5 1.5 0 0 1 0 2.1l-6.7 6.7a1.5 1.5 0 0 1-2.1 0l-6.9-6.9a1.5 1.5 0 0 1-.4-1Z"/><circle cx="8.6" cy="8.6" r="1.2"/>';
 ICONS.dots = '<circle cx="6" cy="12" r=".6"/><circle cx="12" cy="12" r=".6"/><circle cx="18" cy="12" r=".6"/>';
 
 const TAG_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink'];
 
-const PRIORITIES = [
-  { id: 'prioritized', name: 'Prioritized', hint: 'A key reference. Assistants look here first.', label: 'Prioritize' },
-  { id: 'default', name: 'Default', hint: 'A regular part of the board.', label: 'Reset priority' },
-  { id: 'disabled', name: 'Disabled', hint: 'Stays on the board, but assistants skip it.', label: 'Disable' },
-];
-
-const filledIcon = (name, size) => icon(name, size).replace('fill="none"', 'fill="currentColor"');
-const prioOf = (it) => it?.priority || 'default';
+const isDisabled = (it) => it?.priority === 'disabled';
 const tagsOf = (it) => it?.tags || [];
 const boardTags = () => board?.tags || [];
-
-function prioIcon(p, size = 17) {
-  if (p === 'prioritized') return filledIcon('star', size);
-  if (p === 'disabled') return icon('eyeOff', size);
-  return icon('star', size);
-}
 
 // ---------- popover menus (screen space, one at a time) ----------
 
@@ -126,35 +112,6 @@ window.addEventListener('resize', lbClose);
 window.addEventListener('blur', () => { if (!lbMenu?.root.contains(document.activeElement)) lbClose(); });
 // Panning or zooming moves the button away from the menu: close it.
 new MutationObserver(lbClose).observe(world, { attributes: true, attributeFilter: ['style'] });
-
-// ---------- priority ----------
-
-function priorityMenu(anchor, id) {
-  lbOpen(anchor, id, 'lb-prio', (root, m) => {
-    m.refresh = () => {
-      const cur = prioOf(items.get(id));
-      root.replaceChildren(...PRIORITIES.map((p) => {
-        const b = el('button', 'lb-opt' + (p.id === cur ? ' on' : ''));
-        b.type = 'button';
-        b.dataset.priority = p.id;
-        const ic = el('span', 'lb-opt-ic ' + p.id);
-        ic.innerHTML = prioIcon(p.id, 18);
-        const txt = el('span', 'lb-opt-txt');
-        txt.append(el('span', 'lb-opt-name', p.name), el('span', 'lb-opt-hint', p.hint));
-        const chk = el('span', 'lb-check');
-        if (p.id === cur) chk.innerHTML = icon('check', 16);
-        b.append(ic, txt, chk);
-        b.onclick = () => {
-          lbClose();
-          const it = items.get(id);
-          if (it && prioOf(it) !== p.id) changeItem(id, p.label, { priority: p.id });
-        };
-        return b;
-      }));
-    };
-    m.refresh();
-  });
-}
 
 // ---------- tags ----------
 
@@ -381,7 +338,7 @@ function renderChips(node, it) {
     frame.append(el('div', 'lb-chips'));
     node.insertBefore(frame, node.querySelector(':scope > .tools'));
   }
-  if (it.kind === 'image') frame.style.aspectRatio = it.iw && it.ih ? `${it.iw} / ${it.ih}` : '1';
+  if (it.kind !== 'text') frame.style.aspectRatio = it.iw && it.ih ? `${it.iw} / ${it.ih}` : '1';
   const box = frame.firstChild;
   const key = tags.map((t) => t.id + ':' + t.color + ':' + t.name).join('|');
   if (box.dataset.key === key) return;
@@ -390,32 +347,24 @@ function renderChips(node, it) {
 }
 
 hooks.itemTools.push((inner, item, node) => {
-  const prio = toolBtn(prioIcon(prioOf(item)), 'Priority', () => priorityMenu(prio, item.id));
-  prio.classList.add('lb-prio-btn');
-  hoverMenu(prio, () => priorityMenu(prio, item.id));
+  const off = toolBtn(icon('eyeOff', 17), 'Disable', () => {
+    const now = isDisabled(items.get(item.id));
+    changeItem(item.id, now ? 'Enable' : 'Disable', { priority: now ? 'default' : 'disabled' });
+  });
+  off.classList.add('lb-off-btn');
   const tag = toolBtn(icon('tag', 17), 'Tags', () => tagMenu(tag, item.id));
   tag.classList.add('lb-tag-btn');
   hoverMenu(tag, () => tagMenu(tag, item.id));
-  inner.append(prio, tag);
+  inner.append(off, tag);
 });
 
 hooks.itemRender.push((node, it) => {
-  const p = prioOf(it);
-  node.classList.toggle('lb-prioritized', p === 'prioritized');
-  node.classList.toggle('lb-disabled', p === 'disabled');
-  let badge = node.querySelector(':scope > .lb-badge');
-  if (p === 'prioritized' && !badge) {
-    badge = el('div', 'lb-badge');
-    badge.title = 'Prioritized';
-    badge.innerHTML = filledIcon('star', 12);
-    node.append(badge);
-  } else if (p !== 'prioritized') badge?.remove();
-
-  const btn = node.querySelector('.lb-prio-btn');
-  if (btn && btn.dataset.p !== p) {
-    btn.dataset.p = p;
-    btn.innerHTML = prioIcon(p);
-    btn.title = 'Priority: ' + PRIORITIES.find((x) => x.id === p).name;
+  const disabled = isDisabled(it);
+  node.classList.toggle('lb-disabled', disabled);
+  const btn = node.querySelector('.lb-off-btn');
+  if (btn) {
+    btn.classList.toggle('has', disabled);
+    btn.title = disabled ? 'Disabled: assistants skip it. Click to enable' : 'Disable: stays on the board, but assistants skip it';
   }
   const tb = node.querySelector('.lb-tag-btn');
   if (tb) tb.classList.toggle('has', tagsOf(it).length > 0);

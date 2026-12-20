@@ -77,22 +77,39 @@ pub type OpResult<T = Value> = Result<T, ApiError>;
 pub struct ItemOut {
     #[serde(flatten)]
     pub item: Item,
-    /// Displayed height in canvas px (images only; text height depends on rendering).
+    /// Displayed height in canvas px (images and videos; text height depends on rendering).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub h: Option<f64>,
     /// The text (text items only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// URL of the item's file, relative to the server. For images it ends in
-    /// `?v=<version>`, which changes whenever the file does, so the image can
+    /// URL of the item's file, relative to the server. For images and videos it ends in
+    /// `?v=<version>`, which changes whenever the file does, so the file can
     /// be cached for good.
     pub url: String,
     /// In `GET /api/board` (and `/api/open`, `/api/create`, `/api/state`),
-    /// generated images carry `generated: true` instead of the full
+    /// generated items carry `generated: true` instead of the full
     /// `generation` record, to keep the board small. Get the record from
     /// `GET /api/items/{id}` or `GET /api/generations`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub generated: bool,
+    /// Where else on the board this same thing is. Everything but the place,
+    /// the size and the font size is shared between them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_on: Vec<Placement>,
+    /// Set if this item is a reference: where its original is now. (Once the
+    /// original is deleted, the oldest reference becomes the original.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original: Option<Placement>,
+}
+
+/// One of the places of something that's on several pages.
+#[derive(Serialize, ToSchema)]
+pub struct Placement {
+    /// Id of the page.
+    pub page: String,
+    /// Id of the item there.
+    pub id: String,
 }
 
 /// The open board.
@@ -108,6 +125,19 @@ pub struct BoardOut {
     pub tags: Vec<Tag>,
     /// The board's pages, in order (at least one). Each item has a `page` id.
     pub pages: Vec<Page>,
+    /// Videos being made, and failed ones not dismissed yet (each has its place in `job`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<JobOut>,
+}
+
+/// A video that's being made (or failed), shown on the board as a placeholder.
+#[derive(Serialize, ToSchema)]
+pub struct JobOut {
+    #[serde(flatten)]
+    pub generation: Generation,
+    /// How far it is, in percent (not every provider says).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u32>,
 }
 
 /// A removed item, with where its file went (to undo with `/api/items/restore`).
@@ -119,7 +149,7 @@ pub struct DeletedOut {
     pub trashed: Option<String>,
 }
 
-/// The board's image generations.
+/// The board's generated images and videos.
 #[derive(Serialize, ToSchema)]
 pub struct GenerationsOut {
     /// Newest first.
@@ -128,17 +158,22 @@ pub struct GenerationsOut {
     pub total_cost: f64,
     pub count: usize,
     pub failed: usize,
+    /// Videos still being made.
+    pub running: usize,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct GenerationOut {
     #[serde(flatten)]
     pub generation: Generation,
-    /// Whether the image is still on the board.
+    /// Whether the result is still on the board.
     pub on_board: bool,
-    /// URL of the image file (relative to the server), if it's still on the board.
+    /// URL of the file (relative to the server), if it's still on the board.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// For a video: URL of a still from it, once there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poster_url: Option<String>,
 }
 
 /// A board in the library.
@@ -166,6 +201,8 @@ pub struct SyncOut {
     pub open: bool,
     /// Folder of the open board.
     pub path: Option<String>,
+    /// Version of the web UI; when it changes, open pages reload themselves.
+    pub ui: &'static str,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -183,13 +220,16 @@ pub fn item_out(s: &AppState, b: &Board, item: &Item) -> ItemOut {
     let _ = s;
     // Relative, so it works however the app is reached (localhost, Tailscale, …).
     let mut url = format!("/files/{}", encode_path(&item.file));
-    if item.kind == Kind::Image {
+    if item.kind != Kind::Text {
         if let Some(v) = file_version(&b.root.join(&item.file)) {
             url.push_str("?v=");
             url.push_str(&v);
         }
     }
-    ItemOut { item: item.clone(), h: item.height(), text, url, generated: false }
+    let placement = |i: &Item| Placement { page: i.page.clone(), id: i.id.clone() };
+    let also_on = b.others(item).map(placement).collect();
+    let original = b.original(item).map(placement);
+    ItemOut { item: item.clone(), h: item.height(), text, url, generated: false, also_on, original }
 }
 
 /// A short tag that changes whenever the file does (size + modification time).
@@ -225,6 +265,7 @@ pub fn board_view(s: &AppState, b: &Board) -> Value {
         items: b.index.items.iter().map(|i| item_out(s, b, i)).collect(),
         tags: b.index.tags.clone(),
         pages: b.index.pages.clone(),
+        jobs: b.index.generations.iter().filter(|g| g.job.is_some()).map(|g| JobOut { generation: g.clone(), progress: crate::video::progress(&g.id) }).collect(),
     };
     serde_json::to_value(out).unwrap()
 }
@@ -331,11 +372,12 @@ pub async fn current(s: &AppState) -> OpResult {
 }
 
 /// Open the board called `name`.
-pub async fn open(s: &AppState, name: &str) -> OpResult {
+pub async fn open(s: &Shared, name: &str) -> OpResult {
     let dir = board_dir(name)?;
     let board = Board::open(&dir).map_err(|e| bad(format!("could not open the board: {e}")))?;
     let mut app = s.app.lock().await;
     app.config.touch(&name_of(&board.root));
+    crate::video::resume(s, &board);
     let view = board_view(s, &board);
     app.board = Some(board);
     board::bump_rev();
@@ -343,7 +385,7 @@ pub async fn open(s: &AppState, name: &str) -> OpResult {
 }
 
 /// Create a new, empty board in the library and open it.
-pub async fn create(s: &AppState, name: &str) -> OpResult {
+pub async fn create(s: &Shared, name: &str) -> OpResult {
     let name = board_name(name)?;
     let lib = crate::config::library();
     fs::create_dir_all(lib).map_err(|e| bad(format!("couldn't create the library folder {}: {e}", display_path(lib))))?;
@@ -366,9 +408,13 @@ pub async fn rename_board(s: &AppState, name: &str, to: &str) -> OpResult<BoardS
     }
     let mut app = s.app.lock().await;
     let was_open = app.board.as_ref().is_some_and(|b| b.root == from.canonicalize().unwrap_or(from.clone()));
+    let root = from.canonicalize().ok();
     if to != old {
         fs::rename(&from, &dest).map_err(|e| bad(format!("couldn't rename the board: {e}")))?;
         app.config.board_moved(&old, Some(&to));
+        if let (Some(a), Ok(b)) = (&root, dest.canonicalize()) {
+            crate::video::board_moved(a, &b);
+        }
         if was_open {
             app.board = Some(Board::open(&dest)?);
         }
@@ -438,7 +484,7 @@ pub async fn sync(s: &AppState) -> Value {
         }
         None => None,
     };
-    serde_json::to_value(SyncOut { rev: board::rev(), open: path.is_some(), path }).unwrap()
+    serde_json::to_value(SyncOut { rev: board::rev(), open: path.is_some(), path, ui: crate::UI_VERSION.as_str() }).unwrap()
 }
 
 // ---------- items ----------
@@ -460,14 +506,15 @@ pub async fn add_text(s: &AppState, text: &str, place: Place) -> OpResult {
     Ok(item_view(s, b, &item))
 }
 
-pub async fn add_image(s: &AppState, bytes: &[u8], name: &str, place: Place, source: Option<String>) -> OpResult {
+/// Add an image or a video, from its bytes.
+pub async fn add_media(s: &AppState, bytes: &[u8], name: &str, place: Place, source: Option<String>) -> OpResult {
     let mut app = s.app.lock().await;
     let b = app.board.as_mut().ok_or_else(no_board)?;
-    let item = b.add_image(bytes, name, place, source).map_err(input_err)?;
+    let item = b.add_media(bytes, name, place, source).map_err(input_err)?;
     Ok(item_view(s, b, &item))
 }
 
-/// Download an image from a URL into the board. If the URL is a web page,
+/// Download an image or video from a URL into the board. If the URL is a web page,
 /// fall back to the page's preview image (og:image / twitter:image).
 pub async fn add_image_url(s: &AppState, url: &str, place: Place) -> OpResult {
     let url = reqwest::Url::parse(url.trim()).map_err(|_| bad("that doesn't look like a URL"))?;
@@ -475,12 +522,12 @@ pub async fn add_image_url(s: &AppState, url: &str, place: Place) -> OpResult {
         return Err(bad("only http(s) links are supported"));
     }
     let (mut bytes, mut final_url) = fetch(&s.http, url.clone()).await?;
-    if board::sniff_image(&bytes).is_none() {
+    if board::sniff_image(&bytes).is_none() && crate::probe::sniff_video(&bytes).is_none() {
         let html = String::from_utf8_lossy(&bytes[..bytes.len().min(512 * 1024)]).into_owned();
         let preview = find_preview_image(&html).and_then(|u| final_url.join(&u).ok());
         match preview {
             Some(img_url) => (bytes, final_url) = fetch(&s.http, img_url).await?,
-            None => return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "that link is not an image".into())),
+            None => return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "that link is not an image or a video".into())),
         }
     }
     let name = final_url
@@ -488,7 +535,15 @@ pub async fn add_image_url(s: &AppState, url: &str, place: Place) -> OpResult {
         .and_then(|mut segs| segs.next_back().map(str::to_string))
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| url.host_str().unwrap_or("image").to_string());
-    add_image(s, &bytes, &name, place, Some(url.to_string())).await
+    add_media(s, &bytes, &name, place, Some(url.to_string())).await
+}
+
+/// Keep a still of a video (the browser makes it, as the server can't decode videos).
+pub async fn set_poster(s: &AppState, id: &str, jpeg: &[u8]) -> OpResult {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    let item = b.set_poster(id, jpeg).map_err(input_err)?.ok_or_else(|| not_found("no such item"))?;
+    Ok(item_view(s, b, &item))
 }
 
 pub async fn update(s: &AppState, id: &str, mut patch: ItemPatch, to_front: bool) -> OpResult {
@@ -498,6 +553,14 @@ pub async fn update(s: &AppState, id: &str, mut patch: ItemPatch, to_front: bool
         patch.z = Some(b.next_z());
     }
     let item = b.update(id, patch).map_err(input_err)?.ok_or_else(|| not_found("no such item"))?;
+    Ok(item_view(s, b, &item))
+}
+
+/// Show an item on one more page.
+pub async fn show_on_page(s: &AppState, id: &str, place: Place) -> OpResult {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    let item = b.show_on_page(id, place).map_err(input_err)?.ok_or_else(|| not_found("no such item"))?;
     Ok(item_view(s, b, &item))
 }
 
@@ -615,6 +678,7 @@ pub async fn generations(s: &AppState) -> OpResult<GenerationsOut> {
                 generation: g.clone(),
                 on_board: item.is_some(),
                 url: item.map(|i| item_out(s, b, i).url),
+                poster_url: item.and_then(|i| i.poster.as_ref()).map(|p| format!("/files/{}", encode_path(p))),
             }
         })
         .collect();
@@ -623,25 +687,31 @@ pub async fn generations(s: &AppState) -> OpResult<GenerationsOut> {
         total_cost: gens.iter().filter_map(|g| g.cost).sum(),
         count: gens.len(),
         failed: gens.iter().filter(|g| g.status == GenerationStatus::Failed).count(),
+        running: gens.iter().filter(|g| g.status == GenerationStatus::Running).count(),
     })
 }
 
-/// An image item's file, for showing it to an MCP client.
+/// An image item's file, or a still from a video, for showing it to an MCP client.
 pub async fn image_file(s: &AppState, id: &str) -> OpResult<(Item, PathBuf)> {
     let app = s.app.lock().await;
     let b = app.board.as_ref().ok_or_else(no_board)?;
     let item = b.index.items.iter().find(|i| i.id == id).ok_or_else(|| not_found("no such item"))?;
-    if item.kind != Kind::Image {
-        return Err(bad(format!("item {id} is not an image")));
-    }
-    let path = b.resolve(&item.file).ok_or_else(|| not_found("image file is missing"))?;
+    let file = match item.kind {
+        Kind::Image => &item.file,
+        Kind::Video => item.poster.as_ref().ok_or_else(|| {
+            bad("a video with no still to show yet (one is made when the board is open in a browser)")
+        })?,
+        Kind::Text => return Err(bad(format!("item {id} is not an image"))),
+    };
+    let path = b.resolve(file).ok_or_else(|| not_found("image file is missing"))?;
     Ok((item.clone(), path))
 }
 
 pub async fn image_ids(s: &AppState) -> OpResult<Vec<String>> {
     let app = s.app.lock().await;
     let b = app.board.as_ref().ok_or_else(no_board)?;
-    let mut imgs: Vec<&Item> = b.index.items.iter().filter(|i| i.kind == Kind::Image).collect();
+    let mut seen = std::collections::HashSet::new();   // (something on several pages: once)
+    let mut imgs: Vec<&Item> = b.index.items.iter().filter(|i| (i.kind == Kind::Image || i.poster.is_some()) && seen.insert(&i.file)).collect();
     imgs.sort_by_key(|i| (i.y as i64, i.x as i64));
     Ok(imgs.iter().map(|i| i.id.clone()).collect())
 }
@@ -650,7 +720,8 @@ pub async fn image_ids(s: &AppState) -> OpResult<Vec<String>> {
 
 pub async fn fetch(http: &reqwest::Client, url: reqwest::Url) -> Result<(Bytes, reqwest::Url), ApiError> {
     let fail = |e: reqwest::Error| ApiError(StatusCode::BAD_GATEWAY, format!("download failed: {e}"));
-    let resp = http.get(url).send().await.map_err(fail)?.error_for_status().map_err(fail)?;
+    // (longer than usual: it may be a video)
+    let resp = http.get(url).timeout(std::time::Duration::from_secs(300)).send().await.map_err(fail)?.error_for_status().map_err(fail)?;
     if resp.content_length().is_some_and(|n| n as usize > MAX_UPLOAD) {
         return Err(bad("file is too large"));
     }

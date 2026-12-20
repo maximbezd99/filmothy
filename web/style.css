@@ -229,6 +229,7 @@ input { font: inherit; color: inherit; }
 
 .dock { left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 5px; }
 .dock-buttons { display: flex; gap: 2px; }
+.dock-btn[hidden] { display: none; }
 .dock-btn {
   display: flex; align-items: center; gap: 8px;
   height: 42px; padding: 0 18px 0 14px;
@@ -382,6 +383,19 @@ input { font: inherit; color: inherit; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px) scale(.98); } }
 
 /* ---------- connect panel ---------- */
+
+/* signing in */
+.modal.sign { position: relative; max-width: 400px; }
+.sign .modal-title { padding-right: 32px; }
+.sign-x { position: absolute; top: 29px; right: 20px; }
+.sign-foot { display: flex; flex-direction: column; gap: 4px; margin-top: 22px; }
+.sign-foot .btn { width: 100%; height: 42px; justify-content: center; text-align: center; white-space: nowrap; text-decoration: none; }
+.sign-foot .btn.ghost { font-size: 13.5px; }
+.sign-foot .btn.ghost:last-child { margin-bottom: -12px; }
+.sign-steps { margin: 12px 0 16px; padding-left: 20px; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.sign-steps li { margin: 6px 0; }
+.sign-error { margin: 10px 0 0; font-size: 13.5px; color: var(--danger); }
+.sign-error:empty { display: none; }
 
 .connect-row { margin-top: 18px; }
 .connect-row label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
@@ -656,9 +670,18 @@ body.locked #empty-hint .keys { display: none; }
   #zoom-in, #zoom-out { display: none; }
 }
 /* Medium windows: icons only, so the add bar doesn't run into the zoom controls */
-@media (max-width: 960px) {
+@media (max-width: 1120px) {
   .dock-btn span { display: none; }
   .dock-btn { padding: 0 12px; }
+}
+/* Narrower: the add bar on the left, the zoom controls on the right */
+@media (max-width: 800px) {
+  .dock { left: max(12px, env(safe-area-inset-left)); transform: none; }
+}
+/* Phones: no room for both next to each other, so the zoom controls go above */
+@media (max-width: 480px) {
+  body:not(.locked) .dock:has(#add-ref:not([hidden])) ~ .zoom { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 64px); }
+  body:not(.locked):has(#add-ref:not([hidden])) #toast { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 122px); }
 }
 
 /* Touch screens: the board stays on its own GPU layer, so scrolling only moves
