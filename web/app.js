@@ -747,7 +747,7 @@ const inside = (b, area) => !!b && !!area && b.x1 > area.x0 && b.x0 < area.x1 &&
 // Drawn wherever they are: what the user is busy with.
 function keptDrawn() {
   const full = document.fullscreenElement?.closest?.('.item')?.dataset.id;
-  return [selectedId, drag?.id, editing?.closest('.item')?.dataset.id, lbMenu?.itemId, full].filter((id) => id && items.has(id));
+  return [selectedId, drag?.id, editing?.closest('.item')?.dataset.id, lbMenu?.itemId, full, pinchedOn].filter((id) => id && items.has(id));
 }
 
 // The item that's on top at a place on the board, if any.
@@ -1094,16 +1094,24 @@ const perfOn = (() => {
 let perfRun = null;
 function perfFrame() {
   if (!perfOn || perfRun) return;
-  perfRun = { start: performance.now(), frames: [], last: performance.now(), idle: 0 };
+  perfRun = { start: performance.now(), frames: [], last: performance.now(), idle: 0, events: perfEvents, zooms: [] };
+  perfEvents = {};
   const tick = (t) => {
     const r = perfRun;
-    r.frames.push(t - r.last); r.last = t;
+    r.frames.push(t - r.last); r.last = t; r.zooms.push(view.s);
     if (lastViewAt < t - 400) { perfRun = null; perfSend(r); return; }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 }
 let lastViewAt = 0;
+// Which input arrived during a gesture: pinches come as gesture events in Safari, as wheel events with ctrl elsewhere.
+let perfEvents = {};
+function perfEvent(type) {
+  if (!perfOn) return;
+  const into = perfRun ? perfRun.events : perfEvents;
+  into[type] = (into[type] || 0) + 1;
+}
 function perfSend(r) {
   const f = r.frames.slice(1).sort((a, b) => a - b);
   if (f.length < 10) return;
@@ -1112,6 +1120,10 @@ function perfSend(r) {
     frames: f.length, ms: Math.round(r.last - r.start),
     median: pick(0.5), p90: pick(0.9), p99: pick(0.99), max: +f[f.length - 1].toFixed(1),
     slow: f.filter((x) => x > 25).length,
+    events: r.events,
+    // Times the zoom changed direction: two inputs fighting look like dropped frames.
+    turns: r.zooms.reduce((n, z, i, a) => n + (i > 1 && (z - a[i - 1]) * (a[i - 1] - a[i - 2]) < 0 ? 1 : 0), 0),
+    zoomFrom: Math.round(r.zooms[0] * 100), zoomMin: Math.round(Math.min(...r.zooms) * 100), zoomMax: Math.round(Math.max(...r.zooms) * 100),
     zoom: Math.round(view.s * 100), dpr: window.devicePixelRatio,
     vw: innerWidth, vh: innerHeight, items: nodes.size,
     imgs: [...document.querySelectorAll('.item.image img')].map((i) => i.naturalWidth).join(','),
@@ -1239,6 +1251,7 @@ zoomLabel.onclick = fit;
 // Trackpad / wheel: scroll pans. Zoom with ⌘ or Space held, or by pinching.
 viewport.addEventListener('wheel', (e) => {
   e.preventDefault();
+  perfEvent(e.ctrlKey ? 'pinchWheel' : 'wheel');
   if (drag) return;
   const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? vpRect.height : 1;
   const dx = e.deltaX * unit, dy = e.deltaY * unit;
@@ -1258,9 +1271,22 @@ viewport.addEventListener('wheel', (e) => {
 
 // Safari reports pinch as gesture events.
 let gestureBase = 1;
-viewport.addEventListener('gesturestart', (e) => { e.preventDefault(); gestureBase = view.s; });
+// Safari sends a whole pinch to the element it started on: if that element went away (an
+// item's, when the pointer rested on it), the rest of the pinch would never arrive. So it stays.
+let pinchedOn = null, pinchTimer = 0;
+viewport.addEventListener('gesturestart', (e) => {
+  e.preventDefault();
+  perfEvent('gesturestart');
+  pinchedOn = e.target.closest?.('.item')?.dataset.id || null;
+  gestureBase = view.s;
+});
+const pinchEnded = () => { clearTimeout(pinchTimer); if (pinchedOn) { pinchedOn = null; draw(true); } };
+viewport.addEventListener('gestureend', (e) => { e.preventDefault(); pinchEnded(); });
 viewport.addEventListener('gesturechange', (e) => {
   e.preventDefault();
+  perfEvent('gesture');
+  // (in case its end never comes)
+  clearTimeout(pinchTimer); pinchTimer = setTimeout(pinchEnded, 1000);
   const r = vpRect;
   zoomAt(e.clientX - r.left, e.clientY - r.top, gestureBase * e.scale);
 });
