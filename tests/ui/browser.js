@@ -4,17 +4,19 @@ const { chromium } = require('playwright-core'); const fs = require('fs'), os = 
 
 const ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 
-// $CHROME, or else the newest one Playwright has downloaded.
+// $CHROME, or else the headless one this Playwright was made for, which it downloads to its own
+// folder (see setup.js).
+const PW = path.join(__dirname, 'node_modules/playwright-core');
 function find() {
   if (process.env.CHROME) return process.env.CHROME;
-  const at = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), process.platform === 'darwin' ? 'Library/Caches/ms-playwright' : '.cache/ms-playwright');
-  const all = fs.existsSync(at) ? fs.readdirSync(at).filter((d) => /^chromium_headless_shell-\d+$/.test(d)) : [];
-  for (const d of all.sort((a, b) => b.split('-')[1] - a.split('-')[1])) for (const sub of fs.readdirSync(path.join(at, d))) for (const name of ['chrome-headless-shell', 'headless_shell']) {
-    const f = path.join(at, d, sub, name);
+  const { revision } = JSON.parse(fs.readFileSync(path.join(PW, 'browsers.json'))).browsers.find((b) => b.name === 'chromium-headless-shell');
+  const at = path.join(process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), { darwin: 'Library/Caches', win32: 'AppData/Local' }[process.platform] || '.cache', 'ms-playwright'), 'chromium_headless_shell-' + revision);
+  for (const sub of fs.existsSync(at) ? fs.readdirSync(at) : []) for (const name of ['chrome-headless-shell', 'headless_shell', 'chrome-headless-shell.exe', 'headless_shell.exe']) {
+    const f = path.join(at, sub, name);
     if (fs.existsSync(f)) return f;
   }
-  return undefined;   // (Playwright's own choice, or its advice on what to install)
 }
+exports.installed = () => !!find();
 
 // With ELEMENTS=1: the board only has elements for items in use. Most tests look at items
 // through their elements, so give all items near the screen one.

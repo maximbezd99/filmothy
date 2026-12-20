@@ -2,5 +2,5 @@
   "name": "moodboard-ui-tests",
   "private": true,
   "scripts": { "test": "node run.js" },
-  "dependencies": { "playwright-core": "1.49.1" }
+  "dependencies": { "playwright-core": "1.61.1" }
 }

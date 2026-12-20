@@ -76,7 +76,7 @@ const left = (p, sel, dy) => p.$eval(sel, (n, dy) => { const r = n.getBoundingCl
   await shot(p, '4-running');
 
   await post('/api/videos/generate', { prompt: 'FAIL scary thing', x: 700, y: 400 });
-  await p.reload();
+  await p.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });   // (the videos needn't have loaded)
   await p.waitForSelector('.generating');
   ok('survives reload', true);
   await Promise.all([p, ph].map((q) => q.waitForFunction(() => document.querySelectorAll('.item.video').length === 2

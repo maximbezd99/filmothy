@@ -1,4 +1,5 @@
 // Runs the board's browser tests: node run.js [names...]   (see ../run.rs)
+require('./setup').setup();
 const { spawn } = require('child_process'); const fs = require('fs'), os = require('os'), path = require('path');
 const { build, serve: startBoard } = require('../lib/board'), openrouter = require('../lib/openrouter');
 const OUT = path.join(__dirname, 'out');
