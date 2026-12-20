@@ -9,6 +9,8 @@ mod probe;
 mod video;
 mod thumbs;
 mod ops;
+#[cfg(all(feature = "app", target_os = "macos"))]
+mod window;
 
 use axum::{
     Router,
@@ -259,8 +261,22 @@ The running app also serves MCP over HTTP at http://127.0.0.1:7878/mcp
 and a REST API under /api, described at http://127.0.0.1:7878/openapi.json.
 ";
 
-#[tokio::main]
-async fn main() {
+/// Built as the macOS app (`cargo app`): the board opens in a window of its own.
+const IN_A_WINDOW: bool = cfg!(all(feature = "app", target_os = "macos"));
+
+fn main() {
+    let runtime = tokio::runtime::Runtime::new().expect("couldn't start");
+    let window = runtime.block_on(run());
+    #[cfg(all(feature = "app", target_os = "macos"))]
+    if let Some(url) = window {
+        window::show(url, runtime);
+    }
+    #[cfg(not(all(feature = "app", target_os = "macos")))]
+    let _ = (window, runtime);
+}
+
+/// Does what was asked for. -> the address to show in the app's window, if it has one.
+async fn run() -> Option<String> {
     let mut port = DEFAULT_PORT;
     let mut open = true;
     let mut mcp_mode = false;
@@ -274,8 +290,10 @@ async fn main() {
         match arg.as_str() {
             "-h" | "--help" => {
                 print!("{HELP}");
-                return;
+                return None;
             }
+            // (what older macOS adds when an app is opened from the Finder)
+            a if a.starts_with("-psn_") => {}
             "--no-open" => open = false,
             "--library" => match args.next() {
                 Some(dir) => config::set_library(PathBuf::from(dir)),
@@ -300,7 +318,7 @@ async fn main() {
 
     if mcp_mode {
         mcp::stdio(port).await;
-        return;
+        return None;
     }
 
     if is_running(port).await {
@@ -313,15 +331,22 @@ async fn main() {
                 .send()
                 .await;
         }
+        if open && IN_A_WINDOW {
+            return Some(url);
+        }
         if open {
             open_browser(&url);
         }
-        return;
+        return None;
     }
 
-    start_server(port, board, open).await;
+    let state = start_server(port, board, open && !IN_A_WINDOW).await;
+    if open && IN_A_WINDOW {
+        return Some(format!("http://127.0.0.1:{}", state.port));
+    }
     eprintln!("  (Ctrl+C to stop)");
     let _ = tokio::signal::ctrl_c().await;
+    None
 }
 
 /// Frame timings sent by a page opened with `?perf` (see app.js): printed so
