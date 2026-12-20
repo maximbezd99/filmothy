@@ -1,5 +1,5 @@
 // Makes a large board, about like a real one: 658 items in 19 zones on one page.
-const fs = require('fs'), zlib = require('zlib'); const F = __dirname + '/files/';
+const fs = require('fs'), zlib = require('zlib'); const F = __dirname + '/../files/';
 
 const crcs = [...Array(256).keys()].map((n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
 const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcs[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };

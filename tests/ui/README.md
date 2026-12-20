@@ -1,11 +1,11 @@
 # Browser tests
 
-They start the board, open it in a headless browser and use it the way people and agents do:
-mouse, touch, keyboard, MCP and API. The unit tests are separate (`cargo test`).
+They start the board, open it in a headless browser and use it the way people do: mouse, touch and
+keyboard, also while an agent changes it. What the API and MCP answer is tested in `../api`.
 
 ## Once
 
-Needs Node 18 or newer and Python 3.
+Needs Node 18 or newer.
 
 ```sh
 cd tests/ui
@@ -24,7 +24,7 @@ It builds the board first and ends with an error if anything failed. What each t
 server logs and some pictures are in `out/`. `CHROME=/path/to/chrome` picks another browser.
 
 Nothing here touches your boards, settings or key, or costs anything: each test has its own server,
-port and temporary folder, and `mock-*.py` stand in for OpenRouter.
+port and temporary folder, and `../lib/openrouter.js` stands in for OpenRouter.
 
 ## What's here
 

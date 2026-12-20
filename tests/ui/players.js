@@ -1,5 +1,5 @@
 // At most 3 players, which move from video to video.
-const { chromium } = require('./browser'); const fs = require('fs'); const B = process.env.BASE, S = __dirname + '/files';
+const { chromium } = require('./browser'); const fs = require('fs'); const B = process.env.BASE, S = __dirname + '/../files';
 const ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
 (async () => {
   await fetch(B + '/api/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"p"}' }); const ids = [];

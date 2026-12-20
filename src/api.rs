@@ -662,19 +662,6 @@ fn parse_range(h: &str, len: u64) -> Option<Option<(u64, u64)>> {
     Some(Some((from, to.min(from + MAX_PART - 1))))
 }
 
-#[cfg(test)]
-#[test]
-fn ranges() {
-    assert_eq!(parse_range("bytes=0-1", 100), Some(Some((0, 1))));
-    assert_eq!(parse_range("bytes=90-", 100), Some(Some((90, 99))));
-    assert_eq!(parse_range("bytes=-10", 100), Some(Some((90, 99))));
-    assert_eq!(parse_range("bytes=50-999", 100), Some(Some((50, 99))));
-    assert_eq!(parse_range("bytes=100-", 100), Some(None));
-    assert_eq!(parse_range("bytes=0-", 0), Some(None));
-    assert_eq!(parse_range("bytes=0-1,5-6", 100), None);
-    assert_eq!(parse_range("bytes=0-", MAX_PART * 2), Some(Some((0, MAX_PART - 1))));
-}
-
 async fn serve_file(path: &std::path::Path, req: &axum::http::HeaderMap) -> Result<Response, ApiError> {
     // A tag from size + modification time, so the browser can ask "still the
     // same?" and get a tiny 304 instead of the whole file again.

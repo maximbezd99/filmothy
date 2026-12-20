@@ -1,0 +1,73 @@
+// Stands in for OpenRouter, so that tests cost nothing: model lists, images, videos that
+// progress and then arrive, fail or are refused, checking a key, and signing in.
+const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const FILES = path.join(__dirname, '../files/');
+
+const KEY = 'testkey', SIGNED_IN_KEY = 'sk-or-signed1234';
+const PLAIN_MODEL = { id: 'google/gemini-3.1-flash-image', name: 'Google: Nano', created: 1, supported_parameters: { aspect_ratio: { values: ['1:1'] }, input_references: { max: 4 } } };
+
+/// What a prompt can ask for: REFUSE, FAIL, NEED<n> (asked n times before it's done), NOTHING, ELSEWHERE.
+/// `models`: image models besides the plain one, each with its `pricing`. `elsewhere`: another
+/// server's address, which answers then point to. `log`: a file to note each request for a picture or video in.
+exports.start = async ({ models = [], elsewhere, log } = {}) => {
+  const jobs = new Map(), codes = new Map(), asked = [], signIns = [];
+  const note = (r) => { asked.push(r); if (log) fs.appendFileSync(log, JSON.stringify(r) + '\n'); };
+  if (log) fs.writeFileSync(log, '');
+  const server = http.createServer(async (req, res) => {
+    const parts = []; for await (const p of req) parts.push(p);
+    const raw = Buffer.concat(parts).toString(), url = new URL(req.url, 'http://x'), at = url.pathname, q = Object.fromEntries(url.searchParams);
+    const out = (o, code = 200, type = 'application/json', more = {}) => { res.writeHead(code, { 'content-type': type, ...more }); res.end(Buffer.isBuffer(o) || typeof o === 'string' ? o : JSON.stringify(o)); };
+    const error = (code, message) => out({ error: { message } }, code);
+    const key = (req.headers.authorization || '').replace('Bearer ', ''), allowed = key === KEY || key === SIGNED_IN_KEY;
+    let m;
+
+    if (req.method === 'GET') {
+      if (at === '/videos/models') return out(fs.readFileSync(FILES + 'video-models.json'));
+      if (at === '/images/models') return out({ data: [PLAIN_MODEL, ...models] });
+      if ((m = /^\/images\/models\/(.+)\/endpoints$/.exec(at))) { const x = models.find((x) => x.id === m[1]); return x?.pricing ? out({ endpoints: [{ pricing: x.pricing }] }) : error(404, 'nope'); }
+      if (at === '/key') return out({}, allowed ? 200 : 401);
+      if ((m = /^\/videos\/([\w-]+)(\/content)?$/.exec(at)) && jobs.has(m[1])) {
+        const j = jobs.get(m[1]);
+        if (!allowed) return error(401, 'no key');
+        if (m[2]) return out(fs.readFileSync(FILES + 'clip.webm'), 200, 'video/mp4');
+        j.polls++;
+        if (j.polls === 2) return out({}, 503);   // (it happens: the board asks again)
+        if (j.polls < j.need) return out({ status: 'in_progress', progress: j.polls * 10 });
+        if (j.prompt.includes('FAIL')) return out({ status: 'failed', error: 'Generated video rejected by content moderation.' });
+        return out({ status: 'completed', unsigned_urls: [(j.prompt.includes('ELSEWHERE') ? elsewhere : base) + `/videos/${m[1]}/content?index=0`], usage: { cost: 0.5 } });
+      }
+      if (at === '/auth') {
+        if (q.code_challenge_method !== 'S256') return error(400, 'S256 only');
+        const c = 'code' + codes.size; codes.set(c, q); signIns.push(q);
+        if (!q.callback_url) return out(`<b id=c>${c}</b>`, 200, 'text/html');
+        const back = (o) => q.callback_url + '?' + new URLSearchParams({ ...o, state: q.state });
+        return out(`<a id=ok href="${back({ code: c })}">ok</a> <a id=no href="${back({ error: 'access_denied' })}">no</a>`, 200, 'text/html');
+      }
+      return error(404, 'nope');
+    }
+
+    const r = raw ? JSON.parse(raw) : {};
+    if (at === '/auth/keys') {
+      const c = codes.get(r.code); codes.delete(r.code);
+      const proof = crypto.createHash('sha256').update(String(r.code_verifier)).digest('base64url');
+      return c && proof === c.code_challenge ? out({ key: SIGNED_IN_KEY }) : error(403, 'Invalid code');
+    }
+    if (at !== '/images' && at !== '/videos') return error(404, 'nope');
+    if (!allowed) return error(401, 'no key');
+    for (const f of r.frame_images || []) f.image_url.url = f.image_url.url.slice(0, 30);
+    note(r);
+    if (r.prompt.includes('REFUSE')) return error(403, 'Prompt was flagged');
+    if (at === '/images') {
+      const data = r.prompt.includes('NOTHING') ? [] : [{ b64_json: fs.readFileSync(FILES + 'tall.png').toString('base64') }];
+      return out({ data, usage: { cost: 0.04 } }, 200, 'application/json', { 'x-provider-name': 'Stand-in', 'x-generation-id': 'gen-1' });
+    }
+    const id = `job-${jobs.size + 1}-${Date.now()}`;
+    jobs.set(id, { polls: 0, prompt: r.prompt, need: +(/NEED(\d+)/.exec(r.prompt)?.[1] || 4) });
+    out({ id, polling_url: `${r.prompt.includes('ELSEWHERE') ? elsewhere : base}/videos/${id}`, status: 'pending' }, 202);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  return { base, asked, signIns, close: () => { server.closeAllConnections?.(); server.close(); } };
+};
+exports.KEY = KEY;
+exports.SIGNED_IN_KEY = SIGNED_IN_KEY;

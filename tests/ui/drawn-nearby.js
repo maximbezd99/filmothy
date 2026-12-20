@@ -1,5 +1,5 @@
 // Only what's near the screen is drawn, and everything still works for what isn't.
-const { chromium } = require('./browser'); const fs = require('fs'); const B = process.env.BASE, S = __dirname + '/files';
+const { chromium } = require('./browser'); const fs = require('fs'); const B = process.env.BASE, S = __dirname + '/../files';
 const ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
 const J = { 'content-type': 'application/json' }, call = async (m, u, b) => { const r = await fetch(B + u, { method: m, headers: J, body: b && JSON.stringify(b) }); return r.json(); };
 (async () => {

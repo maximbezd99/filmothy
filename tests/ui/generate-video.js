@@ -1,7 +1,7 @@
 // Videos on the board and generating them: the form, prices, progress, failures. Desktop and phone.
 const { chromium } = require('./browser');
 const fs = require('fs');
-const B = process.env.BASE, S = __dirname + '/files';
+const B = process.env.BASE, S = __dirname + '/../files';
 const post = (p, b) => fetch(B + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json());
 const ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, x);
 const left = (p, sel, dy) => p.$eval(sel, (n, dy) => { const r = n.getBoundingClientRect(); return [r.x + 30, r.y + dy]; }, dy);

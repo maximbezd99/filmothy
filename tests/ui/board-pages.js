@@ -1,6 +1,6 @@
 // The same item on several pages of a board, in the page, over MCP and over the API.
 const { chromium } = require('./browser'); const fs = require('fs');
-const B = process.env.BASE, S = __dirname + '/files', ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, c && !x ? '' : typeof x === 'string' ? x : JSON.stringify(x));
+const B = process.env.BASE, S = __dirname + '/../files', ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, c && !x ? '' : typeof x === 'string' ? x : JSON.stringify(x));
 const J = { 'content-type': 'application/json' };
 const call = async (m, u, b) => { const r = await fetch(B + u, { method: m, headers: J, body: b && JSON.stringify(b) }); return { st: r.status, ...(await r.json()) }; };
 let n = 0; const mcp = async (name, args = {}) => { const r = await (await fetch(B + '/mcp', { method: 'POST', headers: { ...J, accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: args } }) })).json(); const t = r.result?.content?.[0]?.text ?? JSON.stringify(r); try { return JSON.parse(t); } catch { return t; } };

@@ -1,6 +1,6 @@
 // The line and controls on a video: hovering, scrubbing, keys, zoom, phone.
 const { chromium } = require('./browser'); const fs = require('fs');
-const B = process.env.BASE, S = __dirname + '/files', ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
+const B = process.env.BASE, S = __dirname + '/../files', ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
 (async () => {
   await fetch(B + '/api/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"nine"}' });
   const v = await (await fetch(`${B}/api/images?name=clip.webm`, { method: 'POST', headers: { 'content-type': 'video/webm' }, body: fs.readFileSync(S + '/clip.webm') })).json();

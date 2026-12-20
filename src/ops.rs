@@ -969,29 +969,3 @@ fn rescan_due() -> bool {
     *last = Some(now);
     true
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_what_changed() {
-        let board = |rev: u64, items: &[(&str, i64)]| json!({
-            "path": "p", "rev": rev, "items": items.iter().map(|(id, x)| json!({ "id": id, "x": x })).collect::<Vec<_>>(),
-        });
-        let mut c = Changes::default();
-        let mut ask = |rev, items: &[(&str, i64)], since| {
-            let mut b = board(rev, items);
-            c.note(&b);
-            c.trim(&mut b, since);
-            let ids: Vec<String> = b["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().into()).collect();
-            (ids.join(","), b["removed"].as_array().map(|r| r.len()))
-        };
-        assert_eq!(ask(10, &[("a", 1), ("b", 1)], 9), ("a,b".into(), None));          // too old to know
-        assert_eq!(ask(10, &[("a", 1), ("b", 1)], 10), ("".into(), Some(0)));
-        assert_eq!(ask(12, &[("a", 1), ("b", 2), ("c", 1)], 10), ("b,c".into(), Some(0)));
-        assert_eq!(ask(13, &[("b", 2), ("c", 1)], 12), ("".into(), Some(1)));
-        assert_eq!(ask(14, &[("a", 1), ("b", 2), ("c", 1)], 10), ("a,b,c".into(), Some(0)));   // a is back
-        assert_eq!(ask(14, &[("a", 1), ("b", 2), ("c", 1)], 99), ("a,b,c".into(), None));     // from the future
-    }
-}

@@ -220,31 +220,3 @@ async fn openrouter_key(s: &AppState, code: &str, verifier: &str) -> OpResult<()
         None => Err(bad(format!("OpenRouter didn't accept the code ({})", body["error"]["message"].as_str().unwrap_or(status.as_str())))),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pkce() {
-        // the example of RFC 7636
-        assert_eq!(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
-        assert!(random().len() == 43 && random() != random());
-    }
-
-    #[test]
-    fn where_the_browser_comes_back() {
-        assert_eq!(way_back("http://127.0.0.1:9000", 7878), ("http://localhost:9000".into(), true));
-        assert_eq!(way_back("http://localhost:7878", 7878), ("http://localhost:7878".into(), true));
-        assert_eq!(way_back("http://192.168.1.10:7878", 7878), ("http://localhost:7878".into(), false));
-    }
-
-    #[test]
-    fn reads_what_was_pasted() {
-        assert_eq!(pasted_code(" abc ", "s").unwrap(), "abc");
-        assert_eq!(pasted_code("http://localhost:7878/oauth/openrouter?code=a%2Bb&state=s", "s").unwrap(), "a+b");
-        for wrong in ["", "http://localhost:7878/", "http://localhost/?code=a&state=other", "http://localhost/?error=access_denied&state=s"] {
-            assert!(pasted_code(wrong, "s").is_err(), "{wrong}");
-        }
-    }
-}

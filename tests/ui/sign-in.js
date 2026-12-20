@@ -1,6 +1,6 @@
 // Signing in with OpenRouter, against a stand-in.
 const { chromium } = require('./browser'); const fs = require('fs'); const os = require('os');
-const S = __dirname + '/files', ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
+const S = __dirname + '/../files', ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
 const cfg = process.env.CONFIG + '/moodboard/'; const M = process.env.AUTH;
 const ip = '127.0.0.2';   // not 'localhost', but somewhere WebGPU is allowed
 (async () => {
