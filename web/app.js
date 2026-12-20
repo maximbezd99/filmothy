@@ -54,13 +54,14 @@ function el(tag, cls, text) {
   return e;
 }
 
+let scene = null;   // draws the board with the graphics card (scene.js sets it, before any board is shown)
+
 // ---------- extension points ----------
 // Other scripts (undo.js, labels.js, generations.js, video.js…) plug in here. app.js is
 // loaded first; the others add to these when they load.
 const hooks = {
   itemTools: [],    // (inner, item, node): add buttons to an item's toolbar (before Remove)
   itemRender: [],   // (node, item): called whenever an item is drawn or updated
-  behind: [],       // (canvas context, width, height): draw behind the items, in screen pixels
   boardShown: [],   // (board): a board was opened (or reloaded from another tab/app)
   pageShown: [],    // (board): another page of the board is now shown
   busy: [],         // (): ids of items that updates from outside must leave alone for now
@@ -76,7 +77,7 @@ const undoLog = { record(entry) {}, clear() {} };
 const scriptsReady = new Promise((ok) => {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ok, { once: true });
   else ok();
-});
+}).then(() => sceneReady);   // (and the graphics card is: see scene.js)
 
 async function api(method, path, body) {
   return request(method, path, body);
@@ -395,7 +396,6 @@ let spaceHeld = false;
 
 const viewport = $('#viewport');
 const world = $('#world');
-const zonesUnder = $('#zones');   // a layer that moves with the board (see zones.js)
 
 // The viewport's position on the page. Kept up to date here, because measuring
 // it on every pointer move forces the browser to lay out the page each time.
@@ -504,7 +504,7 @@ function renderPage() {
   updateEmpty();
   undoLog.clear();
   if (!restoreView()) requestAnimationFrame(() => centerContent(ZOOM_DEFAULT));
-  else drawGrid();
+  else scene.dirty();
 }
 
 // ---------- image sizes and loading ----------
@@ -628,7 +628,7 @@ function updateEmpty() {
 
 // ---------- rendering items ----------
 
-// An item is new or has changed: show it, if it's on this page and near the screen.
+// An item is new or has changed: show it, if it's on this page.
 function upsert(it) {
   all.set(it.id, it);
   // Not on the page being shown (e.g. moved to another page): take it off screen.
@@ -639,9 +639,9 @@ function upsert(it) {
   items.set(it.id, it);
   place(it);
   const node = nodes.get(it.id);
-  if (!node) return it.id === selectedId || inside(boxes.get(it.id), drawnArea) ? drawItem(it.id) : null;
-  paint(node, it);
-  return node;
+  if (node) paint(node, it);
+  else if (scene.needs(it)) queueDraw();
+  scene.changed();
 }
 
 // Make an item's element look like the item.
@@ -677,10 +677,9 @@ function paint(node, it) {
 }
 
 // ---------- what's drawn ----------
-// A page can have any number of items, but only those near the screen are in
-// the document: the browser's work for every movement grows with what's in
-// there. `boxes` knows where every item is without asking the browser, and a
-// coarse grid of cells finds the ones in an area without going through all.
+// The graphics card draws the items (scene.js); only the few that need an element
+// are in the document. `boxes` knows where every item is without asking the browser,
+// and a coarse grid of cells finds the ones in an area without going through all.
 
 const boxes = new Map();      // id -> { x0, y0, x1, y1, cells }
 const cells = new Map();      // "column,row" -> ids of the items that touch it
@@ -688,8 +687,7 @@ const CELL = 1600;
 const measured = new Map();   // id -> { h, w, font, text }: heights as last seen drawn
 const order = new Map();      // id -> its place among items that lie equally high
 let orderNext = 0;
-let drawnArea = null;         // the part of the board that's drawn (a box)
-let toDraw = [];              // items in it that aren't on screen yet: drawn in spare moments
+let drawnArea = null;         // the part of the board that counts as near the screen (a box)
 const spare = new Map();      // id -> element of an item that was drawn recently
 const SPARES = 250;
 
@@ -697,12 +695,12 @@ function resetDrawn() {
   for (const id of [...nodes.keys()]) undraw(id);
   for (const m of [boxes, cells, measured, order, spare]) m.clear();
   drawnArea = null;
-  toDraw = [];
+  hovered = null;
   boundsChanged();
 }
 
 // How many lines text takes, roughly.
-const linesOf = (text, font, w) => text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length * font * 0.5 / w)), 0);
+const linesOf = (text, font, w) => text.replace(/\n$/, '').split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length * font * 0.5 / w)), 0);
 
 const words = (it) => (it.kind === 'text' ? it.text : it.caption) || '';
 
@@ -729,6 +727,7 @@ function place(it) {
     cells.get(c).add(it.id);
   }
   boxes.set(it.id, b);
+  scene.dirty();
 }
 function cellsOf(b) {
   const out = [], at = (v) => Math.floor(v / CELL);
@@ -751,51 +750,73 @@ function keptDrawn() {
   return [selectedId, drag?.id, editing?.closest('.item')?.dataset.id, lbMenu?.itemId, full].filter((id) => id && items.has(id));
 }
 
-// Draw what's on and around the screen, and take out the rest. Does nothing
-// until the view gets near the edge of what's drawn.
+// The item that's on top at a place on the board, if any.
+function itemAt(p) {
+  let top = null;
+  const point = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+  for (const id of cells.get(cellsOf(point)[0]) || []) {
+    const b = boxes.get(id);
+    if (b && p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1 && (!top || isAbove(items.get(id), top))) top = items.get(id);
+  }
+  return top?.id || null;
+}
+const isAbove = (a, b) => ((a.z || 0) - (b.z || 0) || order.get(a.id) - order.get(b.id)) > 0;
+
+let hovered = null;   // id of the item that's pointed at
+
+// Keep elements for just the items that need one. Most only carry buttons, tags and
+// the like, over the item's card (class `card`); `_real` ones show the item itself.
+// Does nothing until the view gets near the edge of `drawnArea`, unless asked to (`again`).
 function draw(again) {
   const { width, height } = vpRect;
-  if (!board || !width || !height) return;
+  if (!board || !width || !height) return false;
   const x0 = -view.x / view.s, y0 = -view.y / view.s;
   const see = { x0, y0, x1: x0 + width / view.s, y1: y0 + height / view.s };
   const a = drawnArea;
   if (a && !again && see.x0 >= a.x0 && see.y0 >= a.y0 && see.x1 <= a.x1 && see.y1 <= a.y1
-    && a.x1 - a.x0 < (see.x1 - see.x0) * 4) {   // (zoomed in a lot: less is needed now)
-    // Moved faster than the rest could be drawn: what's on screen goes first.
-    if (toDraw.length) for (const id of toDraw) if (!nodes.has(id) && inside(boxes.get(id), see)) drawItem(id);
-    return;
-  }
+    && a.x1 - a.x0 < (see.x1 - see.x0) * 4) return false;   // (zoomed in a lot: less is needed now)
   const px = (see.x1 - see.x0) * 0.5, py = (see.y1 - see.y0) * 0.6;
   drawnArea = { x0: see.x0 - px, y0: see.y0 - py, x1: see.x1 + px, y1: see.y1 + py };
-  const want = new Set(keptDrawn());
-  for (const c of cellsOf(drawnArea)) {
-    for (const id of cells.get(c) || []) if (inside(boxes.get(id), drawnArea)) want.add(id);
-  }
-  for (const id of [...nodes.keys()]) if (!want.has(id)) undraw(id);
-  const now = [];
-  toDraw = [];
-  for (const id of want) if (!nodes.has(id)) (inside(boxes.get(id), see) ? now : toDraw).push(id);
-  now.sort((p, q) => order.get(p) - order.get(q));
-  // (Their cards are there meanwhile: no need to do it all at once.)
-  if (gpuDraws() && scene.covers()) toDraw.push(...now);
-  else for (const id of now) drawItem(id);
-  if (toDraw.length) drawRest();
-}
 
-let drawingRest = false;
-function drawRest() {
-  if (drawingRest) return;
-  drawingRest = true;
-  requestAnimationFrame(() => {
-    drawingRest = false;
-    const t0 = performance.now();
-    while (toDraw.length && performance.now() - t0 < 5) {
-      const id = toDraw.pop();
-      if (items.has(id) && !nodes.has(id)) drawItem(id);
+  const want = new Set(keptDrawn()), real = new Set();
+  if (hovered && items.has(hovered)) want.add(hovered);
+  for (const c of cellsOf(drawnArea)) {
+    for (const id of cells.get(c) || []) if (scene.needs(items.get(id)) && inside(boxes.get(id), drawnArea)) real.add(id);
+  }
+  // A video that was started stays as it is; a used one has its player.
+  for (const [id, n] of nodes) if (n._kind === 'video' && n.querySelector('.vid.started') && inside(boxes.get(id), drawnArea)) real.add(id);
+  for (const id of want) if (items.get(id).kind === 'video' || !scene.has(id)) real.add(id);
+  const edited = editing?.closest('.item')?.dataset.id;
+  if (edited && items.has(edited)) real.add(edited);
+  if (drag?.type === 'resize' && drag.moved) real.add(drag.id);
+  // One that just changed stays until its card looks the same.
+  for (const [id, n] of nodes) {
+    n._leaving = n._real && !real.has(id) && items.has(id) && inside(boxes.get(id), drawnArea) && !scene.fresh(items.get(id));
+    if (n._leaving) real.add(id);
+  }
+  // Elements are in front of all cards, so what lies on a real one has to be one too.
+  const lying = [...real];
+  while (lying.length && real.size < 60) {
+    const id = lying.pop(), b = boxes.get(id);
+    for (const c of b?.cells || []) for (const o of cells.get(c)) {
+      if (!real.has(o) && inside(boxes.get(o), b) && isAbove(items.get(o), items.get(id))) { real.add(o); lying.push(o); }
     }
-    if (gpuDraws()) scene.cover();   // in the same frame as they appear
-    if (toDraw.length) drawRest();
-  });
+  }
+  for (const id of real) want.add(id);
+  for (const id of [...nodes.keys()]) if (!want.has(id)) undraw(id);
+  for (const id of want) {
+    const node = nodes.get(id) || drawItem(id);
+    node._real = real.has(id);
+    node.classList.toggle('card', !node._real);
+  }
+  scene.render();   // (now: together with the elements)
+  return true;
+}
+let drawQueued = false;
+function queueDraw() {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => { drawQueued = false; draw(true); });
 }
 
 function drawItem(id) {
@@ -804,6 +825,8 @@ function drawItem(id) {
   spare.delete(id);
   nodes.set(id, node);
   node._sig = null;
+  node._real = false;
+  node.classList.add('card');
   paint(node, it);
   const img = kept && it.kind === 'image' && node.querySelector('img');
   if (img && !img.naturalWidth) sizeImage(node, it, true);   // it hadn't loaded: start again
@@ -904,6 +927,7 @@ function select(id) {
     renderChips(node, items.get(id));
     node.style.setProperty('--inv', 1 / view.s);
   }
+  draw(true);
   queueToolsFit();
 }
 
@@ -938,6 +962,8 @@ function removeNode(id) {
   if (boxes.has(id)) forgetCells(id, boxes.get(id));
   for (const m of [spare, boxes, measured, items]) m.delete(id);
   if (selectedId === id) selectedId = null;
+  if (hovered === id) hovered = null;
+  scene.changed();
   updateEmpty();
 }
 
@@ -969,48 +995,62 @@ function clampView(v) {
   };
 }
 
-// Called on every pan/zoom step, so keep it cheap: only the board's transform
-// changes each frame; everything else is updated when its value changes, or
-// shortly after the movement stops.
-// scene.js draws the board while it moves. (It's loaded last, and not there without WebGL 2.)
-const gpuDraws = () => typeof scene !== 'undefined' && !!scene;
+// Called on every pan/zoom step (once per frame: see queueView), so keep it cheap:
+// the graphics card draws the items at their new places, and the few elements there
+// are move along. Everything else is updated when its value changes, or shortly after
+// the movement stops.
 let shownZoom = null, shownInv = null, invTimer = 0, movingTimer = 0;
 const coarse = matchMedia('(pointer: coarse)').matches;
 const zoomIn = $('#zoom-in'), zoomOut = $('#zoom-out');
-// While it moves, the board is slid as one ready-drawn layer, and drawn sharp when
-// it stops. Not in Chrome on a computer: it draws such a layer in pieces, and shows
-// holes where they aren't ready when the board moves fast. There it's drawn as a
-// whole for each frame. (Touch screens keep the layer all the time: see style.css.)
-const slides = !coarse && !/Chrome\//.test(navigator.userAgent);
-
 // Where the board is put: on whole pixels, so that text looks the same wherever it is.
 function placed() {
   const r = window.devicePixelRatio || 1;
   return { x: Math.round(view.x * r) / r, y: Math.round(view.y * r) / r };
 }
 
-// A video that has come to lie under the resting pointer gets its controls, as if it had been pointed at.
-let pointerAt = null;
-viewport.addEventListener('pointermove', (e) => { pointerAt = e.pointerType === 'mouse' ? [e.clientX, e.clientY] : null; }, { passive: true });
-viewport.addEventListener('pointerleave', () => { pointerAt = null; });
-function equipPointed() {
-  if (pointerAt && !movingTimer && !drag) document.elementFromPoint(...pointerAt)?.closest('.vid')?._equip();
+// What's under the pointer gets its element, when the pointer or the board has come to rest there.
+let pointerAt = null, pointerOn = null;
+viewport.addEventListener('pointermove', (e) => {
+  pointerAt = e.pointerType === 'mouse' ? [e.clientX, e.clientY] : null;
+  pointerOn = e.target;
+  pointed();
+}, { passive: true });
+viewport.addEventListener('pointerleave', () => { pointerAt = null; pointed(); });
+function pointed() {
+  if (!board || movingTimer || drag) return;
+  let id = null;
+  if (pointerAt) {
+    const node = pointerOn?.closest?.('.item');
+    if (node ? node.dataset.id && pointerOn.closest('.tools, .handle, [contenteditable]') : pointerOn?.closest?.('.generating, #zone-sheet')) id = node?.dataset.id || null;
+    else if (!node || node.dataset.id) id = itemAt(toWorld(...pointerAt));
+  }
+  if (id !== hovered) point(id);
+  pointZone(pointerAt && !id && !pointerOn?.closest?.('.item, .generating, #zone-sheet') ? zoneAt(...pointerAt) : null);
+}
+function point(id) {
+  hovered = id;
+  draw(true);
+  showChipsOf(id);
+  if (id && !coarse) nodes.get(id)?.querySelector('.vid')?._equip();
 }
 
 function applyView() {
   lastViewAt = performance.now();
   Object.assign(view, clampView(view));
   const at = placed();
-  world.style.transform = zonesUnder.style.transform = `translate(${at.x}px, ${at.y}px) scale(${view.s})`;
-  if (!movingTimer && slides && !gpuDraws()) for (const l of [world, zonesUnder]) l.classList.add('moving');
+  world.style.transform = `translate(${at.x}px, ${at.y}px) scale(${view.s})`;
+  viewQueued = false;
+  const starts = !movingTimer;
   clearTimeout(movingTimer);
   movingTimer = setTimeout(() => {
+    if (viewQueued) return;   // (a slow frame: it still moves, and applyView sets this again)
     movingTimer = 0;
-    if (slides) for (const l of [world, zonesUnder]) l.classList.remove('moving');
-    if (gpuDraws()) { scene.stopped(); draw(true); scene.cover(); } else drawGrid();   // (the dots, smoothly)
-    setTimeout(equipPointed, 60);
+    if (pointerAt) { pointerOn = document.elementFromPoint(...pointerAt); pointed(); }
+    draw(true);
     if (selectedId && !locked) queueToolsFit();   // measuring forces a layout: only once stopped
-  }, 180);
+  }, 120);
+  if (starts) pointZone(null);
+  if (starts && hovered) { hovered = null; showChipsOf(null); }
   const pct = Math.round(view.s * 100);
   if (pct !== shownZoom) {
     shownZoom = pct;
@@ -1026,22 +1066,21 @@ function applyView() {
     clearTimeout(invTimer);
     invTimer = setTimeout(() => {
       shownInv = 1 / view.s;
-      for (const l of [world, zonesUnder]) l.style.setProperty('--inv', shownInv);
+      world.style.setProperty('--inv', shownInv);
     }, shownInv === null ? 0 : 160);
   }
-  // While the graphics card draws it, the page is left alone until it stops.
-  if (gpuDraws() && scene.moved()) toDraw = [];
-  else { draw(); drawGrid(); }
+  layZones();
+  if (!draw(starts)) scene.render();
   saveViewSoon();
   queueSizes();
   perfFrame();
 }
-// Finger moves can arrive faster than the screen refreshes: apply at most once per frame.
+// Wheel, pinch and finger events can arrive faster than the screen refreshes: apply at most once per frame.
 let viewQueued = false;
 function queueView() {
   if (viewQueued) return;
   viewQueued = true;
-  requestAnimationFrame(() => { viewQueued = false; applyView(); });
+  requestAnimationFrame(() => { if (viewQueued) applyView(); });
 }
 
 // Speed probe for real devices: open the board with ?perf once, and each
@@ -1114,7 +1153,7 @@ function zoomTarget(cx, cy, s) {
 
 function zoomAt(cx, cy, s) {
   Object.assign(view, zoomTarget(cx, cy, s));
-  applyView();
+  queueView();
 }
 
 let anim = 0;
@@ -1213,7 +1252,7 @@ viewport.addEventListener('wheel', (e) => {
     cancelAnimationFrame(anim);
     view.x -= dx;
     view.y -= dy;
-    applyView();
+    queueView();
   }
 }, { passive: false });
 
@@ -1229,88 +1268,7 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 $('#nav-hint').textContent = `Scroll to move around · hold ${MOD} or Space and scroll to zoom`;
 
-// ---------- behind the items: the dots and the zones' frames ----------
-// One canvas as large as the window, drawn anew whenever the board moves. (Not
-// elements that move with it: zones are as large as the page, and the browser
-// draws those in pieces, which come late when the board moves fast.)
-// When zooming out, every other dot fades out so the density stays even.
-
-const grid = $('#grid');
-const gctx = grid.getContext('2d', { alpha: false });   // (nothing to blend with)
-let dotColor = '#d3cec4', boardColor = '#f5f3ef';
-let gridQueued = false;
-
-function readColors() {
-  const css = getComputedStyle(document.documentElement);
-  dotColor = css.getPropertyValue('--dot').trim() || dotColor;
-  boardColor = css.getPropertyValue('--bg').trim() || boardColor;
-}
-readColors();
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readColors(); drawGrid(); });
-
-function queueGrid() {
-  if (gridQueued) return;
-  gridQueued = true;
-  requestAnimationFrame(() => { gridQueued = false; drawGrid(); });
-}
-
-let dots = null, dotsKey = '', dotsSize = 0;   // a tile of 2x2 dots, as a pattern
-function dotTile(P, fineAlpha, dpr) {
-  const T = Math.max(2, Math.round(P * dpr)), fine = Math.round(fineAlpha * 20) / 20;
-  const key = [T, fine, dotColor, dpr].join('|');
-  if (key !== dotsKey) {
-    const tile = document.createElement('canvas');
-    tile.width = tile.height = T;
-    const t = tile.getContext('2d');
-    t.fillStyle = dotColor;
-    const r = 1.1 * dpr, q = T / 4;
-    const dot = (x, y) => { t.beginPath(); t.arc(x, y, r, 0, Math.PI * 2); t.fill(); };
-    dot(q, q);
-    if (fine) {
-      t.globalAlpha = fine;
-      dot(3 * q, q); dot(q, 3 * q); dot(3 * q, 3 * q);
-    }
-    dots = gctx.createPattern(tile, 'repeat');
-    dotsKey = key;
-    dotsSize = T;
-  }
-  return dots;
-}
-
-function drawGrid() {
-  if (gpuDraws()) { scene.render(); return; }
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = vpRect.width, h = vpRect.height;   // cached: reading clientWidth would force a layout
-  if (!w || !h) return;
-  const cw = Math.ceil(w * dpr), ch = Math.ceil(h * dpr);
-  if (grid.width !== cw || grid.height !== ch) {
-    grid.width = cw;
-    grid.height = ch;
-    grid.style.width = cw / dpr + 'px';
-    grid.style.height = ch / dpr + 'px';
-  }
-  gctx.setTransform(1, 0, 0, 1, 0, 0);
-  gctx.fillStyle = boardColor;
-  gctx.fillRect(0, 0, cw, ch);
-
-  let L = GRID * view.s;
-  while (L < 16) L *= 2;
-  while (L >= 32) L /= 2;
-  const P = 2 * L;                   // tile: 2x2 grid cells, in CSS px
-  const tile = dotTile(P, (L - 16) / 16, dpr);   // (16..32: how visible the in-between dots are)
-  // Strong dots sit on the board's even grid lines.
-  const mod = (a, n) => ((a % n) + n) % n, k = P * dpr / dotsSize;
-  const tx = (mod(view.x - P / 4, P) - P) * dpr, ty = (mod(view.y - P / 4, P) - P) * dpr;
-  gctx.setTransform(k, 0, 0, k, tx, ty);
-  gctx.imageSmoothingEnabled = !movingTimer;   // (quicker while it moves)
-  gctx.fillStyle = tile;
-  gctx.fillRect(0, 0, (cw - tx) / k, (ch - ty) / k);
-
-  gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  for (const h of hooks.behind) h(gctx, w, vpRect.height);
-}
-
-new ResizeObserver(() => { measureViewport(); drawGrid(); draw(); }).observe(viewport);
+new ResizeObserver(() => { measureViewport(); if (scene) draw(true); }).observe(viewport);
 
 // ---------- pointer: pan, move, resize ----------
 
@@ -1321,12 +1279,45 @@ const pinchInfo = () => {
   return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
 };
 
-viewport.addEventListener('pointerdown', (e) => {
-  let target = e.target;
-  if (gpuDraws() && !touches.size && scene.hurry()) {   // right after a movement: what's really under it
-    draw(true);
-    target = document.elementFromPoint(e.clientX, e.clientY) || target;
+// What's pressed: an item has an element (with its buttons) only once it's pointed at,
+// and a finger comes out of nowhere. So look what's there, and give it one.
+function pressed(e) {
+  const t = e.target, node = t.closest('.item, .generating');
+  if (t.closest('.tools, .handle, [contenteditable], #zone-sheet') || (node && !node.dataset.id)) return t;
+  if (t.closest('#zones') && spaceHeld) return t;
+  const id = itemAt(toWorld(e.clientX, e.clientY));
+  if (id && node?.dataset.id === id) return t;
+  if (!id) {
+    const z = !node && !spaceHeld && !t.closest('#zones') && zoneAt(e.clientX, e.clientY);
+    if (!z) return t;
+    pointZone(z);
+    return document.elementFromPoint(e.clientX, e.clientY)?.closest('.zone-label, .zone-grip') || t;
   }
+  point(id);
+  const now = document.elementFromPoint(e.clientX, e.clientY), its = nodes.get(id);
+  return its.contains(now) ? now : its;
+}
+// (Before anything else gets it: an item lies over the edges and names of zones.)
+viewport.addEventListener('pointerdown', (e) => {
+  if (touches.size && e.pointerType === 'touch') return;
+  const target = pressed(e);
+  if (target === e.target) return;
+  if (e.target.closest('#zones')) e.stopPropagation();
+  e._seen = true;
+  // A button or timeline that just appeared: the press is for it.
+  const grip = target.closest('.vid-bar, .zone-label, .zone-grip');
+  if (grip) {
+    grip.dispatchEvent(new PointerEvent('pointerdown', { pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: e.isPrimary, button: e.button, buttons: e.buttons, clientX: e.clientX, clientY: e.clientY, bubbles: true, cancelable: true }));
+    e.preventDefault();
+  } else if (target.closest('button')) {
+    e.preventDefault();
+    document.addEventListener('pointerup', (u) => {
+      if (u.pointerId === e.pointerId && Math.hypot(u.clientX - e.clientX, u.clientY - e.clientY) < 10) target.closest('button').click();
+    }, { once: true });
+  } else press(e, target);
+}, true);
+viewport.addEventListener('pointerdown', (e) => { if (!e._seen) press(e, e.target); });
+function press(e, target) {
   if (e.pointerType === 'touch') {
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size >= 2) {
@@ -1369,7 +1360,7 @@ viewport.addEventListener('pointerdown', (e) => {
     let tops = 0;
     for (const i of items.values()) if ((i.z || 0) === top) tops++;
     const raised = (it.z || 0) < top || tops > 1;
-    if (raised) { it.z = top + 1; node.style.zIndex = it.z; }
+    if (raised) { it.z = top + 1; node.style.zIndex = it.z; scene.changed(); }
     drag = {
       type: target.classList.contains('handle') ? 'resize' : 'move',
       id: it.id, sx: e.clientX, sy: e.clientY,
@@ -1378,7 +1369,7 @@ viewport.addEventListener('pointerdown', (e) => {
   }
   viewport.setPointerCapture(e.pointerId);
   e.preventDefault();
-});
+}
 
 viewport.addEventListener('pointermove', (e) => {
   lastPointer = toWorld(e.clientX, e.clientY);
@@ -1403,7 +1394,7 @@ viewport.addEventListener('pointermove', (e) => {
     return;
   }
   if (!drag.moved && Math.hypot(dx, dy) < 3) return;
-  drag.moved = true;
+  if (!drag.moved) { drag.moved = true; if (drag.type === 'resize') draw(true); }
   const it = items.get(drag.id), node = nodes.get(drag.id);
   if (!it || !node) return;
   if (drag.type === 'move') {
@@ -1424,6 +1415,8 @@ function endDrag() {
   const d = drag;
   drag = null;
   viewport.classList.remove('panning');
+  if (d.type === 'resize') queueDraw();
+  if (pointerAt) setTimeout(pointed);
   if (d.type === 'pan' && d.tap !== undefined && !d.moved) select(d.tap);
   if (d.type === 'pan' || d.type === 'pinch') return;
   const it = items.get(d.id);
@@ -1466,8 +1459,9 @@ viewport.addEventListener('pointercancel', touchUp);
 // Double-click / double-tap: edit an item's text or caption, or add text on the board.
 function doubleAt(clientX, clientY) {
   // (not the event's target: that's the viewport, which took the pointer when it was pressed)
-  const target = document.elementFromPoint(clientX, clientY);
-  if (!target || !viewport.contains(target)) return;
+  const there = document.elementFromPoint(clientX, clientY);
+  if (!there || !viewport.contains(there)) return;
+  const target = pressed({ target: there, clientX, clientY });
   if (locked || target.closest('[contenteditable], .tools')) return;
   const node = target.closest('.item');
   if (node) {
@@ -1561,6 +1555,7 @@ function recordAdded(it, label) {
 function startEdit(target, id) {
   if (editing && editing !== target) editing.blur();
   editing = target;
+  draw(true);
   target.contentEditable = 'plaintext-only';
   if (target.contentEditable !== 'plaintext-only') target.contentEditable = 'true';
   target.focus();
@@ -1576,6 +1571,7 @@ function startEdit(target, id) {
     target.removeEventListener('keydown', onKey);
     target.removeAttribute('contenteditable');
     editing = null;
+    queueDraw();
     const value = target.innerText.replace(/\n$/, '');
     if (id === null) return commitNewText(target, value);
     const it = items.get(id);
@@ -1585,6 +1581,7 @@ function startEdit(target, id) {
       if (value.trim() !== (it.caption || '')) {
         recordPatch(id, 'Edit caption', { caption: it.caption || '' }, { caption: value.trim() });
         it.caption = value.trim();
+        scene.changed();
         save(id, { caption: value });
       }
     } else if (!value.trim()) {
@@ -1592,6 +1589,7 @@ function startEdit(target, id) {
     } else if (value !== it.text) {
       recordPatch(id, 'Edit text', { text: it.text }, { text: value });
       it.text = value;
+      scene.changed();
       save(id, { text: value });
     }
   };
@@ -2357,6 +2355,7 @@ function checkVersion(now) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async function syncLoop() {
   await scriptsReady;
+  if (!scene) return;
   for (;;) {
     try {
       // In a background tab, check now and then instead of holding a
@@ -2423,8 +2422,18 @@ function afterBusy(ids) {
 
 setLocked(locked);
 
+// The board is drawn through WebGPU, and by nothing else.
+function sayNoGpu() {
+  const box = el('div', 'no-gpu');
+  box.append(el('h1', '', 'Moodboard can’t draw here'), el('p', '', window.isSecureContext
+    ? 'It needs WebGPU, which this browser doesn’t have or has turned off. Chrome and Edge have it from version 113, Safari from version 26.'
+    : 'It needs WebGPU, which browsers only allow on https:// addresses and on localhost. This one is ' + location.origin + '. With Tailscale, “tailscale serve --bg ' + (location.port || 80) + '” on the computer it runs on gives it an https:// address.'));
+  document.body.replaceChildren(box);
+}
+
 (async () => {
   await scriptsReady;
+  if (!scene) return sayNoGpu();
   try {
     const st = await api('GET', '/api/state');
     HOME = st.home || '';

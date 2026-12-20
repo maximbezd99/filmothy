@@ -207,21 +207,11 @@ input { font: inherit; color: inherit; }
 #viewport.panning { cursor: grabbing; }
 #viewport.space { cursor: grab; }
 #viewport.space .item { cursor: grab; }
-#grid { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; --inv: 1; }
-/* While the board moves, the graphics card draws it (see scene.js), except what's in use. */
-#board-gl { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
-#world.asleep { visibility: hidden; }
-/* With nothing in use the browser skips it as a whole, instead of restyling every part of every item. */
-@supports (content-visibility: hidden) {
-  #world.asleep:not(.partly) { visibility: visible; content-visibility: hidden; }
-}
-#world.covered .item.image img { transition: none; }   /* (no fading in: it's been there all along) */
-#world.asleep > .stays { visibility: visible; }
-#world.asleep > :not(.item) { visibility: visible; }
-/* While panning/zooming, move the board as one ready-drawn layer (see `slides` in app.js). */
-#world.moving { will-change: transform; }
-@media (pointer: coarse) { #world { will-change: transform; } }
+/* Draws everything on the board (see scene.js). Elements are only there for what's in
+   use; those with class `card` leave what the item looks like to it. */
+#board-gl { position: absolute; left: 0; top: 0; pointer-events: none; }
+.item.card > img, .item.card > .text, .item.card > .caption { opacity: 0 !important; }
 
 /* Layers of their own, always: else Safari makes and drops them as something under
    them fades in (tags, a video's controls), and they flicker. */
@@ -286,21 +276,12 @@ input { font: inherit; color: inherit; }
 
 .item { position: absolute; cursor: grab; user-select: none; -webkit-user-select: none; }
 .item:active { cursor: grabbing; }
-/* Selection outline. Only the selected item has one: anything that depends on
-   --inv is restyled on every zoom step, so keep that to as few elements as possible. */
-.item.selected::after {
-  content: ""; position: absolute; inset: calc(-5px * var(--inv));
-  border: calc(1.5px * var(--inv)) solid var(--accent);
-  border-radius: calc(4px * var(--inv));
-  pointer-events: none;
-}
-
 .item.image img {
   display: block; width: 100%; height: auto;
   border-radius: 3px;
   pointer-events: none;
   box-shadow: var(--shadow-sm);
-  opacity: 0; transition: opacity .3s ease;
+  opacity: 0;
 }
 .item.image img.loaded { opacity: 1; }
 .item .caption {
@@ -665,6 +646,10 @@ body.locked .pg-act,
 body.locked .pg-foot,
 body.locked .gd-regen { display: none !important; }
 body.locked .item { cursor: inherit; }
+
+.no-gpu { max-width: 520px; margin: 18vh auto 0; padding: 0 24px; }
+.no-gpu h1 { font-size: 22px; }
+.no-gpu p { color: var(--ink-2); overflow-wrap: anywhere; }
 body.locked #empty-hint .keys { display: none; }
 
 /* Touch screens: frosted-glass blur behind floating bars is costly on phones
@@ -692,9 +677,6 @@ body.locked #empty-hint .keys { display: none; }
   body:not(.locked) .dock ~ .zoom { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 64px); }
   body:not(.locked) #toast { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 122px); }
 }
-
-/* Touch screens: the board stays on its own GPU layer, so scrolling only moves
-   that layer (no redraw of the pictures on every frame or gesture start). */
 
 /* Touch screens: no soft shadow under each picture: redrawing dozens of blurred
    shadows is a big part of what makes a phone stutter while the board moves. */

@@ -1,71 +1,42 @@
-// The board while it moves, drawn by the graphics card.
+// The board: everything on it is drawn by the graphics card, all the time.
 //
-// Going through hundreds of elements with all their text for every frame is too
-// much for a browser. So each item is drawn once into a picture ("card") that's
-// kept on the graphics card; while the view changes, only the places of the cards
-// do, and the elements are hidden. Once it stops they're back, the same as before:
-// everything that can be done with an item still happens on its element.
+// Each item is drawn once into a picture ("card", see cards.js) that's kept on the
+// graphics card; a frame only says where the cards go (render.js). So moving the board
+// costs the same however much there is on it, and nothing happens when it stops.
 //
-// The dots and the zones' frames are always drawn here. Without WebGL 2 nothing
-// of this is used, and the board is drawn by its elements alone (see app.js).
+// Page elements are only there for what needs one: the item that's pointed at or
+// selected (its buttons and tags; what it looks like is still its card), text being
+// edited, a video that's used, and what can't be a card (see `needs`). Which those are
+// is decided by draw() in app.js.
 
-const scene = (() => {
-  const canvas = $('#board-gl');
-  const gl = !new URLSearchParams(location.search).has('noscene') && canvas.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' });
-  if (!gl) { canvas.remove(); return null; }
-  $('#grid').hidden = true;
-
+const sceneReady = (async () => {
   const SMALL = 0.25;             // pixels per board unit of the copy every item on the page has
-  const ROOM = coarse ? 60e6 : 220e6;   // bytes for the sharper copies (phones have less)
-  const PAD = 10;                 // room around an item for its shadow
+  // Phones have little memory, and the browser closes a page that takes too much of it,
+  // also if only for a moment. So there, few cards are made at a time.
+  const { ROOM, PICTURES, NEAR, AT_ONCE, WAITING } = coarse
+    ? { ROOM: 50e6, PICTURES: 20e6, NEAR: .8, AT_ONCE: 3, WAITING: 4 }
+    : { ROOM: 220e6, PICTURES: 150e6, NEAR: 1.6, AT_ONCE: 12, WAITING: 80 };
+    // bytes of the sharp copies, bytes of unpacked pictures, how far around the middle
+    // of the screen (in screens) cards are sharp, how many are made and waiting at once
+  let canvas = $('#board-gl');
+  let gpu = null, lost = false, losses = 0;
   let dpr = 1, W = 0, H = 0;      // of the canvas; W and H in screen pixels
-  let awake = true;               // the elements are shown (the board is still)
-  let lost = false;
 
-  // ---------- drawing ----------
-
-  const program = (vs, fs) => {
-    const p = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-      const s = gl.createShader(type);
-      gl.shaderSource(s, '#version 300 es\nprecision highp float;\n' + src);
-      gl.compileShader(s);
-      gl.attachShader(p, s);
-    }
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p) || 'shader');
-    const u = {};
-    for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); }
-    return { p, u };
-  };
-  // A rectangle `box` (x, y, w, h in canvas pixels, from the top left).
-  const CORNERS = `uniform vec4 box; uniform vec2 size; out vec2 at;
-    void main() { vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1); at = c; vec2 p = (box.xy + c * box.zw) / size * 2. - 1.; gl_Position = vec4(p.x, -p.y, 0, 1); }`;
-  let cardP, dotP, zoneP;
-  function setUp() {
-    cardP = program(CORNERS, `uniform sampler2D tex; uniform vec2 look; in vec2 at; out vec4 o;
-      void main() { vec4 c = texture(tex, at); o = vec4(mix(c.rgb, vec3(dot(c.rgb, vec3(.2126, .7152, .0722))), look.y), c.a) * look.x; }`);
-    // Every other dot fades out as the view is zoomed out (`dot.z`), so that the density stays even.
-    dotP = program(CORNERS, `uniform vec2 size_; uniform vec3 bg, ink; uniform vec2 from; uniform vec3 dots; in vec2 at; out vec4 o;
-      void main() {
-        vec2 q = (at * size_ - from) / dots.x, n = floor(q + .5), odd = mod(n, 2.);
-        float d = length(q - n) * dots.x, a = clamp(dots.y - d + .5, 0., 1.) * (odd.x + odd.y > .5 ? dots.z : 1.);
-        o = vec4(mix(bg, ink, a), 1);
-      }`);
-    zoneP = program(CORNERS, `uniform vec4 box_; uniform vec3 ink; uniform vec4 how; uniform vec2 from; in vec2 at; out vec4 o;
-      void main() {   // how: line's opacity, fill's opacity, width, dash (0: none)
-        vec2 p = at * box_.zw, h = box_.zw / 2.; float r = how.w > 0. ? 0. : min(how.z * 4., min(h.x, h.y));
-        vec2 q = abs(p - h) - h + r; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r;
-        float line = clamp(d + how.z + .5, 0., 1.) * clamp(.5 - d, 0., 1.), fill = clamp(.5 - d, 0., 1.);
-        if (how.w > 0.) { float along = min(p.x, box_.z - p.x) < min(p.y, box_.w - p.y) ? p.y : p.x; line *= step(fract(along / (how.w * 1.8)), .5556); }
-        float a = max(line * how.x, fill * how.y); o = vec4(ink * a, a);
-      }`);
-    gl.bindVertexArray(gl.createVertexArray());
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  // The graphics card was taken away (it was reset, or the browser needed it): start anew.
+  async function onLost() {
+    lost = true;
+    cards.clear(); labels.clear(); asked.clear(); arrived.length = 0;
+    bytes = 0;
+    await new Promise((ok) => setTimeout(ok, Math.min(5000, 200 * 2 ** losses++)));
+    const fresh = canvas.cloneNode();
+    canvas.replaceWith(fresh);
+    canvas = fresh;
+    gpu = await boardRenderer(canvas, onLost).catch(() => null);
+    if (!gpu) return onLost();
+    lost = false;
+    W = 0;
+    changed();
   }
-  setUp();
 
   const rgb = (() => {   // '#rrggbb' -> [r, g, b], 0..1
     const known = new Map();
@@ -75,102 +46,123 @@ const scene = (() => {
       return v;
     };
   })();
+  const mix = (a, b, k) => { const p = rgb(a), q = rgb(b); return p.map((v, i) => v * k + q[i] * (1 - k)); };
 
-  let theme = {};
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  let theme = {}, empty = [.5, .5, .5];
   function readTheme() {
     const css = getComputedStyle(document.documentElement), v = (n) => css.getPropertyValue(n).trim();
-    theme = { bg: v('--bg'), dot: v('--dot'), ink: v('--ink'), ink2: v('--ink-2'), dark: matchMedia('(prefers-color-scheme: dark)').matches, font: getComputedStyle(document.body).fontFamily };
+    theme = { bg: v('--bg'), dot: v('--dot'), ink: v('--ink'), ink2: v('--ink-2'), surface: v('--surface'), accent: v('--accent'), dark: dark.matches, font: getComputedStyle(document.body).fontFamily };
+    empty = mix(theme.ink, theme.bg, .07);
   }
   readTheme();
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readTheme(); soon(); requestAnimationFrame(render); });
+  dark.addEventListener('change', () => { readTheme(); changed(); });
+
+  // ---------- drawing ----------
+
+  let frame = 0, due = false, seen = false;   // seen: there's something new to see
+  // Something changed: draw it with the next frame.
+  function dirty() { seen = true; tick(); }
+  function tick() {
+    if (due) return;
+    due = true;
+    requestAnimationFrame(() => {
+      if (!due) return;
+      due = false;
+      if (gpu && !lost && arrived.length) takeArrived();
+      if (viewQueued) return;   // (the board moves: that draws it too)
+      if (seen) render(); else { if (arrived.length) tick(); plan(); }
+    });
+  }
+
+  const drawn = new Set();   // ids of the items drawn as cards the last time
+  let caught = new Set(), caughtInk = '';   // what a zone being drawn or moved catches
+  let lastS = 0, zoomedAt = 0;
 
   function render() {
-    if (lost || !vpRect.width || !vpRect.height) return;
+    due = seen = false;
+    if (!gpu || lost || !board || !vpRect.width || !vpRect.height) return;
     const want = Math.min(window.devicePixelRatio || 1, 2);
     if (want !== dpr || W !== vpRect.width || H !== vpRect.height) {
       dpr = want; W = vpRect.width; H = vpRect.height;
       canvas.width = Math.ceil(W * dpr); canvas.height = Math.ceil(H * dpr);
       canvas.style.width = canvas.width / dpr + 'px'; canvas.style.height = canvas.height / dpr + 'px';
     }
-    const cw = canvas.width, ch = canvas.height;
-    gl.viewport(0, 0, cw, ch);
-    // the dots
-    let L = GRID * view.s;
-    while (L < 16) L *= 2;
-    while (L >= 32) L /= 2;
-    const mod = (a, n) => ((a % n) + n) % n;
-    gl.disable(gl.BLEND);
-    gl.useProgram(dotP.p);
-    gl.uniform2f(dotP.u.size, cw, ch);
-    gl.uniform2f(dotP.u.size_, cw, ch);
-    gl.uniform4f(dotP.u.box, 0, 0, cw, ch);
-    gl.uniform3fv(dotP.u.bg, rgb(theme.bg));
-    gl.uniform3fv(dotP.u.ink, rgb(theme.dot));
-    gl.uniform2f(dotP.u.from, (mod(view.x, 2 * L) - 2 * L) * dpr, (mod(view.y, 2 * L) - 2 * L) * dpr);
-    gl.uniform3f(dotP.u.dots, L * dpr, 1.1 * dpr, (L - 16) / 16);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    gl.enable(gl.BLEND);
-    // the zones' frames
-    gl.useProgram(zoneP.p);
-    gl.uniform2f(zoneP.u.size, cw, ch);
+    if (view.s !== lastS) { lastS = view.s; zoomedAt = performance.now(); }
+    takeArrived();
+    const s = view.s, k = s * dpr, at = placed(), vx = Math.round(at.x * dpr), vy = Math.round(at.y * dpr);
+    const list = [];
+
+    // the zones' frames, and their names above them
     for (const n of zoneLayer.children) {
       const b = n._box;
       if (!b) continue;
-      const x = (b.x * view.s + view.x) * dpr, y = (b.y * view.s + view.y) * dpr, w = b.w * view.s * dpr, h = b.h * view.s * dpr;
-      if (x > cw || y > ch || x + w < 0 || y + h < 0) continue;
+      const x = b.x * k + vx, y = b.y * k + vy, w = b.w * k, h = b.h * k;
+      if (x > canvas.width || y > canvas.height || x + w < 0 || y + h < 0) continue;
       const skip = n.classList.contains('skip');
-      gl.uniform4f(zoneP.u.box, x, y, w, h);
-      gl.uniform4f(zoneP.u.box_, x, y, w, h);
-      gl.uniform3fv(zoneP.u.ink, rgb(n._color || '#888888'));
-      gl.uniform4f(zoneP.u.how, n.classList.contains('selected') ? 1 : .55, skip ? 0 : .05, 1.5 * dpr, skip ? 5 * dpr : 0);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      list.push({ x, y, w, h, ink: rgb(n._color || '#888888'), line: n.classList.contains('selected') ? 1 : .55, fill: skip ? 0 : .05, width: 1.5 * dpr, dash: skip ? 5 * dpr : 0, radius: skip ? 0 : 6 * dpr });
     }
-    if (!awake || covering) drawCards(cw, ch); else drawn.clear();
-  }
+    for (const n of zoneLayer.children) {
+      const t = n._box && label(n, n._box.w * s);
+      if (t) list.push({ tex: t.tex, x: Math.round(n._box.x * k + vx), y: Math.round(n._box.y * k + vy - 31 * dpr), w: t.w, h: t.h, alpha: 1, gray: 0 });
+    }
 
-  function drawCards(cw, ch) {
-    gl.useProgram(cardP.p);
-    gl.uniform2f(cardP.u.size, cw, ch);
-    const at = placed(), vx = Math.round(at.x * dpr), vy = Math.round(at.y * dpr);
+    // the items
     drawn.clear();
-    const k = view.s * dpr, x0 = -view.x / view.s, y0 = -view.y / view.s, x1 = x0 + W / view.s, y1 = y0 + H / view.s;
-    const missing = [];
+    const x0 = -view.x / s - CARD_PAD, y0 = -view.y / s - CARD_PAD, x1 = x0 + W / s + 2 * CARD_PAD, y1 = y0 + H / s + 2 * CARD_PAD;
+    const marks = [];
+    let late = false;
     for (const it of sorted()) {
       const b = boxes.get(it.id);
-      if (!b || b.x0 > x1 + PAD || b.x1 < x0 - PAD || b.y0 > y1 + PAD || b.y1 < y0 - PAD || (awake ? ready(it) : shown.has(it.id))) continue;
+      if (!b) continue;
+      const h = b.y1 - b.y0;
+      if (it.x > x1 || it.x + it.w < x0 || it.y > y1 || it.y + h < y0) continue;
+      if (caught.has(it.id)) marks.push(around(it, h, 4, 2, 5, rgb(caughtInk || theme.accent), .75));
+      if (it.id === selectedId) marks.push(around(it, h, 5, 1.5, 4, rgb(theme.accent), 1));
+      const node = nodes.get(it.id);
+      if (node?._real) { if (ready(node, it)) continue; late = true; }
       const c = cards.get(it.id), t = c && (c.big && (c.big.k < k * 2.5 || !c.small) ? c.big : c.small || c.big);
-      if (!t) { missing.push(it); continue; }
+      if (!t) {   // not there yet: where it will be
+        if (it.kind !== 'text') list.push({ x: it.x * k + vx, y: it.y * k + vy, w: it.w * k, h: pictureHeight(it) * k, ink: empty, line: 0, fill: 1, width: 0, dash: 0, radius: 3 * k });
+        continue;
+      }
       t.used = frame;
-      gl.bindTexture(gl.TEXTURE_2D, t.tex);
       drawn.add(it.id);
+      const off = isDisabled(it), q = { tex: t.tex, alpha: off ? (it.id === selectedId ? .62 : .5) : 1, gray: off ? .85 : 0, small: t.k > k * 1.3 };
       // Made for just this size: pixel on pixel, so it's as sharp as the page's own.
-      if (t.k === k) gl.uniform4f(cardP.u.box, Math.floor((it.x - PAD) * k) + vx, Math.floor((it.y - PAD) * k) + vy, t.w, t.h);
-      else gl.uniform4f(cardP.u.box, ((it.x - PAD - t.px / t.k) * view.s + view.x) * dpr, ((it.y - PAD - t.py / t.k) * view.s + view.y) * dpr, t.w / t.k * k, t.h / t.k * k);
-      gl.uniform2f(cardP.u.look, isDisabled(it) ? .5 : 1, isDisabled(it) ? .85 : 0);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (t.k === k) Object.assign(q, { x: Math.floor((it.x - CARD_PAD) * k) + vx, y: Math.floor((it.y - CARD_PAD) * k) + vy, w: t.w, h: t.h });
+      else Object.assign(q, { x: (it.x - CARD_PAD - t.px / t.k) * k + vx, y: (it.y - CARD_PAD - t.py / t.k) * k + vy, w: t.w / t.k * k, h: t.h / t.k * k });
+      list.push(q);
     }
+    list.push(...marks);
+
+    let L = GRID * s;
+    while (L < 16) L *= 2;
+    while (L >= 32) L /= 2;
+    const mod = (a, n) => ((a % n) + n) % n;
+    gpu.draw({ bg: rgb(theme.bg), ink: rgb(theme.dot), dots: { x: (mod(view.x, 2 * L) - 2 * L) * dpr, y: (mod(view.y, 2 * L) - 2 * L) * dpr, gap: L * dpr, r: 1.1 * dpr, fine: (L - 16) / 16 } }, list);
     frame++;
-    // Not made yet (moved far, or just opened): the ones on screen first.
-    const t0 = performance.now();
-    if (awake) return;
-    for (const it of missing) { make(it, SMALL); if (performance.now() - t0 > 4) break; }
-    if (missing.length) again();
-    else if (view.s === lastS) sharpen();   // (not during a zoom: they'd be the wrong size at once)
-    lastS = view.s;
+    if (late) setTimeout(dirty, 30);   // (an element whose picture isn't there yet)
+    if (arrived.length) tick();
+    plan();
   }
-  const drawn = new Set();   // ids of the items drawn here the last time
-  let lastS = 0, sharpenAt = 0;
-  // Moving on and on: sharper cards for what comes into view, a little at a time.
-  function sharpen() {
-    if (performance.now() - sharpenAt < 30) return;
-    prepare(2);
-    sharpenAt = performance.now();
+
+  // A frame around an item, as wide at any zoom.
+  function around(it, h, gap, width, radius, ink, line) {
+    const k = view.s * dpr, g = gap * dpr, at = placed();
+    return { x: (it.x * view.s + at.x) * dpr - g, y: (it.y * view.s + at.y) * dpr - g, w: it.w * k + 2 * g, h: h * k + 2 * g, ink, line, fill: 0, width: width * dpr, dash: 0, radius: radius * dpr };
   }
-  let frame = 0, asked = false;
-  function again() {
-    if (asked) return;
-    asked = true;
-    requestAnimationFrame(() => { asked = false; if (!awake) render(); });
+
+  // Is an element's own picture on the screen? Until then its card is drawn behind it.
+  const unpacked = new WeakMap();   // img -> the address it's ready with
+  function ready(node, it) {
+    if (it.kind === 'text') return true;
+    if (it.kind === 'video') return !node.querySelector('.vid.waiting');
+    const img = node.querySelector('img'), src = img?.getAttribute('src');
+    if (!src || !img.classList.contains('loaded')) return false;
+    if (unpacked.get(img) === src) return true;
+    if (img.complete) img.decode().catch(() => {}).then(() => { unpacked.set(img, src); });
+    return false;
   }
 
   let order_ = null;   // the items, lowest first
@@ -180,85 +172,36 @@ const scene = (() => {
 
   // ---------- cards ----------
 
-  const cards = new Map();   // item id -> { sig, small, big }: textures
-  let bytes = 0;             // of the big ones
-  const pad2d = document.createElement('canvas');
-  const g = pad2d.getContext('2d');
+  const cards = new Map();    // item id -> { small, big }: { tex, w, h, k, want, px, py, x, y, sig, used }
+  const labels = new Map();   // zone id -> { tex, w, h, key }
+  let bytes = 0;              // of the big ones
+  const failed = new Map();   // signature -> how often: e.g. an SVG, which can't be unpacked
 
   const signature = (it) => [it.w, it.font, it.text, it.caption, it.file, it.url, it.poster, it.iw, it.ih, it.seconds, theme.dark].join('\u0001');
+  const bad = (it) => failed.size > 0 && (failed.get(signature(it)) || 0) >= 3;
 
-  function drop(t, big) {
-    if (!t) return;
-    gl.deleteTexture(t.tex);
-    if (big) bytes -= t.w * t.h * 4;
-  }
+  // Shown by its element: moving pictures, what's on another site, what can't be
+  // unpacked, and videos that don't have a still yet (their element makes one).
+  const needs = (it) => (it.kind === 'image' ? !it.file || /\.gif$/i.test(it.file) || bad(it) : it.kind === 'video' && !it.poster);
+
   function forget(id) {
     const c = cards.get(id);
-    if (c) { drop(c.small); drop(c.big, true); cards.delete(id); }
+    if (!c) return;
+    for (const t of [c.small, c.big]) if (t) gpu.free(t.tex);
+    if (c.big) bytes -= c.big.w * c.big.h * 4;
+    cards.delete(id);
   }
 
-  // Pictures come as they're needed, unpacked outside the page's own thread.
-  const pics = new Map();    // url -> { bmp, used } or { wait }
-  let loading = 0;
-  function picture(url) {
-    const p = pics.get(url);
-    if (p) { p.used = performance.now(); return p.bmp || null; }
-    if (loading >= 6) return null;
-    loading++;
-    const q = { used: performance.now() };
-    pics.set(url, q);
-    const img = new Image();
-    img.src = url;
-    img.decode().then(() => createImageBitmap(img)).then((bmp) => { q.bmp = bmp; }, () => { q.failed = true; }).finally(() => {
-      loading--;
-      soon(0);
-      const old = [...pics].filter(([, v]) => v.bmp).sort((a, b) => a[1].used - b[1].used);
-      for (const [u, v] of old.slice(0, Math.max(0, old.length - 24))) { v.bmp.close(); pics.delete(u); }
-    });
-    return null;
-  }
-
-  // Break text into lines the way the page does (pre-wrap, overflow-wrap: anywhere).
-  function lines(text, width) {
-    const out = [];
-    for (const para of text.split('\n')) {
-      let line = '', w = 0;
-      for (const word of para.match(/\s+|[^\s\-–—]*[\-–—]+|[^\s\-–—]+/g) || []) {
-        const ww = g.measureText(word).width;
-        if (/^\s/.test(word)) { line += word; w += ww; continue; }   // (spaces hang over the edge)
-        if (w + ww > width + .01 && line.trim()) { out.push(line); line = ''; w = 0; }
-        if (ww > width) {
-          for (const ch of word) {
-            const cw = g.measureText(ch).width;
-            if (w + cw > width && line) { out.push(line); line = ''; w = 0; }
-            line += ch; w += cw;
-          }
-        } else { line += word; w += ww; }
-      }
-      out.push(line);
-    }
-    return out;
-  }
-
-  // Browsers put lines and the edges of pictures on whole pixels before the zoom
-  // (Safari: on those of the screen).
-  const grain = /Chrome\//.test(navigator.userAgent) ? 1 : Math.max(1, Math.round(window.devicePixelRatio || 1));
-  const snap = (v) => Math.round(v * grain) / grain;
-  const spaced = 'letterSpacing' in g;
-  function setFont(weight, size, spacing) {
-    g.font = `${weight} ${size}px ${theme.font}`;
-    if (spaced) g.letterSpacing = spacing + 'px';
-  }
   // How far down each line of text stands: asked of the page, once for each size, as
   // browsers round this in their own ways.
-  const standing = new Map();   // weight|size -> [first line, second, ...]
-  function baselines(weight, size, lead, count) {
-    const key = weight + '|' + size;
+  const standing = new Map();   // weight|size|lead -> [first line, second, ...]
+  function baselines(weight, size, lead) {
+    const key = [weight, size, lead, theme.font].join('|');
     let v = standing.get(key);
-    if (!v || v.length < count) {
-      const box = el('div'), n = Math.max(16, count * 2);
+    if (!v) {
+      const box = el('div');
       box.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;white-space:pre;font:${weight} ${size}px/${lead / size} ${theme.font}`;
-      const marks = Array.from({ length: n }, (_, i) => {
+      const marks = Array.from({ length: 40 }, (_, i) => {
         const mark = el('span');
         mark.style.cssText = 'display:inline-block;width:0;height:0';
         box.append((i ? '\n' : '') + 'x', mark);
@@ -272,221 +215,194 @@ const scene = (() => {
     }
     return v;
   }
-  function write(text, x, y, width, size, lead, weight, color, spacing, top) {
-    setFont(weight, size, spacing);
-    g.fillStyle = color;
-    const list = lines(text, width);
-    const down = baselines(weight, size, lead, list.length);
-    list.forEach((l, i) => g.fillText(l, x, snap(top + y + down[i]) - top));
-    if (spaced) g.letterSpacing = '0px';
-    return list.length;
-  }
 
-  // Its height, from its own lines: the page may not have drawn it yet.
-  function heightOfCard(it) {
-    if (it.kind === 'text') {
-      const f = it.font || 28;
-      setFont(450, f, -.02 * f);
-      return lines(it.text || '', it.w).length * f * 1.2 + 4;
-    }
-    if (!it.caption) return pictureHeight(it);
-    setFont(400, 13, 0);
-    return pictureHeight(it) + 10 + lines(it.caption, it.w - 4).length * 18.85;
-  }
-
-  // Draw an item at `k` pixels per board unit. False if its picture isn't there yet.
-  // `big`: the sharp one for the present zoom (which may be as small as the small one).
-  function make(it, k, big, want = k) {
-    const sig = signature(it);
-    let c = cards.get(it.id);
-    if (c && c.sig !== sig) { forget(it.id); c = null; }
-    let src = null;
-    if (it.kind !== 'text') {
+  const GRAIN = /Chrome\//.test(navigator.userAgent) ? 1 : Math.max(1, Math.round(window.devicePixelRatio || 1));
+  function jobFor(it, k, big) {
+    const font = it.font || 28, text = it.kind === 'text';
+    const j = { kind: it.kind, x: it.x, y: it.y, w: it.w, k, big, grain: GRAIN, theme, flat: coarse, text: (text ? it.text : it.caption) || '', font, h: text ? 0 : pictureHeight(it) };
+    j.down = text ? baselines(450, font, font * 1.2) : j.text ? baselines(400, 13, 18.85) : null;
+    if (it.kind === 'video') { j.inv = 1 / view.s; j.time = it.seconds ? clockTime(it.seconds) : ''; }
+    const base = it.kind === 'video' ? it.poster && fileUrl(it.poster) : !text && fileUrl(it.file);
+    if (base) {
       const need = it.w * k, w = need <= 480 ? 480 : need <= 960 ? 960 : it.kind === 'video' ? 960 : 1920;
-      const base = it.kind === 'video' ? it.poster && fileUrl(it.poster) : it.url && !it.file ? null : fileUrl(it.file);
-      if (it.kind === 'image' && !base) { const el = nodes.get(it.id)?.querySelector('img'); src = el?.complete && el.naturalWidth ? el : null; }
-      else if (base) { src = picture(it.kind === 'image' && (!it.iw || w >= it.iw) ? base : base + '?w=' + w); if (!src && !pics.get(base + '?w=' + w)?.failed && !pics.get(base)?.failed) return false; }
+      j.url = it.kind === 'image' && (!it.iw || w >= it.iw) ? base : base + '?w=' + w;
+      if (j.url !== base) j.url2 = base;
     }
-    // Its place between two pixels is the one it has on the screen.
-    const part = (v) => (big ? v * k - Math.floor(v * k) : 0), ox = part(it.x - PAD), oy = part(it.y - PAD);
-    const max = 4096, tw = Math.ceil((it.w + 2 * PAD) * k + ox), th = Math.ceil((heightOfCard(it) + 2 * PAD) * k + oy);
-    if (tw > max || th > max) { if (!big) return false; return make(it, k / 2, big, want); }
-    if (pad2d.width !== tw) pad2d.width = tw;
-    if (pad2d.height !== th) pad2d.height = th;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, tw, th);
-    g.setTransform(k, 0, 0, k, PAD * k + ox, PAD * k + oy);
-    if (it.kind === 'text') {
-      const f = it.font || 28;
-      write(it.text || '', 0, 2, it.w, f, f * 1.2, 450, theme.ink, -.02 * f, it.y);
-    } else {
-      const h = pictureHeight(it);
-      const ax = snap(it.x) - it.x, ay = snap(it.y) - it.y, aw = snap(it.x + it.w) - snap(it.x), ah = snap(it.y + h) - snap(it.y);
-      const shape = () => { g.beginPath(); g.roundRect(ax, ay, aw, ah, 3); };
-      g.fillStyle = it.kind === 'video' ? '#111111' : theme.bg;
-      for (const [y, blur, a] of theme.dark ? [[1, 2, .3], [2, 8, .2]] : [[1, 2, .06], [2, 8, .05]]) {
-        g.shadowColor = theme.dark ? `rgba(0,0,0,${a})` : `rgba(40,35,25,${a})`;
-        g.shadowOffsetY = y * k; g.shadowBlur = blur * k;
-        shape(); g.fill();
-      }
-      g.shadowColor = 'transparent';
-      g.save();
-      shape(); g.clip();
-      g.imageSmoothingQuality = 'high';
-      if (src) {
-        const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height, z = Math.max(aw / sw, ah / sh);
-        g.drawImage(src, ax + (aw - sw * z) / 2, ay + (ah - sh * z) / 2, sw * z, sh * z);
-      }
-      if (it.kind === 'video') {
-        const u = Math.min(1 / view.s, it.w / 170);
-        g.fillStyle = 'rgba(150,150,150,.55)';
-        g.fillRect(0, h - 3 * u, it.w, 3 * u);
-        g.fillStyle = 'rgba(0,0,0,.5)';
-        g.beginPath(); g.arc(it.w / 2, h / 2, 26, 0, 7); g.fill();
-        if (it.seconds) {
-          const s = clockTime(it.seconds);
-          g.font = `400 11.5px ${theme.font}`;
-          const w = g.measureText(s).width + 14;
-          g.beginPath(); g.roundRect(it.w - 8 - w, 8, w, 21.25, 10.6); g.fill();
-          g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(s, it.w - 1 - w, 19.1); g.textBaseline = 'alphabetic';
-        }
-        g.translate(it.w / 2 - 11, h / 2 - 11); g.scale(22 / 24, 22 / 24);
-        g.fillStyle = g.strokeStyle = '#fff'; g.lineWidth = 1.6; g.lineJoin = g.lineCap = 'round';
-        const p = playPath(); g.fill(p); g.stroke(p);
-      }
-      g.restore();
-      if (it.caption) write(it.caption, 2, h + 10, it.w - 4, 13, 18.85, 400, theme.ink2, 0, it.y);
-    }
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pad2d);
-    if (!big) gl.generateMipmap(gl.TEXTURE_2D);   // (the sharp ones are never shown much smaller)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, big ? gl.LINEAR : gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    const t = { tex, w: tw, h: th, k, want, px: ox, py: oy, x: it.x, y: it.y, used: frame };
-    c = cards.get(it.id) || { sig, small: null, big: null };
-    c.sig = sig;
-    if (big) { drop(c.big, true); c.big = t; bytes += tw * th * 4; } else { drop(c.small); c.small = t; }
-    cards.set(it.id, c);
-    return true;
-  }
-  let play_ = null;
-  const playPath = () => play_ ||= new Path2D(/ d="([^"]+)"/.exec(ICONS.play)?.[1] || 'M8 5l11 7-11 7z');
-
-  // ---------- getting them ready, in spare moments ----------
-
-  let timer = 0;
-  function soon(ms = 250) {
-    if (timer && ms) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => { timer = 0; if (awake) prepare(); }, ms || 8);
+    return j;
   }
 
-  function prepare(limit = 8) {
-    if (lost || !board || !W || document.hidden) return;
+  // ---------- having them made ----------
+
+  let count = 0;
+  const asked = new Map();    // number -> { id, big, sig, want, x, y } or { label, key }: being made
+  const underway = new Set(); // "id|big" of those
+  const arrived = [];         // made, not on the graphics card yet
+  const page = cardMaker((r, pad) => {   // (made by the page itself: put there at once)
+    if (!lost) take(r, pad);
+    tick();
+  }, PICTURES);
+  let worker = null;
+  let atOnce = 2;             // (by the page itself: fewer)
+
+  // The worker, if it writes with the same letters as the page.
+  await new Promise((ok) => {
+    let w;
+    const done = (good) => {
+      if (good) { worker = w; atOnce = AT_ONCE; w.onmessage = ({ data }) => { arrived.push(data); refill(); tick(); }; w.onerror = () => {}; }
+      else w?.terminate();
+      ok();
+    };
+    try {
+      w = new Worker('/cards.js');
+      const here = page.probe(theme.font);
+      w.onerror = () => done(false);
+      w.onmessage = ({ data }) => done(Math.abs(data.probe - here) < here * .001);
+      w.postMessage({ probe: theme.font, room: PICTURES });
+      setTimeout(() => { if (!worker) done(false); }, 3000);
+    } catch { done(false); }
+  });
+
+  function ask(job, info) {
+    job.n = ++count;
+    asked.set(job.n, info);
+    underway.add(info.key);
+    if (worker) worker.postMessage(job); else page.make(job);
+  }
+
+  // Put cards that were made on the graphics card: a few per frame.
+  function takeArrived() {
     const t0 = performance.now();
-    const px = W / view.s, py = H / view.s, x0 = -view.x / view.s, y0 = -view.y / view.s;
-    const cx = x0 + px / 2, cy = y0 + py / 2, k = view.s * dpr;
-    const todo = [];
+    while (arrived.length) {
+      const r = arrived.shift();
+      take(r, r.bmp);
+      r.bmp?.close();
+      if (performance.now() - t0 > 3) break;
+    }
+  }
+
+  function take(r, source) {
+    const a = asked.get(r.n);
+    asked.delete(r.n);
+    if (!a) return;
+    underway.delete(a.key);
+    if (a.label) {
+      if (r.failed || !zoneNodes.has(a.label)) return;
+      const old = labels.get(a.label);
+      if (old) gpu.free(old.tex);
+      labels.set(a.label, { tex: gpu.upload(source, r.w, r.h), w: r.w, h: r.h, look: a.look });
+      seen = true;
+      return;
+    }
+    const it = items.get(a.id);
+    if (!it) return;
+    if (r.failed) {
+      failed.set(a.sig, (failed.get(a.sig) || 0) + 1);
+      if (bad(it)) draw(true);
+      return;
+    }
+    const t = { tex: gpu.upload(source, r.w, r.h), w: r.w, h: r.h, k: r.k, want: a.want, px: r.px, py: r.py, x: a.x, y: a.y, sig: a.sig, used: frame };
+    const c = cards.get(a.id) || { small: null, big: null }, old = a.big ? c.big : c.small;
+    if (old) { gpu.free(old.tex); if (a.big) bytes -= old.w * old.h * 4; }
+    if (a.big) { c.big = t; bytes += t.w * t.h * 4; } else c.small = t;
+    cards.set(a.id, c);
+    const b = boxes.get(a.id), x = -view.x / view.s, y = -view.y / view.s;
+    if (b && b.x1 > x && b.y1 > y && b.x0 < x + W / view.s && b.y0 < y + H / view.s) seen = true;
+    // Its height is known now: it was a guess, if it was never an element.
+    if (a.sig === signature(it)) {
+      const m = measured.get(it.id);
+      if (!m || m.w !== it.w || m.font !== it.font || m.text !== words(it) || Math.abs(m.h - r.height) > .6) {
+        measured.set(it.id, { h: r.height, w: it.w, font: it.font, text: words(it) });
+        place(it);
+      }
+      if (a.big && nodes.get(it.id)?._leaving) queueDraw();
+    }
+  }
+
+  // A zone's name, as wide as fits on its zone.
+  function label(n, width) {
+    const id = n.dataset.zone, t = labels.get(id), tag = n._tag;
+    if (!tag?.name) return null;
+    const skip = tag.skip ? 20 : 0;
+    if (tag.wide === undefined) { label.g ||= document.createElement('canvas').getContext('2d'); label.g.font = `600 12.5px ${theme.font}`; tag.wide = Math.ceil(label.g.measureText(tag.name).width) + 23 + skip; }
+    const max = Math.round(Math.min(tag.wide, Math.max(90, width)));
+    const fill = `rgb(${mix(n._color, theme.surface, .2).map((v) => Math.round(v * 255))})`;
+    const look = [tag.name, skip, max, fill, n._ink, dpr].join('|');
+    if (t?.look !== look && !underway.has('zone|' + id)) {
+      ask({ label: true, text: tag.name, skip: skip ? [...ICONS.eyeOff.matchAll(/ d="([^"]+)"/g)].map((m) => m[1]) : null, max, k: dpr, fill, ink: n._ink, theme, down: baselines(600, 12.5, 16.25)[0] + 4.875 }, { label: id, look, key: 'zone|' + id });
+    }
+    return t;
+  }
+
+  // Which cards are missing, the ones on screen first.
+  let todo = [], planned = '', stale = true, timer = 0;
+  function plan() {
+    if (!board || lost || !W) return;
+    const zooming = performance.now() - zoomedAt < 160 || drag?.type === 'pinch';
+    const key = [view.s, Math.round(view.x / 100), Math.round(view.y / 100), dpr, zooming].join();
+    if (stale || key !== planned) {
+      const all = stale;
+      stale = false;
+      planned = key;
+      look(all, zooming);
+    }
+    refill();
+    if (!todo.length && again && !asked.size) { again = false; stale = true; tick(); }
+    if (zooming && !timer) timer = setTimeout(() => { timer = 0; tick(); }, 170);
+  }
+  function refill() {
+    while (todo.length && asked.size - arrived.length < atOnce && arrived.length < WAITING) {
+      const [, it, k, big] = todo.pop(), key = it.id + '|' + big;
+      if (items.get(it.id) !== it || underway.has(key)) { if (underway.has(key)) again = true; continue; }
+      ask(jobFor(it, k, big), { id: it.id, big, sig: signature(it), want: k, x: it.x, y: it.y, key });
+    }
+  }
+  let again = false;   // one was asked for while an older one of it was being made
+
+  let lacking = true;  // some items don't have their small card yet
+  function look(all, zooming) {
+    const px = W / view.s, py = H / view.s, cx = -view.x / view.s + px / 2, cy = -view.y / view.s + py / 2, k = view.s * dpr;
+    const full = bytes > ROOM * .85;
+    todo = [];
+    if (all) { for (const id of cards.keys()) if (!items.has(id)) forget(id); lacking = true; }
+    let some = false;
     for (const it of items.values()) {
       const b = boxes.get(it.id);
-      if (!b) continue;
-      const c = cards.get(it.id), dx = Math.max(b.x0 - cx, cx - b.x1, 0) / px, dy = Math.max(b.y0 - cy, cy - b.y1, 0) / py, far = Math.max(dx, dy);
-      const fresh = c && c.sig === signature(it);
-      if (c && !fresh) forget(it.id);
-      if (!fresh || !c.small) todo.push([far, it, SMALL, false]);
-      if (far < 1.6 && !(fresh && c.big?.want === k && c.big.x === it.x && c.big.y === it.y)) todo.push([far + 1, it, k, true]);
+      if (!b || needs(it)) continue;
+      const c = cards.get(it.id);
+      const far = Math.max((b.x0 - cx) / px, (cx - b.x1) / px, (b.y0 - cy) / py, (cy - b.y1) / py, 0);
+      const near = far < (full ? .55 : NEAR);
+      if (!all && !near && !(lacking && !c?.small)) continue;
+      const sig = signature(it);
+      if (c?.small?.sig !== sig) { some = true; todo.push([far + (c?.big?.sig === sig ? 2 : .4), it, SMALL, false]); }
+      if (!near) continue;
+      const t = c?.big, fits = t && t.sig === sig && t.x === it.x && t.y === it.y;
+      // During a zoom only what would look really coarse (on phones nothing): it will be another size at once.
+      if (zooming ? !coarse && far < .5 && !(t && t.sig === sig && t.k > k * .55) && !(SMALL > k * .55) : !(fits && t.want === k)) todo.push([far, it, k, true]);
     }
-    for (const id of cards.keys()) if (!items.has(id)) forget(id);
-    todo.sort((a, b) => a[0] - b[0]);
-    let left = false;
-    for (const [, it, size, big] of todo) {
-      if (performance.now() - t0 > limit) { left = true; break; }
-      if (!make(it, size, big)) left ||= loading < 6;
-    }
-    // Too much: the sharp ones that weren't seen for longest go.
-    if (bytes > ROOM) {
-      const old = [...cards.values()].filter((c) => c.big).sort((a, b) => a.big.used - b.big.used);
-      for (const c of old) { if (bytes < ROOM * .8) break; drop(c.big, true); c.big = null; }
-    }
-    if (left && awake) soon(16);
-  }
-
-  // ---------- asleep and awake ----------
-
-  const shown = new Set();   // items whose elements stay: selected, playing, being edited
-  function sleep() {
-    order_ = null;
-    shown.clear();
-    for (const id of keptDrawn()) shown.add(id);
-    for (const n of world.querySelectorAll('.vid.started, .vid.playing')) shown.add(n.closest('.item').dataset.id);
-    for (const id of shown) nodes.get(id)?.classList.add('stays');
-    awake = false;
-    covering = 0;
-    world.classList.remove('covered');
-    world.classList.toggle('partly', shown.size > 0 || world.contains(document.activeElement) || !!world.querySelector(':scope > :not(.item)'));
-    world.classList.add('asleep');
-  }
-  let woke = 0;
-  function wake() {
-    awake = true;
-    woke = performance.now();
-    world.classList.remove('asleep');
-    for (const id of shown) nodes.get(id)?.classList.remove('stays');
-    soon(60);
-    covering = performance.now();
-    world.classList.add('covered');
-    cover();
-  }
-
-  // Back to the elements. The card of each item is drawn until its element is there
-  // with its picture, and not after: both at once would make text look bolder.
-  let covering = 0, coverAsked = false;
-  const unpacked = new WeakMap();   // img -> the address it's ready with
-  function ready(it) {
-    const node = nodes.get(it.id);
-    if (!node) return false;
-    if (it.kind === 'text') return true;
-    if (it.kind === 'video') return !node.querySelector('.vid.waiting');
-    const img = node.querySelector('img'), src = img?.getAttribute('src');
-    if (!src) return !!img?.classList.contains('loaded');
-    if (unpacked.get(img) === src) return true;
-    if (img.complete) img.decode().catch(() => {}).then(() => { unpacked.set(img, src); });
-    return false;
-  }
-  function cover() {
-    if (!awake || !covering) return;
-    render();
-    const done = !toDraw.length && !drawn.size;
-    if (done || performance.now() - covering > 4000) {
-      covering = 0;
-      world.classList.remove('covered');
-      render();
-    } else if (!coverAsked) {
-      coverAsked = true;
-      requestAnimationFrame(() => { coverAsked = false; cover(); });
+    if (lacking && !some) lacking = false;
+    todo.sort((a, b) => b[0] - a[0]);   // (taken from the end)
+    if (bytes > ROOM) {   // too much: the sharp ones that weren't seen for longest go
+      const old = [...cards.values()].filter((c) => c.big && c.small && c.big.used < frame - 1).sort((a, b) => a.big.used - b.big.used);
+      for (const c of old) { if (bytes < ROOM * .8) break; gpu.free(c.big.tex); bytes -= c.big.w * c.big.h * 4; c.big = null; }
     }
   }
 
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; if (!awake) wake(); cards.clear(); bytes = 0; });
-  canvas.addEventListener('webglcontextrestored', () => { lost = false; setUp(); render(); soon(); });
-  hooks.itemRender.push(() => { order_ = null; soon(); });
-  hooks.pageShown.push(() => { order_ = null; soon(50); });
-  hooks.boardShown.push(() => { order_ = null; soon(50); });
+  // Items were added, changed, raised or removed.
+  function changed() { order_ = null; stale = true; dirty(); }
+  for (const h of [hooks.itemRender, hooks.pageShown, hooks.boardShown]) h.push(changed);
 
-  return {
-    render,
-    // The view changed: called for every step of a movement.
-    // True if it's drawn here now, and the page needn't be.
-    moved() { if (awake && !lost && drag?.type !== 'move' && drag?.type !== 'resize') sleep(); render(); return !awake; },
-    covers: () => !lost && cards.size >= items.size * .9 && covering > 0 && performance.now() - woke < 300,
-    stopped() { if (!awake) wake(); },
-    cover,   // (elements were added)
-    drawn,
-    // Pressed while it's hidden: the elements are needed now.
-    hurry() { if (awake) return false; wake(); woke = 0; return true; },
-    stats: () => ({ cards: cards.size, big: [...cards.values()].filter((c) => c.big).length, mb: Math.round(bytes / 1e6), awake, pics: pics.size, loading }),
-    heightOfCard,
+  gpu = await boardRenderer(canvas, onLost).catch(() => null);
+  if (!gpu) return;
+
+  scene = {
+    render, dirty, changed, needs, drawn,
+    has: (id) => cards.has(id),
+    // Its sharp card looks as it does now: the element can go.
+    fresh(it) { const t = cards.get(it.id)?.big; return !!t && t.want === view.s * dpr && t.sig === signature(it); },
+    // What a zone catches, outlined.
+    caught(ids, ink) { caught = ids; caughtInk = /^#\w{6}$/.test(ink || '') ? ink : ''; dirty(); },
+    heightOfCard: (it) => page.heightOf(jobFor(it, 1, false)),
+    stats: () => ({ caught: caught.size, cards: cards.size, big: [...cards.values()].filter((c) => c.big).length, mb: Math.round(bytes / 1e6), worker: !!worker, making: asked.size, todo: todo.length + arrived.length, lost }),
+    lose: () => gpu.lose(),   // (for tests)
   };
-})();
+})().catch((err) => { console.error(err); });

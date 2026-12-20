@@ -339,18 +339,12 @@ function tagMenu(anchor, id) {
 // has chips: with zones nearly every item has a tag, and hundreds of unseen
 // chips would slow the board down.
 let chipsFor = null;   // id of the item that's pointed at
-viewport.addEventListener('pointerover', (e) => {
-  const id = e.target.closest?.('.item')?.dataset.id || null;
+function showChipsOf(id) {
   if (id === chipsFor) return;
   const before = chipsFor;
   chipsFor = id;
   for (const i of [before, id]) if (i && nodes.has(i) && items.has(i)) renderChips(nodes.get(i), items.get(i));
-});
-viewport.addEventListener('pointerleave', () => {
-  const id = chipsFor;
-  chipsFor = null;
-  if (id && nodes.has(id) && items.has(id)) renderChips(nodes.get(id), items.get(id));
-});
+}
 
 function renderChips(node, it) {
   const byId = new Map(boardTags().map((t) => [t.id, t]));

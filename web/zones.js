@@ -37,11 +37,7 @@ function itemsIn(z) {
 // Outline what a zone catches, while it's being drawn, moved or resized.
 function showCaught(z, color) {
   const ids = z ? new Set(itemsIn(z)) : new Set();
-  if (!z) for (const node of spare.values()) node.classList.remove('in-zone');
-  for (const [id, node] of nodes) {
-    node.classList.toggle('in-zone', ids.has(id));
-    if (ids.has(id) && color) node.style.setProperty('--zone-c', color);
-  }
+  scene.caught(ids, color?.trim());
   return ids.size;
 }
 
@@ -49,8 +45,46 @@ function showCaught(z, color) {
 
 function placeZone(node, z) {
   node._box = { x: z.x, y: z.y, w: z.w, h: z.h };
-  Object.assign(node.style, { left: z.x + 'px', top: z.y + 'px', width: z.w + 'px', height: z.h + 'px' });
-  queueGrid();
+  layZone(node);
+  scene.dirty();
+}
+
+// Zones are drawn by scene.js. Only the one that's pointed at or in use is in the page
+// too, for its name and edges to be pressed. It's laid out in pixels of the screen and
+// cut off not far outside of it: scaled along with the board, as large as the zones are,
+// it would be a layer of gigabytes to a phone.
+let zonePointed = null;   // id
+const zoneShown = (id) => id === zonePointed || id === selectedZone || zoneDrag?.zone.id === id || id === draftZone?.id;
+function layZone(n) {
+  const on = zoneShown(n.dataset.zone), b = n._box;
+  n.classList.toggle('on', on);
+  if (!on || !b) return;
+  const far = 400, at = placed(), cut = (v, max) => Math.max(-far, Math.min(max + far, v));
+  const x0 = cut(b.x * view.s + at.x, vpRect.width), y0 = cut(b.y * view.s + at.y, vpRect.height);
+  const x1 = cut((b.x + b.w) * view.s + at.x, vpRect.width), y1 = cut((b.y + b.h) * view.s + at.y, vpRect.height);
+  Object.assign(n.style, { left: x0 + 'px', top: y0 + 'px', width: x1 - x0 + 'px', height: y1 - y0 + 'px' });
+}
+function layZones() { for (const n of zoneLayer.children) layZone(n); }
+function pointZone(id) {
+  if (id === zonePointed) return;
+  zonePointed = id;
+  layZones();
+}
+
+// The zone whose name or edge is at a place in the window.
+function zoneAt(clientX, clientY) {
+  if (locked) return null;
+  const x = clientX - vpRect.left, y = clientY - vpRect.top, near = coarse ? 10 : 6;
+  let edge = null;
+  for (const n of [...zoneLayer.children].reverse()) {
+    const b = n._box;
+    if (!b) continue;
+    const x0 = b.x * view.s + view.x, y0 = b.y * view.s + view.y, w = b.w * view.s, h = b.h * view.s;
+    if (x >= x0 && x <= x0 + Math.min(n._tag?.wide || 90, Math.max(90, w)) && y >= y0 - 31 && y <= y0 - 5) return n.dataset.zone;
+    const out = Math.max(x0 - x, x - x0 - w, y0 - y, y - y0 - h);   // how far outside
+    if (!edge && Math.abs(out) <= near) edge = n.dataset.zone;
+  }
+  return edge;
 }
 
 function renderZones() {
@@ -67,10 +101,11 @@ function renderZones() {
     if ((before ? before.nextSibling : zoneLayer.firstChild) !== n) zoneLayer.insertBefore(n, before ? before.nextSibling : zoneLayer.firstChild);
     before = n;
     const t = zoneTag(z);
-    n.className = 'zone lb-c-' + (t?.color || 'blue') + (t?.skip ? ' skip' : '') + (z.id === selectedZone ? ' selected' : '') + (zoneDrag?.zone.id === z.id ? ' dragging' : '');
-    const look = n.className + matchMedia('(prefers-color-scheme: dark)').matches;
-    if (n._look !== look) { n._look = look; n._color = getComputedStyle(n).getPropertyValue('--c').trim(); }
-    if (zoneDrag?.zone.id !== z.id) placeZone(n, z);
+    n.className = 'zone lb-c-' + (t?.color || 'blue') + (t?.skip ? ' skip' : '') + (z.id === selectedZone ? ' selected' : '') + (zoneDrag?.zone.id === z.id ? ' dragging' : '') + (zoneShown(z.id) ? ' on' : '');
+    const look = n.className.replace(' on', '') + matchMedia('(prefers-color-scheme: dark)').matches;
+    if (n._look !== look) { n._look = look; const css = getComputedStyle(n); n._color = css.getPropertyValue('--c').trim(); n._ink = css.getPropertyValue('--c-ink').trim(); }
+    if (zoneDrag?.zone.id !== z.id) placeZone(n, z); else layZone(n);
+    if (n._tag?.name !== (t?.name || 'New zone') || n._tag.skip !== !!t?.skip) n._tag = { name: t?.name || 'New zone', skip: !!t?.skip };
     const label = n.querySelector('.zone-label');
     const key = [t?.name, t?.skip, z === draftZone].join('|');
     if (label.dataset.key !== key) {
@@ -81,53 +116,9 @@ function renderZones() {
     }
   }
   boundsChanged();
-  queueGrid();
+  scene.dirty();
 }
 
-// The frames, on the canvas behind the items: only the part that's on screen.
-function drawZones(g, w, h) {
-  const pad = 20, dash = [5, 4], step = dash[0] + dash[1];
-  g.lineWidth = 1.5;
-  for (const n of zoneLayer.children) {
-    const b = n._box;
-    if (!b) continue;
-    const x0 = b.x * view.s + view.x + .75, y0 = b.y * view.s + view.y + .75;
-    const x1 = x0 + b.w * view.s - 1.5, y1 = y0 + b.h * view.s - 1.5;
-    if (x1 < -pad || y1 < -pad || x0 > w + pad || y0 > h + pad) continue;
-    g.fillStyle = g.strokeStyle = n._color || '#888';
-    const line = n.classList.contains('selected') ? 1 : .55;
-    if (n.classList.contains('skip')) {
-      // Dashed: each side by itself, cut off by whole dashes so that they stay put while it moves.
-      const cut = (a) => (a < -pad ? a + Math.floor((-pad - a) / step) * step : a);
-      const xa = cut(x0), ya = cut(y0), xb = Math.min(x1, w + pad), yb = Math.min(y1, h + pad);
-      g.globalAlpha = line;
-      g.setLineDash(dash);
-      g.beginPath();
-      for (const y of [y0, y1]) { g.moveTo(xa, y); g.lineTo(xb, y); }
-      for (const x of [x0, x1]) { g.moveTo(x, ya); g.lineTo(x, yb); }
-      g.stroke();
-      g.setLineDash([]);
-    } else {
-      // Plain rectangles and four small corners: far quicker than one rounded shape of this size.
-      const xa = Math.max(x0, -pad), ya = Math.max(y0, -pad), xb = Math.min(x1, w + pad), yb = Math.min(y1, h + pad);
-      g.globalAlpha = .05;
-      g.fillRect(xa, ya, xb - xa, yb - ya);
-      g.globalAlpha = line;
-      const c = Math.max(0, Math.min(6, (x1 - x0) / 2, (y1 - y0) / 2)), t = g.lineWidth / 2;
-      const ha = Math.max(x0 + c, -pad), hb = Math.min(x1 - c, w + pad), va = Math.max(y0 + c, -pad), vb = Math.min(y1 - c, h + pad);
-      for (const y of [y0, y1]) if (y > -pad && y < h + pad && hb > ha) g.fillRect(ha, y - t, hb - ha, 2 * t);
-      for (const x of [x0, x1]) if (x > -pad && x < w + pad && vb > va) g.fillRect(x - t, va, 2 * t, vb - va);
-      for (const [x, y, a] of [[x0 + c, y0 + c, 2], [x1 - c, y0 + c, 3], [x1 - c, y1 - c, 0], [x0 + c, y1 - c, 1]]) {
-        if (x < -pad || y < -pad || x > w + pad || y > h + pad) continue;
-        g.beginPath();
-        g.arc(x, y, c, a * Math.PI / 2, (a + 1) * Math.PI / 2);
-        g.stroke();
-      }
-    }
-  }
-  g.globalAlpha = 1;
-}
-hooks.behind.push(drawZones);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => renderZones());
 
 // The zones count as content: one that has nothing in it yet can be gone to.
