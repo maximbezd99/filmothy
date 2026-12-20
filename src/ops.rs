@@ -1,7 +1,7 @@
 //! Board operations shared by the REST API (`api.rs`) and MCP (`mcp.rs`).
 //! Everything acts on the board that is currently open in the app.
 
-use crate::board::{self, Board, Generation, GenerationStatus, Item, ItemPatch, Kind, Page, Place, Tag, TagColor, display_path};
+use crate::board::{self, Board, Generation, GenerationStatus, Item, ItemPatch, Kind, Page, Place, Tag, TagColor, Zone, ZonePatch, display_path};
 use crate::config::Config;
 use axum::{
     Json,
@@ -88,6 +88,9 @@ pub struct ItemOut {
     /// The text (text items only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Ids of the tags it gets from the zones it's in (besides its own, in `tags`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zone_tags: Vec<String>,
     /// URL of the item's file, relative to the server. For images and videos it ends in
     /// `?v=<version>`, which changes whenever the file does, so the file can
     /// be cached for good.
@@ -133,6 +136,8 @@ pub struct BoardOut {
     pub removed: Option<Vec<String>>,
     /// Tags defined on this board.
     pub tags: Vec<Tag>,
+    /// Zones: rectangles that give their tag to the items in them (see `zone_tags` on those).
+    pub zones: Vec<Zone>,
     /// The board's pages, in order (at least one). Each item has a `page` id.
     pub pages: Vec<Page>,
     /// Videos being made, and failed ones not dismissed yet (each has its place in `job`).
@@ -244,7 +249,8 @@ fn item_among(s: &AppState, b: &Board, item: &Item, others: Vec<&Item>) -> ItemO
     let placement = |i: &Item| Placement { page: i.page.clone(), id: i.id.clone() };
     let original = board::oldest(item, &others).map(placement);
     let also_on = others.into_iter().map(placement).collect();
-    ItemOut { item: item.clone(), h: item.height(), text, url, generated: false, also_on, original }
+    let zone_tags = b.zone_tags(item, text.as_deref().unwrap_or_default());
+    ItemOut { item: item.clone(), h: item.height(), text, zone_tags, url, generated: false, also_on, original }
 }
 
 /// A short tag that changes whenever the file does (size + modification time).
@@ -349,6 +355,7 @@ pub fn board_view(s: &AppState, b: &Board) -> Value {
         items: b.index.items.iter().map(|i| item_among(s, b, i, others(i))).collect(),
         removed: None,
         tags: b.index.tags.clone(),
+        zones: b.index.zones.clone(),
         pages: b.index.pages.clone(),
         jobs: b.index.generations.iter().filter(|g| g.job.is_some()).map(|g| JobOut { generation: g.clone(), progress: crate::video::progress(&g.id) }).collect(),
     };
@@ -715,10 +722,11 @@ pub async fn add_tag(s: &AppState, name: &str, color: Option<TagColor>) -> OpRes
     b.add_tag(name, color).map_err(|e| bad(e.to_string()))
 }
 
-pub async fn update_tag(s: &AppState, id: &str, name: Option<&str>, color: Option<TagColor>) -> OpResult<Tag> {
+pub async fn update_tag(s: &AppState, id: &str, name: Option<&str>, color: Option<TagColor>, skip: Option<bool>) -> OpResult<Tag> {
     let mut app = s.app.lock().await;
     let b = app.board.as_mut().ok_or_else(no_board)?;
-    b.update_tag(id, name, color)?.ok_or_else(|| not_found("no such tag"))
+    let id = &b.find_tag(id).map(|t| t.id.clone()).ok_or_else(|| not_found("no such tag"))?;
+    b.update_tag(id, name, color, skip)?.ok_or_else(|| not_found("no such tag"))
 }
 
 pub async fn delete_tag(s: &AppState, id: &str) -> OpResult<()> {
@@ -728,6 +736,97 @@ pub async fn delete_tag(s: &AppState, id: &str) -> OpResult<()> {
         return Err(not_found("no such tag"));
     }
     Ok(())
+}
+
+// ---------- zones ----------
+
+pub async fn add_zone(s: &AppState, tag: &str, page: Option<&str>, at: [f64; 4], id: Option<String>) -> OpResult<Zone> {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    b.add_zone(tag, page, at, id).map_err(input_err)
+}
+
+pub async fn update_zone(s: &AppState, id: &str, patch: ZonePatch) -> OpResult<Zone> {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    b.update_zone(id, patch).map_err(input_err)?.ok_or_else(|| not_found("no such zone"))
+}
+
+pub async fn delete_zone(s: &AppState, id: &str) -> OpResult<()> {
+    let mut app = s.app.lock().await;
+    let b = app.board.as_mut().ok_or_else(no_board)?;
+    if !b.delete_zone(id)? {
+        return Err(not_found("no such zone"));
+    }
+    Ok(())
+}
+
+// ---------- choosing items ----------
+
+/// Which items to list.
+#[derive(serde::Deserialize, Default, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Pick {
+    /// Only on this page (id or name).
+    pub page: Option<String>,
+    /// Only with this tag (name or id), whether it's their own or from a zone they're in.
+    pub tag: Option<String>,
+    /// Only those without any tag, so outside every zone.
+    #[serde(default)]
+    pub untagged: bool,
+    /// Also those with a tag marked `skip`. Otherwise they're left out, unless
+    /// that tag is the one asked for.
+    #[serde(default)]
+    pub all: bool,
+}
+
+/// The items chosen from a board (as `board_view` gives it).
+pub struct Picked {
+    pub page: Option<Page>,
+    pub tag: Option<Tag>,
+    pub items: Vec<Value>,
+    /// How many were left out because of a tag marked `skip`, by tag.
+    pub left_out: Vec<(Tag, usize)>,
+}
+
+/// An item's tag ids: its own, and those from zones.
+pub fn tag_ids(item: &Value) -> impl Iterator<Item = &str> {
+    ["tags", "zone_tags"].into_iter().flat_map(|k| item[k].as_array().into_iter().flatten()).filter_map(Value::as_str)
+}
+
+pub fn pick(board: &Value, q: &Pick) -> OpResult<Picked> {
+    let tags: Vec<Tag> = serde_json::from_value(board["tags"].clone()).unwrap_or_default();
+    let pages: Vec<Page> = serde_json::from_value(board["pages"].clone()).unwrap_or_default();
+    let asked = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let page = asked(&q.page).map(|key| {
+        pages.iter().find(|p| p.id == key).or_else(|| pages.iter().find(|p| p.name.eq_ignore_ascii_case(&key))).cloned().ok_or_else(|| {
+            not_found(format!("there's no page called \"{key}\" (pages: {})", pages.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")))
+        })
+    }).transpose()?;
+    let tag = asked(&q.tag).map(|key| {
+        tags.iter().find(|t| t.id == key).or_else(|| tags.iter().find(|t| t.name.eq_ignore_ascii_case(&key))).cloned().ok_or_else(|| {
+            not_found(format!("there's no tag called \"{key}\" (tags: {})", tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ")))
+        })
+    }).transpose()?;
+    if tag.is_some() && q.untagged {
+        return Err(bad("ask for a tag or for untagged items, not both"));
+    }
+    let skipped: Vec<&Tag> = tags.iter().filter(|t| t.skip && !q.all && tag.as_ref().is_none_or(|a| a.id != t.id)).collect();
+    let mut left_out: Vec<(Tag, usize)> = vec![];
+    let items = board["items"].as_array().into_iter().flatten()
+        .filter(|i| page.as_ref().is_none_or(|p| i["page"] == p.id.as_str()))
+        .filter(|i| tag.as_ref().is_none_or(|t| tag_ids(i).any(|id| id == t.id)))
+        .filter(|i| !q.untagged || tag_ids(i).next().is_none())
+        .filter(|i| {
+            let Some(t) = skipped.iter().find(|t| tag_ids(i).any(|id| id == t.id)) else { return true };
+            match left_out.iter_mut().find(|(l, _)| l.id == t.id) {
+                Some((_, n)) => *n += 1,
+                None => left_out.push(((*t).clone(), 1)),
+            }
+            false
+        })
+        .cloned().collect();
+    Ok(Picked { page, tag, items, left_out })
 }
 
 /// Tag ids for tag names, creating tags that don't exist yet (for MCP).
@@ -797,13 +896,15 @@ pub async fn image_file(s: &AppState, id: &str) -> OpResult<(Item, PathBuf)> {
     Ok((item.clone(), path))
 }
 
-pub async fn image_ids(s: &AppState) -> OpResult<Vec<String>> {
-    let app = s.app.lock().await;
-    let b = app.board.as_ref().ok_or_else(no_board)?;
+/// Ids of what can be looked at among the chosen items, top to bottom.
+pub async fn image_ids(s: &AppState, q: &Pick) -> OpResult<Vec<String>> {
+    let picked = pick(&current(s).await?, q)?;
     let mut seen = std::collections::HashSet::new();   // (something on several pages: once)
-    let mut imgs: Vec<&Item> = b.index.items.iter().filter(|i| (i.kind == Kind::Image || i.poster.is_some()) && seen.insert(&i.file)).collect();
-    imgs.sort_by_key(|i| (i.y as i64, i.x as i64));
-    Ok(imgs.iter().map(|i| i.id.clone()).collect())
+    let mut imgs: Vec<&Value> = picked.items.iter()
+        .filter(|i| (i["kind"] == "image" || i["poster"].is_string()) && seen.insert(i["file"].as_str())).collect();
+    let at = |i: &Value, k: &str| i[k].as_f64().unwrap_or(0.0) as i64;
+    imgs.sort_by_key(|i| (at(i, "y"), at(i, "x")));
+    Ok(imgs.iter().filter_map(|i| i["id"].as_str().map(str::to_string)).collect())
 }
 
 // ---------- downloading ----------

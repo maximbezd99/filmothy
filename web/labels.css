@@ -35,7 +35,7 @@
 .item.lb-disabled.selected .text { opacity: .62; }
 
 /* Tag chips: an overlay that appears while the item is hovered. They sit on
-   the image's bottom-left corner (under a text item) and keep the same size on
+   the image's top-left corner (above a text item) and keep the same size on
    screen at any zoom, like the toolbar. */
 .lb-chips-frame {
   position: absolute; left: 0; top: 0; width: 100%; height: auto;
@@ -43,14 +43,18 @@
 }
 .item.text .lb-chips-frame { height: 100%; }
 .lb-chips {
-  position: absolute; left: 8px; bottom: 8px;
+  position: absolute; left: 8px; top: 8px;
   display: flex; flex-wrap: wrap; gap: 4px;
   width: max-content; max-width: calc((100% - 16px) / var(--inv, 1));
-  transform: scale(var(--inv, 1)); transform-origin: bottom left;
+  transform: scale(var(--inv, 1)); transform-origin: top left;
   opacity: 0; transition: opacity .15s ease;
 }
-/* under a text item, not over it */
-.item.text .lb-chips { left: 0; bottom: auto; top: 100%; margin-top: 6px; transform-origin: top left; }
+/* a video has its time in the other top corner */
+.item.video .lb-chips { max-width: calc(max(100% - 72px, 50%) / var(--inv, 1)); }
+/* above a text item, not over it; and above its toolbar when that's there */
+.item.text .lb-chips { left: 0; top: auto; bottom: 100%; margin-bottom: calc(6px * var(--inv, 1)); transform-origin: bottom left; }
+body:not(.locked) .item.text.selected:not(:has(> .tools.below)) .lb-chips { margin-bottom: calc(58px * var(--inv, 1)); }
+@media (pointer: coarse) { body:not(.locked) .item.text.selected:not(:has(> .tools.below)) .lb-chips { margin-bottom: calc(70px * var(--inv, 1)); } }
 @media (hover: hover) { .item:hover .lb-chips { opacity: 1; } }
 /* no hover on touch screens: show them on the selected item */
 @media (hover: none) { .item.selected .lb-chips { opacity: 1; } }

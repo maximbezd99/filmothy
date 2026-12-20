@@ -670,18 +670,18 @@ body.locked #empty-hint .keys { display: none; }
   #zoom-in, #zoom-out { display: none; }
 }
 /* Medium windows: icons only, so the add bar doesn't run into the zoom controls */
-@media (max-width: 1120px) {
+@media (max-width: 1210px) {
   .dock-btn span { display: none; }
   .dock-btn { padding: 0 12px; }
 }
 /* Narrower: the add bar on the left, the zoom controls on the right */
-@media (max-width: 800px) {
+@media (max-width: 870px) {
   .dock { left: max(12px, env(safe-area-inset-left)); transform: none; }
 }
 /* Phones: no room for both next to each other, so the zoom controls go above */
-@media (max-width: 480px) {
-  body:not(.locked) .dock:has(#add-ref:not([hidden])) ~ .zoom { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 64px); }
-  body:not(.locked):has(#add-ref:not([hidden])) #toast { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 122px); }
+@media (max-width: 600px) {
+  body:not(.locked) .dock ~ .zoom { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 64px); }
+  body:not(.locked) #toast { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 122px); }
 }
 
 /* Touch screens: the board stays on its own GPU layer, so scrolling only moves

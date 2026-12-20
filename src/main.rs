@@ -52,6 +52,8 @@ const UI: &[(&str, &str, &str)] = &[
     ("/refs.css", CSS, include_str!("../web/refs.css")),
     ("/video.js", JS, include_str!("../web/video.js")),
     ("/connect.js", JS, include_str!("../web/connect.js")),
+    ("/zones.js", JS, include_str!("../web/zones.js")),
+    ("/zones.css", CSS, include_str!("../web/zones.css")),
     ("/video.css", CSS, include_str!("../web/video.css")),
 ];
 
@@ -103,7 +105,10 @@ fn router(state: Shared) -> Router {
         .route("/api/images", post(api::upload_image))
         .route("/api/images/url", post(api::image_from_url))
         .route("/api/items/restore", post(api::restore_item))
+        .route("/api/items", get(api::list_items))
         .route("/api/tags", post(api::create_tag))
+        .route("/api/zones", post(api::create_zone))
+        .route("/api/zones/{id}", axum::routing::patch(api::update_zone).delete(api::delete_zone))
         .route("/api/pages", post(api::create_page))
         .route("/api/pages/{id}", axum::routing::patch(api::rename_page).delete(api::delete_page))
         .route("/api/tags/{id}", axum::routing::patch(api::update_tag).delete(api::delete_tag))

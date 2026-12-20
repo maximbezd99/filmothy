@@ -62,6 +62,8 @@ const hooks = {
   itemRender: [],   // (node, item): called whenever an item is drawn or updated
   boardShown: [],   // (board): a board was opened (or reloaded from another tab/app)
   pageShown: [],    // (board): another page of the board is now shown
+  busy: [],         // (): ids of items that updates from outside must leave alone for now
+  locked: [],       // (locked): the board was locked or unlocked
   genControls: [],  // (): the generate panel's controls were redrawn (model changed, opened…)
 };
 // Undo. app.js reports each change it makes as { label, undo, redo } (async
@@ -392,6 +394,7 @@ let spaceHeld = false;
 
 const viewport = $('#viewport');
 const world = $('#world');
+const zonesUnder = $('#zones');   // a layer that moves with the board (see zones.js)
 
 // The viewport's position on the page. Kept up to date here, because measuring
 // it on every pointer move forces the browser to lay out the page each time.
@@ -427,6 +430,7 @@ function setLocked(v, announce) {
     closeGen?.();
     showLinkInput?.(false);
   }
+  for (const f of hooks.locked) f(v);
   if (announce) toast(v ? 'Locked — view only' : 'Unlocked', 1600);
 }
 $('#lock-btn').onclick = () => setLocked(!locked, true);
@@ -882,13 +886,15 @@ function toolBtn(html, title, fn) {
 }
 
 function select(id) {
-  const old = selectedId && nodes.get(selectedId);
+  const old = selectedId && nodes.get(selectedId), was = items.get(selectedId);
   if (old) { old.classList.remove('selected'); old.style.removeProperty('--inv'); }
   selectedId = items.has(id) ? id : null;
+  if (old && was) renderChips(old, was);
   if (selectedId) {
     const node = nodes.get(id) || drawItem(id);
     equip(node, items.get(id));
     node.classList.add('selected');
+    renderChips(node, items.get(id));
     node.style.setProperty('--inv', 1 / view.s);
   }
   queueToolsFit();
@@ -965,14 +971,14 @@ const zoomIn = $('#zoom-in'), zoomOut = $('#zoom-out');
 function applyView() {
   lastViewAt = performance.now();
   Object.assign(view, clampView(view));
-  world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
+  world.style.transform = zonesUnder.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
   // move as one layer while the view keeps changing
   // (Touch screens keep the board on its own layer all the time: see style.css.)
-  if (!movingTimer && !coarse) world.classList.add('moving');
+  if (!movingTimer && !coarse) for (const l of [world, zonesUnder]) l.classList.add('moving');
   clearTimeout(movingTimer);
   movingTimer = setTimeout(() => {
     movingTimer = 0;
-    world.classList.remove('moving');
+    for (const l of [world, zonesUnder]) l.classList.remove('moving');
     if (selectedId && !locked) queueToolsFit();   // measuring forces a layout: only once stopped
   }, 180);
   const pct = Math.round(view.s * 100);
@@ -990,7 +996,7 @@ function applyView() {
     clearTimeout(invTimer);
     invTimer = setTimeout(() => {
       shownInv = 1 / view.s;
-      world.style.setProperty('--inv', shownInv);
+      for (const l of [world, zonesUnder]) l.style.setProperty('--inv', shownInv);
     }, shownInv === null ? 0 : 160);
   }
   draw();
@@ -1118,7 +1124,7 @@ function viewCenter() {
 
 function contentBounds() {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const b of boxes.values()) {
+  for (const b of [...boxes.values(), ...zoneBoxes()]) {
     x0 = Math.min(x0, b.x0);
     y0 = Math.min(y0, b.y0);
     x1 = Math.max(x1, b.x1);
@@ -1414,7 +1420,7 @@ function touchUp(e) {
   if (lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
     lastTap = null;
     lastTouchDouble = now;
-    doubleAt(e.target, e.clientX, e.clientY);
+    doubleAt(e.clientX, e.clientY);
   } else {
     lastTap = { t: now, x: e.clientX, y: e.clientY };
   }
@@ -1423,7 +1429,10 @@ viewport.addEventListener('pointerup', touchUp);
 viewport.addEventListener('pointercancel', touchUp);
 
 // Double-click / double-tap: edit an item's text or caption, or add text on the board.
-function doubleAt(target, clientX, clientY) {
+function doubleAt(clientX, clientY) {
+  // (not the event's target: that's the viewport, which took the pointer when it was pressed)
+  const target = document.elementFromPoint(clientX, clientY);
+  if (!target || !viewport.contains(target)) return;
   if (locked || target.closest('[contenteditable], .tools')) return;
   const node = target.closest('.item');
   if (node) {
@@ -1436,8 +1445,7 @@ function doubleAt(target, clientX, clientY) {
 }
 viewport.addEventListener('dblclick', (e) => {
   if (performance.now() - lastTouchDouble < 600) return;   // already handled as a double-tap
-  // (the target is the viewport, which took the pointer when it was pressed)
-  doubleAt(document.elementFromPoint(e.clientX, e.clientY) || e.target, e.clientX, e.clientY);
+  doubleAt(e.clientX, e.clientY);
 });
 
 async function save(id, patch) {
@@ -2262,6 +2270,7 @@ function busyIds() {
   if (drag?.id) ids.add(drag.id);
   const ed = editing?.closest?.('.item')?.dataset.id;
   if (ed) ids.add(ed);
+  for (const f of hooks.busy) for (const id of f()) ids.add(id);
   return ids;
 }
 
@@ -2331,6 +2340,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function reconcile(b) {
   board.name = b.name;
   board.tags = b.tags;
+  board.zones = keepBusyZones(b.zones);
   board.pages = b.pages;
   board.jobs = b.jobs || [];
   $('#board-name').textContent = b.name;

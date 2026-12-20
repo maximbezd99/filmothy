@@ -4,8 +4,8 @@
 //! - Streamable HTTP at `POST /mcp` on the running app (stateless, JSON responses)
 //! - stdio via `moodboard mcp`, which forwards to a running app or starts one
 
-use crate::board::{GenerationStatus, ItemPatch, Kind, Media, Page, Place, Tag};
-use crate::ops::{self, ApiError, Shared};
+use crate::board::{GenerationStatus, ItemPatch, Kind, Media, Page, Place, Tag, Zone, ZonePatch};
+use crate::ops::{self, ApiError, Pick, Shared};
 use axum::{
     Json,
     body::Bytes,
@@ -32,6 +32,11 @@ Use get_board for an overview (pages, tags), get_page to read a page's layout an
 view_images to actually look at the pictures (for a video: a still from it).\n\
 Items whose priority is `disabled` are kept on the board but should be ignored. Items can also carry tags \
 (user-defined labels with a colour), listed on the board and on each item.\n\
+A zone is a rectangle on a page that gives its tag to every item in it (an item is in it when its middle is). \
+An item lists its own tags in `tags` and those from zones in `zone_tags`; the latter only change by moving the item or the zone. \
+On large pages work with one part at a time: get_page with `tag` gives just that tag's items (and without it, an overview \
+of a large page's zones). To add something to a part, pass `zone`, which finds a free spot there. Items with a tag marked \
+`skip` (old takes and the like) are left out unless you ask for that tag: leave them alone unless the user means them.\n\
 Replies are kept short to save your context: get_page gives a page's items (long texts cut short, \
 generated items marked `generated`); get_item gives everything about one item, including how a \
 generated one was made.\n\
@@ -51,7 +56,8 @@ fn tools() -> Value {
         "x": { "type": "number", "description": "Left edge in canvas px. Omit (with y) to auto-place." },
         "y": { "type": "number", "description": "Top edge in canvas px." },
         "width": { "type": "number", "description": "Width in canvas px." },
-        "page": { "type": "string", "description": "Page name (or id). New items: the page to add it to (default: the first page). update_item: move the item to this page." }
+        "page": { "type": "string", "description": "Page name (or id). New items: the page to add it to (default: the first page). update_item: move the item to this page." },
+        "zone": { "type": "string", "description": "Put it in a free spot in this zone (the zone's tag, or its id), instead of giving x and y." }
     });
     let with = |extra: Value, required: &[&str]| {
         let mut props: Map<String, Value> = pos.as_object().unwrap().clone();
@@ -105,16 +111,19 @@ fn tools() -> Value {
         {
             "name": "get_board",
             "title": "Get board",
-            "description": "Overview of the open board: its name, its pages (with how many images, videos and texts each holds) and its tags. Use get_page to read a page's items.",
+            "description": "Overview of the open board: its name, its pages (with how many images, videos and texts each holds) and its tags. Tags say if they're marked `skip` (left out unless asked for), pages which zones they have. Use get_page to read a page's items.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": read_only,
         },
         {
             "name": "get_page",
             "title": "Get page",
-            "description": "The items on one page: id, kind (image/video/text), position, size, stacking order, text, caption, priority and tags. Texts longer than 200 characters are cut short (`text_truncated`); generated items are marked `generated`. Fields at their default (priority, font size) are left out. Use get_item for everything about one item.",
+            "description": "The items on one page: id, kind (image/video/text), position, size, stacking order, text, caption, priority and tags. Texts longer than 200 characters are cut short (`text_truncated`); generated items are marked `generated`. Fields at their default (priority, font size) are left out. Use get_item for everything about one item. For a large page that has zones, the answer is an overview of them instead, unless you pass `tag`, `untagged` or `all`. Items with a tag marked `skip` are left out and counted in `left_out`.",
             "inputSchema": { "type": "object", "properties": {
                 "page": { "type": "string", "description": "Page name (or id). Default: the first page." },
+                "tag": { "type": "string", "description": "Only the items with this tag (their own, or from a zone they're in)." },
+                "untagged": { "type": "boolean", "description": "Only the items with no tag, so outside every zone." },
+                "all": { "type": "boolean", "description": "Every item, also those with a tag marked `skip`." },
                 "full_text": { "type": "boolean", "description": "Include every text in full (default false)." }
             } },
             "annotations": read_only,
@@ -132,6 +141,8 @@ fn tools() -> Value {
             "description": "Look at images on the open board. Returns the pictures themselves (for a video, a still from it), each labelled with its item id. Without ids, returns images in reading order (top to bottom).",
             "inputSchema": { "type": "object", "properties": {
                 "ids": { "type": "array", "items": { "type": "string" }, "description": "Image or video item ids to view." },
+                "page": { "type": "string", "description": "Without ids: only from this page." },
+                "tag": { "type": "string", "description": "Without ids: only with this tag (their own, or from a zone they're in)." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Max images to return (default 6)." }
             } },
             "annotations": read_only,
@@ -260,7 +271,7 @@ for prices and for what each model accepts. A started video can't be cancelled."
                 "z": { "type": "integer", "description": "Stacking order; higher is on top." },
                 "bring_to_front": { "type": "boolean", "description": "Put the item on top of everything." },
                 "priority": { "type": "string", "enum": ["disabled", "default"], "description": "disabled: stays on the board, but to be ignored." },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "Tag names, replacing the item's tags. Tags that don't exist yet are created." }
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "Tag names, replacing the item's own tags (not its zone_tags). Tags that don't exist yet are created." }
             }), &["id"]),
             "annotations": { "idempotentHint": true, "openWorldHint": false },
         },
@@ -275,6 +286,52 @@ for prices and for what each model accepts. A started video can't be cancelled."
                 "font_size": { "type": "number", "description": "Font size in px (text items; default: the same)." }
             }), &["id", "page"]),
             "annotations": { "openWorldHint": false },
+        },
+        {
+            "name": "create_zone",
+            "title": "Create zone",
+            "description": "Mark a rectangle on a page as a zone: every item in it (by its middle) gets the zone's tag, for as long as it's there. Several zones can have the same tag, and zones can overlap or lie inside each other.",
+            "inputSchema": { "type": "object", "properties": {
+                "tag": { "type": "string", "description": "The tag it gives, which is also the zone's name. Created if it doesn't exist yet." },
+                "page": { "type": "string", "description": "Page name (or id). Default: the first page." },
+                "x": { "type": "number", "description": "Left edge in canvas px." },
+                "y": { "type": "number", "description": "Top edge in canvas px." },
+                "width": { "type": "number" },
+                "height": { "type": "number" }
+            }, "required": ["tag", "x", "y", "width", "height"] },
+            "annotations": { "openWorldHint": false },
+        },
+        {
+            "name": "update_zone",
+            "title": "Update zone",
+            "description": "Move or resize a zone, or give it another tag. Items stay where they are unless you pass move_items.",
+            "inputSchema": { "type": "object", "properties": {
+                "id": { "type": "string", "description": "Zone id (from get_page)." },
+                "x": { "type": "number" }, "y": { "type": "number" },
+                "width": { "type": "number" }, "height": { "type": "number" },
+                "tag": { "type": "string", "description": "Another tag for it. (To rename a tag, use update_tag.)" },
+                "move_items": { "type": "boolean", "description": "Move everything in the zone along with it (default false)." }
+            }, "required": ["id"] },
+            "annotations": { "openWorldHint": false },
+        },
+        {
+            "name": "delete_zone",
+            "title": "Delete zone",
+            "description": "Remove a zone. The items in it stay, without the zone's tag.",
+            "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] },
+            "annotations": { "destructiveHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "update_tag",
+            "title": "Update tag",
+            "description": "Rename or recolour a tag, or mark it `skip`: items with it are then left out of what you read unless you ask for that tag.",
+            "inputSchema": { "type": "object", "properties": {
+                "tag": { "type": "string", "description": "Current tag name (or id)." },
+                "name": { "type": "string", "description": "New name." },
+                "color": { "type": "string", "enum": ["gray", "red", "orange", "yellow", "green", "blue", "purple", "pink"] },
+                "skip": { "type": "boolean" }
+            }, "required": ["tag"] },
+            "annotations": { "idempotentHint": true, "openWorldHint": false },
         },
         {
             "name": "create_tag",
@@ -423,12 +480,14 @@ fn present_item(v: &Value, tags: &[Tag], pages: &[Page], detail: Detail, show_pa
     if let Some(p) = v["priority"].as_str().filter(|p| *p != "default") {
         out.insert("priority".into(), json!(p));
     }
-    if let Some(ids) = v["tags"].as_array().filter(|a| !a.is_empty()) {
-        let names: Vec<&str> = ids
-            .iter()
-            .filter_map(|id| tags.iter().find(|t| Some(t.id.as_str()) == id.as_str()).map(|t| t.name.as_str()))
-            .collect();
-        out.insert("tags".into(), json!(names));
+    for key in ["tags", "zone_tags"] {
+        if let Some(ids) = v[key].as_array().filter(|a| !a.is_empty()) {
+            let names: Vec<&str> = ids
+                .iter()
+                .filter_map(|id| tags.iter().find(|t| Some(t.id.as_str()) == id.as_str()).map(|t| t.name.as_str()))
+                .collect();
+            out.insert(key.into(), json!(names));
+        }
     }
     let generation = v.get("generation").filter(|g| !g.is_null());
     if full {
@@ -467,43 +526,137 @@ fn present_board(v: &Value) -> Value {
     let tags: Vec<Tag> = serde_json::from_value(v["tags"].clone()).unwrap_or_default();
     let pages: Vec<Page> = serde_json::from_value(v["pages"].clone()).unwrap_or_default();
     let items = v["items"].as_array().cloned().unwrap_or_default();
+    let zones: Vec<Zone> = serde_json::from_value(v["zones"].clone()).unwrap_or_default();
     let count = |page: &str, kind: &str| items.iter().filter(|i| i["page"] == page && i["kind"] == kind).count();
     let mut out = json!({
         "name": v["name"],
         "path": v["path"],
-        "pages": pages.iter().map(|p| json!({
-            "name": p.name,
-            "images": count(&p.id, "image"),
-            "videos": count(&p.id, "video"),
-            "texts": count(&p.id, "text"),
-        })).collect::<Vec<_>>(),
+        "pages": pages.iter().map(|p| {
+            let mut o = json!({
+                "name": p.name,
+                "images": count(&p.id, "image"),
+                "videos": count(&p.id, "video"),
+                "texts": count(&p.id, "text"),
+            });
+            let mut names: Vec<&str> = vec![];
+            for t in zones.iter().filter(|z| z.page == p.id).filter_map(|z| tags.iter().find(|t| t.id == z.tag)) {
+                if !names.contains(&t.name.as_str()) {
+                    names.push(&t.name);
+                }
+            }
+            if !names.is_empty() {
+                o["zones"] = json!(names);
+            }
+            o
+        }).collect::<Vec<_>>(),
     });
     if !tags.is_empty() {
-        out["tags"] = json!(tags.iter().map(|t| json!({ "name": t.name, "color": t.color })).collect::<Vec<_>>());
+        out["tags"] = json!(tags.iter().map(tag_out).collect::<Vec<_>>());
     }
     out
 }
 
-/// One page's items for an AI assistant (the first page if none is named).
-fn present_page(v: &Value, page: Option<&str>, full_text: bool) -> Result<Value, ApiError> {
+/// Pages with zones and more items than this are answered with an overview first.
+const OVERVIEW_FROM: usize = 100;
+
+/// One page's items for an AI assistant (the first page if none is named), or
+/// what's on it, if that's a lot and it has zones to choose from.
+fn present_page(v: &Value, mut q: Pick, full_text: bool) -> Result<Value, ApiError> {
     let tags: Vec<Tag> = serde_json::from_value(v["tags"].clone()).unwrap_or_default();
     let pages: Vec<Page> = serde_json::from_value(v["pages"].clone()).unwrap_or_default();
-    let items = v["items"].as_array().cloned().unwrap_or_default();
-    let page = match page.map(str::trim).filter(|p| !p.is_empty()) {
-        Some(key) => pages.iter().find(|p| p.id == key).or_else(|| pages.iter().find(|p| p.name.eq_ignore_ascii_case(key)))
-            .ok_or_else(|| ops::not_found(format!(
-                "there's no page called \"{key}\" (pages: {})",
-                pages.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
-            )))?,
-        None => pages.first().ok_or_else(|| ops::not_found("the board has no pages"))?,
+    let zones: Vec<Zone> = serde_json::from_value(v["zones"].clone()).unwrap_or_default();
+    if q.page.as_deref().is_none_or(|p| p.trim().is_empty()) {
+        q.page = Some(pages.first().ok_or_else(|| ops::not_found("the board has no pages"))?.id.clone());
+    }
+    let found = ops::pick(v, &q)?;
+    let page = found.page.as_ref().unwrap();
+    let zones: Vec<&Zone> = zones.iter().filter(|z| z.page == page.id && found.tag.as_ref().is_none_or(|t| t.id == z.tag)).collect();
+    let tag_name = |id: &str| tags.iter().find(|t| t.id == id).map_or("", |t| t.name.as_str());
+    let zone = |z: &Zone, named: bool| {
+        let mut o = json!({ "id": z.id, "x": px(&json!(z.x)), "y": px(&json!(z.y)), "width": px(&json!(z.w)), "height": px(&json!(z.h)) });
+        if named {
+            o["tag"] = json!(tag_name(&z.tag));
+        }
+        o
     };
-    let detail = Detail::Brief { text_chars: (!full_text).then_some(BRIEF_TEXT) };
-    Ok(json!({
-        "page": page.name,
-        "items": items.iter()
-            .filter(|i| i["page"] == page.id.as_str())
-            .map(|i| present_item(i, &tags, &pages, detail, false)).collect::<Vec<_>>(),
-    }))
+    let mut out = json!({ "page": page.name });
+    if let Some(t) = &found.tag {
+        out["tag"] = json!(t.name);
+    }
+    if !zones.is_empty() && found.tag.is_none() && !q.untagged && !q.all && found.items.len() > OVERVIEW_FROM {
+        let count = |items: &[Value]| {
+            let of = |kind: &str| items.iter().filter(|i| i["kind"] == kind).count();
+            json!({ "items": items.len(), "images": of("image"), "videos": of("video"), "texts": of("text") })
+        };
+        let only = |tag: Option<&Tag>| {
+            let q = Pick { page: Some(page.id.clone()), tag: tag.map(|t| t.id.clone()), untagged: tag.is_none(), all: false };
+            ops::pick(v, &q).map(|p| p.items)
+        };
+        let mut rows = vec![];
+        for t in &tags {
+            let items = only(Some(t))?;
+            let own: Vec<Value> = zones.iter().filter(|z| z.tag == t.id).map(|z| zone(z, false)).collect();
+            if items.is_empty() && own.is_empty() {
+                continue;
+            }
+            let mut row = json!({ "tag": t.name });
+            row.as_object_mut().unwrap().extend(count(&items).as_object().unwrap().clone());
+            if !own.is_empty() {
+                row["zones"] = json!(own);
+            }
+            if t.skip {
+                row["skip"] = json!(true);
+            }
+            rows.push(row);
+        }
+        out["overview"] = json!(format!("This page has {} items, so they're not listed here. Read the part you need: get_page again with `tag` (one of these), \
+`untagged: true` (what's outside every zone and has no tag) or `all: true` (everything).", found.items.len()));
+        out["tags"] = json!(rows);
+        out["untagged"] = count(&only(None)?);
+    } else {
+        if !zones.is_empty() {
+            out["zones"] = json!(zones.iter().map(|z| zone(z, found.tag.is_none())).collect::<Vec<_>>());
+        }
+        let detail = Detail::Brief { text_chars: (!full_text).then_some(BRIEF_TEXT) };
+        out["items"] = json!(found.items.iter().map(|i| {
+            let mut i = i.clone();
+            // (the tag they were chosen by is said once, at the top)
+            if let (Some(t), Some(ids)) = (&found.tag, i["zone_tags"].as_array_mut()) {
+                ids.retain(|id| *id != t.id);
+            }
+            present_item(&i, &tags, &pages, detail, false)
+        }).collect::<Vec<_>>());
+    }
+    if !found.left_out.is_empty() {
+        out["left_out"] = json!(found.left_out.iter().map(|(t, n)| json!({ "tag": t.name, "items": n })).collect::<Vec<_>>());
+    }
+    Ok(out)
+}
+
+/// A zone as the zone tools answer with it.
+async fn zone_result(s: &Shared, z: &Zone) -> Result<Value, ApiError> {
+    let q = Pick { page: Some(z.page.clone()), tag: Some(z.tag.clone()), ..Default::default() };
+    let found = ops::pick(&ops::current(s).await?, &q)?;
+    let mut out = json!({
+        "id": z.id, "page": found.page.map(|p| p.name), "tag": found.tag.as_ref().map(|t| &t.name),
+        "x": px(&json!(z.x)), "y": px(&json!(z.y)), "width": px(&json!(z.w)), "height": px(&json!(z.h)),
+        "items_with_tag": found.items.len(),
+    });
+    if found.tag.is_some_and(|t| t.skip) {
+        out["skip"] = json!(true);
+    }
+    Ok(text_result(&out))
+}
+
+/// Which items a tool's arguments ask for.
+fn pick_arg(args: &Value) -> Pick {
+    let flag = |k: &str| args[k].as_bool().unwrap_or(false);
+    Pick {
+        page: args["page"].as_str().map(str::to_string),
+        tag: args["tag"].as_str().map(str::to_string),
+        untagged: flag("untagged"),
+        all: flag("all"),
+    }
 }
 
 /// list_generations: newest first, prompts cut short unless asked for in full.
@@ -587,6 +740,18 @@ fn error_result(msg: &str) -> Value {
     json!({ "content": [{ "type": "text", "text": msg }], "isError": true })
 }
 
+fn tag_out(t: &Tag) -> Value {
+    let mut o = json!({ "name": t.name, "color": t.color });
+    if t.skip {
+        o["skip"] = json!(true);
+    }
+    o
+}
+
+fn color_arg(args: &Value) -> Result<Option<crate::board::TagColor>, ApiError> {
+    args["color"].as_str().map(|c| serde_json::from_value(json!(c)).map_err(|_| ops::bad("unknown colour"))).transpose()
+}
+
 fn place(args: &Value) -> Place {
     Place {
         x: args["x"].as_f64(),
@@ -595,6 +760,7 @@ fn place(args: &Value) -> Place {
         font: args["font_size"].as_f64(),
         caption: args["caption"].as_str().map(str::to_string),
         page: args["page"].as_str().map(str::to_string),
+        zone: args["zone"].as_str().map(str::to_string),
     }
 }
 
@@ -633,7 +799,7 @@ async fn call_tool(s: &Shared, name: &str, args: &Value) -> Result<Value, ApiErr
         "get_board" => text_result(&present_board(&ops::current(s).await?)),
         "get_page" => text_result(&present_page(
             &ops::current(s).await?,
-            args["page"].as_str(),
+            pick_arg(args),
             args["full_text"].as_bool().unwrap_or(false),
         )?),
         "get_item" => {
@@ -739,12 +905,36 @@ async fn call_tool(s: &Shared, name: &str, args: &Value) -> Result<Value, ApiErr
             text_result(&present_generations(&g, limit, args["full_prompts"].as_bool().unwrap_or(false)))
         }
         "create_tag" => {
-            let color = match args["color"].as_str() {
-                Some(c) => Some(serde_json::from_value(json!(c)).map_err(|_| ops::bad("unknown colour"))?),
-                None => None,
+            let tag = ops::add_tag(s, str_arg(args, "name")?, color_arg(args)?).await?;
+            text_result(&tag_out(&tag))
+        }
+        "update_tag" => {
+            let tag = ops::update_tag(s, str_arg(args, "tag")?, args["name"].as_str(), color_arg(args)?, args["skip"].as_bool()).await?;
+            text_result(&tag_out(&tag))
+        }
+        "create_zone" => {
+            let n = |k: &str| args[k].as_f64().ok_or_else(|| ops::bad(format!("missing `{k}`")));
+            let at = [n("x")?, n("y")?, n("width")?, n("height")?];
+            let z = ops::add_zone(s, str_arg(args, "tag")?, args["page"].as_str(), at, None).await?;
+            zone_result(s, &z).await?
+        }
+        "update_zone" => {
+            let patch = ZonePatch {
+                x: args["x"].as_f64(),
+                y: args["y"].as_f64(),
+                w: args["width"].as_f64(),
+                h: args["height"].as_f64(),
+                tag: args["tag"].as_str().map(str::to_string),
+                move_items: args["move_items"].as_bool().unwrap_or(false),
+                items: None,
             };
-            let tag = ops::add_tag(s, str_arg(args, "name")?, color).await?;
-            text_result(&json!({ "name": tag.name, "color": tag.color }))
+            let z = ops::update_zone(s, str_arg(args, "id")?, patch).await?;
+            zone_result(s, &z).await?
+        }
+        "delete_zone" => {
+            let id = str_arg(args, "id")?;
+            ops::delete_zone(s, id).await?;
+            text_result(&json!({ "deleted": id }))
         }
         "add_image_from_url" => {
             item_result(s, &ops::add_image_url(s, str_arg(args, "url")?, place(args)).await?).await
@@ -781,6 +971,7 @@ async fn call_tool(s: &Shared, name: &str, args: &Value) -> Result<Value, ApiErr
                 caption: args["caption"].as_str().map(str::to_string),
                 text: args["text"].as_str().map(str::to_string),
                 page: args["page"].as_str().map(str::to_string),
+                zone: args["zone"].as_str().map(str::to_string),
             };
             let front = args["bring_to_front"].as_bool().unwrap_or(false);
             item_result(s, &ops::update(s, str_arg(args, "id")?, patch, front).await?).await
@@ -807,7 +998,7 @@ async fn view_images(s: &Shared, args: &Value) -> Result<Value, ApiError> {
     let limit = args["limit"].as_u64().unwrap_or(6).clamp(1, 20) as usize;
     let ids: Vec<String> = match args["ids"].as_array() {
         Some(a) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
-        None => ops::image_ids(s).await?,
+        None => ops::image_ids(s, &pick_arg(args)).await?,
     };
     let total = ids.len();
     let mut content = vec![];
@@ -839,7 +1030,7 @@ async fn view_images(s: &Shared, args: &Value) -> Result<Value, ApiError> {
         content.push(json!({ "type": "text", "text": format!("Showing {limit} of {total} images. Pass ids or a higher limit to see more.") }));
     }
     if content.is_empty() {
-        content.push(json!({ "type": "text", "text": "There are no images on this board." }));
+        content.push(json!({ "type": "text", "text": "There are no images to show." }));
     }
     Ok(json!({ "content": content }))
 }

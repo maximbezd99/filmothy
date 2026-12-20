@@ -287,7 +287,7 @@ pub struct VideoBody {
     pub place: Place,
 }
 
-fn ratio(a: &str) -> Option<f64> {
+pub fn ratio(a: &str) -> Option<f64> {
     let (w, h) = a.split_once(':')?;
     let r = w.parse::<f64>().ok()? / h.parse::<f64>().ok()?;
     (r.is_finite() && r > 0.0).then_some(r)
@@ -376,7 +376,9 @@ pub async fn start(s: &Shared, b: VideoBody) -> OpResult<Generation> {
     let (saved, root) = {
         let app = s.app.lock().await;
         let root = app.board.as_ref().ok_or_else(ops::no_board)?;
-        root.reserve(&b.place, 0.0).map_err(|e| bad(e.to_string()))?;   // (the page exists)
+        // (the page exists, and the zone has room)
+        let w = b.place.w.unwrap_or(board::Kind::Video.default_width());
+        root.reserve(&b.place, w, w / b.aspect_ratio.as_deref().and_then(ratio).unwrap_or(16.0 / 9.0)).map_err(|e| bad(e.to_string()))?;
         (app.config.generate.video.model.clone(), root.root.clone())
     };
     let list = models(s).await?;
@@ -471,8 +473,8 @@ pub async fn start(s: &Shared, b: VideoBody) -> OpResult<Generation> {
         match &sent {
             Ok(polling_url) => {
                 // (the page may have been deleted meanwhile: the video is paid for, so put it on the first one)
-                let (page, x, y) = b2.reserve(&b.place, w)
-                    .or_else(|_| b2.reserve(&Place { page: None, ..b.place.clone() }, w))?;
+                let (page, x, y) = b2.reserve(&b2.settle_anyway(b.place.clone(), w, h), w, h)
+                    .or_else(|_| b2.reserve(&Place { page: None, zone: None, ..b.place.clone() }, w, h))?;
                 let caption = b.place.caption.clone().unwrap_or_default();
                 record.job = Some(Job { polling_url: polling_url.clone(), x, y, w, h, page, caption });
             }
@@ -693,6 +695,7 @@ async fn finish(s: &AppState, g: &Generation, result: Result<Vec<u8>, String>, c
                 let place = job.map(|j| Place {
                     x: Some(j.x), y: Some(j.y), w: Some(j.w), font: None, caption: Some(j.caption),
                     page: b.find_page(&j.page).map(|p| p.id.clone()),   // (the page may be gone)
+                    zone: None,
                 }).unwrap_or_default();
                 let name: String = rec.prompt.split_whitespace().take(6).collect::<Vec<_>>().join("-").to_lowercase();
                 let item = b.add_media(&bytes, &name, place, None)?;

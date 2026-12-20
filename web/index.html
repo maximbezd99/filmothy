@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/refs.css">
 <link rel="stylesheet" href="/pages.css">
 <link rel="stylesheet" href="/video.css">
+<link rel="stylesheet" href="/zones.css">
 <link rel="icon" href="data:,">
 </head>
 <body>
@@ -38,6 +39,7 @@
 <main id="board" hidden>
   <div id="viewport">
     <canvas id="grid"></canvas>
+    <div id="zones"></div>
     <div id="world"></div>
     <div id="empty-hint" hidden>
       <h2>A blank board.</h2>
@@ -62,6 +64,7 @@
       <button class="dock-btn" id="add-image" data-icon="image" title="Add images or videos from your computer"><span>Media</span></button>
       <button class="dock-btn" id="add-url" data-icon="link" title="Add an image or video from a link"><span>Link</span></button>
       <button class="dock-btn" id="add-ref" title="Show something from another page here too" hidden><span>Reference</span></button>
+      <button class="dock-btn" id="add-zone" title="Tag everything in an area of the page"><span>Zone</span></button>
       <button class="dock-btn" id="add-gen" data-icon="sparkle" title="Generate an image or video"><span>Generate</span></button>
     </div>
     <form id="link-form" hidden>
@@ -118,6 +121,7 @@
 <script src="/refs.js"></script>
 <script src="/pages.js"></script>
 <script src="/video.js"></script>
+<script src="/zones.js"></script>
 <script src="/connect.js"></script>
 </body>
 </html>

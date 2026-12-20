@@ -1,7 +1,7 @@
 //! REST API.
 //! See /openapi.json for the full list of endpoints.
 
-use crate::board::{self, ItemPatch, Place, display_path};
+use crate::board::{self, ItemPatch, Place, Zone, ZonePatch, display_path};
 use crate::board::{Item, Page, Tag, TagColor};
 use crate::ops::{self, ApiError, BoardOut, BoardSummary, DeletedOut, ErrorOut, GenerationsOut, ItemOut, OkOut, Shared, SyncOut, not_found};
 use axum::{
@@ -11,7 +11,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use serde_json::{Value, json};
 
@@ -163,6 +163,29 @@ pub async fn get_item(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> 
     Ok(Json(ops::item(&s, &id).await?))
 }
 
+/// Some of a board's items.
+#[derive(Serialize, ToSchema)]
+pub struct ItemsOut {
+    pub items: Vec<ItemOut>,
+    /// How many more there are with a tag that's to be skipped (see `all`).
+    pub left_out: usize,
+}
+
+/// List items, by page or tag
+///
+/// Items with a tag marked `skip` are left out, unless that's the tag asked
+/// for, or `all=true`. (`GET /api/board` always has every item.)
+#[utoipa::path(get, path = "/api/items", tag = "items", params(ops::Pick),
+    responses(
+        (status = 200, description = "The items", body = ItemsOut),
+        (status = 404, description = "No such page or tag", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn list_items(State(s): State<Shared>, Query(q): Query<ops::Pick>) -> ApiResult {
+    let found = ops::pick(&ops::slim_board(ops::current(&s).await?), &q)?;
+    Ok(Json(json!({ "items": found.items, "left_out": found.left_out.iter().map(|l| l.1).sum::<usize>() })))
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct TextBody {
     /// The text: a word, phrase or note. Saved as a .md file.
@@ -199,6 +222,8 @@ pub struct ImageQuery {
     caption: Option<String>,
     /// Page to add it to (id or name). Default: the first page.
     page: Option<String>,
+    /// Put it in a free spot in this zone (its tag's name, or a zone's id), instead of giving x and y.
+    zone: Option<String>,
 }
 
 /// Raw file bytes.
@@ -219,7 +244,7 @@ pub struct FileBytes(Vec<u8>);
         (status = 422, description = "Not a supported image or video", body = ErrorOut),
     ))]
 pub async fn upload_image(State(s): State<Shared>, Query(q): Query<ImageQuery>, body: Bytes) -> ApiResult {
-    let place = Place { x: q.x, y: q.y, w: q.w, font: None, caption: q.caption, page: q.page };
+    let place = Place { x: q.x, y: q.y, w: q.w, font: None, caption: q.caption, page: q.page, zone: q.zone };
     Ok(Json(ops::add_media(&s, &body, q.name.as_deref().unwrap_or("image"), place, None).await?))
 }
 
@@ -304,7 +329,7 @@ pub async fn update_item(State(s): State<Shared>, UrlPath(id): UrlPath<String>, 
         (status = 409, description = "No board is open", body = ErrorOut),
     ))]
 pub async fn show_item(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Json(b): Json<ShowBody>) -> ApiResult {
-    let place = Place { page: Some(b.page), x: b.x, y: b.y, w: b.w, font: b.font, caption: None };
+    let place = Place { page: Some(b.page), x: b.x, y: b.y, w: b.w, font: b.font, caption: None, zone: b.zone };
     Ok(Json(ops::show_on_page(&s, &id, place).await?))
 }
 
@@ -320,6 +345,8 @@ pub struct ShowBody {
     w: Option<f64>,
     /// Font size in px (text only). Default: the same as the original.
     font: Option<f64>,
+    /// Put it in a free spot in this zone of that page (its tag's name, or a zone's id), instead of giving x and y.
+    zone: Option<String>,
 }
 
 /// Delete an item
@@ -366,6 +393,8 @@ pub async fn restore_item(State(s): State<Shared>, Json(b): Json<RestoreBody>) -
 pub struct TagBody {
     name: Option<String>,
     color: Option<TagColor>,
+    /// Assistants (MCP) don't get items with this tag unless they ask for it.
+    skip: Option<bool>,
 }
 
 /// Create a tag
@@ -379,10 +408,16 @@ pub struct TagBody {
         (status = 409, description = "No board is open", body = ErrorOut),
     ))]
 pub async fn create_tag(State(s): State<Shared>, Json(b): Json<TagBody>) -> ApiResult<Json<Tag>> {
-    Ok(Json(ops::add_tag(&s, b.name.as_deref().unwrap_or(""), b.color).await?))
+    let mut tag = ops::add_tag(&s, b.name.as_deref().unwrap_or(""), b.color).await?;
+    if b.skip.is_some_and(|v| v != tag.skip) {
+        tag = ops::update_tag(&s, &tag.id, None, None, b.skip).await?;
+    }
+    Ok(Json(tag))
 }
 
-/// Rename or recolour a tag
+/// Change a tag
+///
+/// Its name, its colour, or whether assistants skip what has it.
 #[utoipa::path(patch, path = "/api/tags/{id}", tag = "tags", request_body = TagBody,
     params(("id" = String, Path, description = "Tag id")),
     responses(
@@ -391,12 +426,12 @@ pub async fn create_tag(State(s): State<Shared>, Json(b): Json<TagBody>) -> ApiR
         (status = 409, description = "No board is open", body = ErrorOut),
     ))]
 pub async fn update_tag(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Json(b): Json<TagBody>) -> ApiResult<Json<Tag>> {
-    Ok(Json(ops::update_tag(&s, &id, b.name.as_deref(), b.color).await?))
+    Ok(Json(ops::update_tag(&s, &id, b.name.as_deref(), b.color, b.skip).await?))
 }
 
 /// Delete a tag
 ///
-/// Removes the tag from the board and from every item.
+/// Removes the tag from the board and from every item, and the zones that give it.
 #[utoipa::path(delete, path = "/api/tags/{id}", tag = "tags",
     params(("id" = String, Path, description = "Tag id")),
     responses(
@@ -406,6 +441,71 @@ pub async fn update_tag(State(s): State<Shared>, UrlPath(id): UrlPath<String>, J
     ))]
 pub async fn delete_tag(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult {
     ops::delete_tag(&s, &id).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- zones ----------
+
+#[derive(Deserialize, ToSchema)]
+pub struct ZoneBody {
+    /// The tag it gives (name or id; created if there's none by that name).
+    tag: String,
+    /// Page it's on (id or name). Default: the first page.
+    page: Option<String>,
+    /// Left edge, in canvas px.
+    x: f64,
+    /// Top edge, in canvas px.
+    y: f64,
+    /// Width, in canvas px.
+    w: f64,
+    /// Height, in canvas px.
+    h: f64,
+    /// Only to put back a deleted zone: the id it had.
+    id: Option<String>,
+}
+
+/// Create a zone
+///
+/// A zone is a rectangle on a page that gives its tag to every item in it (an
+/// item is in it when its middle is). Items list those tags in `zone_tags`.
+/// Nothing is written on the items, so moving one out of the zone is all it
+/// takes to lose the tag.
+#[utoipa::path(post, path = "/api/zones", tag = "zones", request_body = ZoneBody,
+    responses(
+        (status = 200, description = "The zone", body = Zone),
+        (status = 400, description = "Too small, no tag, or no such page", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn create_zone(State(s): State<Shared>, Json(b): Json<ZoneBody>) -> ApiResult<Json<Zone>> {
+    Ok(Json(ops::add_zone(&s, &b.tag, b.page.as_deref(), [b.x, b.y, b.w, b.h], b.id).await?))
+}
+
+/// Move or resize a zone, or change its tag
+///
+/// Items stay where they are, unless `move_items` (or `items`) says to move them along.
+#[utoipa::path(patch, path = "/api/zones/{id}", tag = "zones", request_body = ZonePatch,
+    params(("id" = String, Path, description = "Zone id")),
+    responses(
+        (status = 200, description = "The zone", body = Zone),
+        (status = 404, description = "No such zone", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn update_zone(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Json(b): Json<ZonePatch>) -> ApiResult<Json<Zone>> {
+    Ok(Json(ops::update_zone(&s, &id, b).await?))
+}
+
+/// Delete a zone
+///
+/// What's in it stays on the board, without the zone's tag. The tag itself stays too.
+#[utoipa::path(delete, path = "/api/zones/{id}", tag = "zones",
+    params(("id" = String, Path, description = "Zone id")),
+    responses(
+        (status = 200, description = "The zone was removed", body = OkOut),
+        (status = 404, description = "No such zone", body = ErrorOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+    ))]
+pub async fn delete_zone(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult {
+    ops::delete_zone(&s, &id).await?;
     Ok(Json(json!({ "ok": true })))
 }
 

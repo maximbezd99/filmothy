@@ -260,8 +260,12 @@ pub async fn generate(
     }
     let (key, saved_model, root) = {
         let app = s.app.lock().await;
-        let root = app.board.as_ref().ok_or_else(ops::no_board)?.root.clone();
-        (require_key(&app.config)?, app.config.generate.model.clone(), root)
+        let b = app.board.as_ref().ok_or_else(ops::no_board)?;
+        // (there's room for it, if it should go in a zone)
+        let w = place.w.unwrap_or(Kind::Image.default_width());
+        let shape = aspect.and_then(crate::video::ratio).unwrap_or(1.0);
+        b.reserve(&place, w, w / shape).map_err(|e| bad(e.to_string()))?;
+        (require_key(&app.config)?, app.config.generate.model.clone(), b.root.clone())
     };
 
     let list = models(s).await.unwrap_or_default();
@@ -359,6 +363,9 @@ pub async fn generate(
 
     // File name from the first few words of the prompt.
     let name: String = prompt.split_whitespace().take(6).collect::<Vec<_>>().join("-").to_lowercase();
+    let w = place.w.unwrap_or(Kind::Image.default_width()).max(20.0);
+    let h = imagesize::blob_size(&image.bytes).map_or(w, |s| w * s.height as f64 / s.width.max(1) as f64);
+    let place = b.settle_anyway(place, w, h);   // (it's paid for: never fail now)
     let mut item = b.add_media(&image.bytes, &name, place, None)?;
     record.width = item.iw;
     record.height = item.ih;

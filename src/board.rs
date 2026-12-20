@@ -174,6 +174,53 @@ pub struct Tag {
     pub id: String,
     pub name: String,
     pub color: TagColor,
+    /// Assistants (MCP) don't get items with this tag unless they ask for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip: bool,
+}
+
+/// A rectangle on a page that gives its tag to everything in it (an item is in
+/// it when its middle is). Nothing is written on the items: which tags they get
+/// this way is worked out whenever they're looked at.
+#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+pub struct Zone {
+    pub id: String,
+    /// Id of the page it's on.
+    pub page: String,
+    /// Id of the tag it gives.
+    pub tag: String,
+    /// Left edge, in canvas px.
+    pub x: f64,
+    /// Top edge, in canvas px.
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Zone {
+    fn has(&self, (x, y): (f64, f64)) -> bool {
+        x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+    }
+}
+
+/// Changes to a zone. Only the fields given are changed.
+#[derive(Deserialize, Default, ToSchema)]
+pub struct ZonePatch {
+    /// Left edge, in canvas px.
+    pub x: Option<f64>,
+    /// Top edge, in canvas px.
+    pub y: Option<f64>,
+    /// Width, in canvas px.
+    pub w: Option<f64>,
+    /// Height, in canvas px.
+    pub h: Option<f64>,
+    /// The tag it gives (name or id; created if there's none by that name).
+    pub tag: Option<String>,
+    /// Move everything in the zone along with it.
+    #[serde(default)]
+    pub move_items: bool,
+    /// Move just these items along with it (ids), whatever else is in it.
+    pub items: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ToSchema)]
@@ -313,6 +360,17 @@ impl Item {
             _ => None,
         }
     }
+
+    /// Its height, guessed where only a browser knows it exactly (`text`: of a
+    /// text item). The page guesses the same way: see `roughHeight` in zones.js.
+    pub fn rough_height(&self, text: &str) -> f64 {
+        if self.kind != Kind::Text {
+            return self.height().unwrap_or(self.w);
+        }
+        let font = self.font.unwrap_or(28.0);
+        let lines: f64 = text.split('\n').map(|l| (l.encode_utf16().count() as f64 * font * 0.5 / self.w).ceil().max(1.0)).sum();
+        lines * font * 1.2 + 4.0
+    }
 }
 
 /// The one of `others` that was there first, if that was before `item`.
@@ -356,6 +414,9 @@ pub struct Index {
     /// Tags defined on this board.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<Tag>,
+    /// Zones: rectangles that give their tag to what's in them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<Zone>,
     /// Every generation on this board, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub generations: Vec<Generation>,
@@ -390,6 +451,8 @@ pub struct ItemPatch {
     pub tags: Option<Vec<String>>,
     /// Move the item to this page (id or name).
     pub page: Option<String>,
+    /// Move it to a free spot in this zone (its tag's name, or a zone's id).
+    pub zone: Option<String>,
 }
 
 /// An item that was removed, and where its file went.
@@ -420,6 +483,8 @@ pub struct Place {
     pub caption: Option<String>,
     /// Page to add it to (id or name). Default: the first page.
     pub page: Option<String>,
+    /// Put it in a free spot in this zone (its tag's name, or a zone's id), instead of giving x and y.
+    pub zone: Option<String>,
 }
 
 impl Board {
@@ -439,7 +504,7 @@ impl Board {
         let index_path = root.join(INDEX_FILE);
         let is_new = !index_path.exists();
         let index = if is_new {
-            Index { version: 1, items: vec![], tags: vec![], generations: vec![], pages: vec![] }
+            Index { version: 1, items: vec![], tags: vec![], zones: vec![], generations: vec![], pages: vec![] }
         } else {
             serde_json::from_str(&fs::read_to_string(&index_path)?).map_err(|e| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{INDEX_FILE} is not valid: {e}"))
@@ -660,7 +725,7 @@ impl Board {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let page = self.page_for(place.page.as_deref())?;
+        self.page_for(place.page.as_deref())?;   // (it exists)
         let fallback = if kind == Kind::Video { "video" } else { "image" };
         let dir = kind.dir();
         let dest = unique_path(&self.root.join(dir), &sanitize(&stem, fallback), ext);
@@ -672,6 +737,9 @@ impl Board {
             (imagesize::blob_size(bytes).ok().map(|s| (s.width as u32, s.height as u32)), None)
         };
         let w = place.w.unwrap_or(kind.default_width()).max(20.0);
+        let h = size.map_or(w, |(iw, ih)| w * ih as f64 / iw.max(1) as f64);
+        let place = self.settle(place, w, h).inspect_err(|_| { let _ = fs::remove_file(&dest); })?;
+        let page = self.page_for(place.page.as_deref())?;
         let (x, y) = self.place(&place, w, &page);
         let item = Item {
             id: new_id(),
@@ -700,12 +768,15 @@ impl Board {
     }
 
     pub fn add_text(&mut self, text: &str, place: Place) -> io::Result<Item> {
+        let w = place.w.unwrap_or(Kind::Text.default_width()).max(20.0);
+        let font = place.font.filter(|f| *f > 0.0).unwrap_or(28.0);
+        let lines: f64 = text.split('\n').map(|l| (l.chars().count() as f64 * font * 0.5 / w).ceil().max(1.0)).sum();
+        let place = self.settle(place, w, lines * font * 1.2 + 4.0)?;
         let page = self.page_for(place.page.as_deref())?;
         let words: Vec<&str> = text.split_whitespace().take(6).collect();
         let stem = sanitize(&words.join("-").to_lowercase(), "note");
         let dest = unique_path(&self.root.join(TEXTS_DIR), &stem, "md");
         fs::write(&dest, text)?;
-        let w = place.w.unwrap_or(Kind::Text.default_width()).max(20.0);
         let (x, y) = self.place(&place, w, &page);
         let item = Item {
             id: new_id(),
@@ -735,6 +806,70 @@ impl Board {
 
     /// Where to put a new item: the requested position, or else just to the
     /// right of everything already on the board.
+    /// For something to be put in a zone: the same, with a free spot in it
+    /// filled in. (`h` is how high it will be, about.)
+    pub fn settle(&self, place: Place, w: f64, h: f64) -> io::Result<Place> {
+        let Some(key) = place.zone.as_deref().map(str::trim).filter(|z| !z.is_empty()) else { return Ok(place) };
+        if place.x.is_some() && place.y.is_some() {
+            return Ok(Place { zone: None, ..place });
+        }
+        let page = place.page.as_deref().map(|p| self.page_for(Some(p))).transpose()?;
+        let tag = self.find_tag(key).map(|t| t.id.as_str());
+        let zones: Vec<&Zone> = self.index.zones.iter()
+            .filter(|z| (z.id == key || Some(z.tag.as_str()) == tag) && page.as_ref().is_none_or(|p| *p == z.page)).collect();
+        let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidInput, msg);
+        if zones.is_empty() {
+            return Err(invalid(format!("there's no zone \"{key}\"{}", if page.is_some() { " on that page" } else { "" })));
+        }
+        let (zone, (x, y)) = zones.into_iter().find_map(|z| self.free_spot(z, w, h).map(|at| (z, at)))
+            .ok_or_else(|| invalid(format!("there's no free spot of {w:.0}x{h:.0} in the zone \"{key}\": make it larger, or give x and y")))?;
+        Ok(Place { x: Some(x), y: Some(y), page: Some(zone.page.clone()), zone: None, ..place })
+    }
+
+    /// The same for something that's paid for already: if there's no room (any
+    /// more), it goes beside everything else.
+    pub fn settle_anyway(&self, place: Place, w: f64, h: f64) -> Place {
+        let mut plain = Place { zone: None, ..place.clone() };
+        self.settle(place, w, h).unwrap_or_else(|_| {
+            plain.page = plain.page.filter(|p| self.find_page(p).is_some());
+            plain
+        })
+    }
+
+    /// The first spot (from the top left) in a zone where something fits without
+    /// covering anything or getting into a zone inside this one.
+    fn free_spot(&self, zone: &Zone, w: f64, h: f64) -> Option<(f64, f64)> {
+        const GAP: f64 = 24.0;
+        let (zx1, zy1) = (zone.x + zone.w, zone.y + zone.h);
+        let items = self.index.items.iter().filter(|i| i.page == zone.page && i.x < zx1 && i.x + i.w > zone.x && i.y < zy1)
+            .map(|i| {
+                let text = if i.kind == Kind::Text { self.read_text(i) } else { String::new() };
+                let caption = if i.caption.is_empty() { 0.0 } else { 30.0 };
+                (i.x, i.y, i.x + i.w, i.y + i.rough_height(&text) + caption)
+            });
+        let jobs = self.index.generations.iter().filter_map(|g| g.job.as_ref()).filter(|j| j.page == zone.page)
+            .map(|j| (j.x, j.y, j.x + j.w, j.y + j.h));
+        let zones = self.index.zones.iter()
+            .filter(|z| z.page == zone.page && z.tag != zone.tag && !(z.x <= zone.x && z.y <= zone.y && z.x + z.w >= zx1 && z.y + z.h >= zy1))
+            .map(|z| (z.x, z.y, z.x + z.w, z.y + z.h));
+        let taken: Vec<_> = items.chain(jobs).chain(zones).collect();
+        // A spot is below something (or at the top), and right of something (or at the left).
+        let mut ys: Vec<f64> = taken.iter().map(|b| b.3 + GAP).chain([zone.y + GAP]).filter(|y| *y >= zone.y + GAP && y + h <= zy1).collect();
+        ys.sort_by(f64::total_cmp);
+        ys.dedup();
+        for y in ys {
+            let row: Vec<_> = taken.iter().filter(|b| b.1 < y + h + GAP && b.3 + GAP > y).collect();
+            let mut x = zone.x + GAP;
+            while x + w <= zx1 {
+                match row.iter().filter(|b| b.0 < x + w + GAP && b.2 + GAP > x).map(|b| b.2 + GAP).reduce(f64::max) {
+                    Some(next) => x = next,
+                    None => return Some((x.round(), y.round())),
+                }
+            }
+        }
+        None
+    }
+
     fn place(&self, place: &Place, _w: f64, page: &str) -> (f64, f64) {
         if let (Some(x), Some(y)) = (place.x, place.y) {
             return (x, y);
@@ -753,9 +888,20 @@ impl Board {
         (place.x.unwrap_or(right + 60.0), place.y.unwrap_or(top))
     }
 
-    pub fn update(&mut self, id: &str, patch: ItemPatch) -> io::Result<Option<Item>> {
+    pub fn update(&mut self, id: &str, mut patch: ItemPatch) -> io::Result<Option<Item>> {
         let root = self.root.clone();
         let Some(now) = self.index.items.iter().find(|i| i.id == id) else { return Ok(None) };
+        if let Some(key) = patch.zone.take() {
+            let text = if now.kind == Kind::Text { self.read_text(now) } else { String::new() };
+            let here = self.zone_tags(now, &text);
+            // (already in it: it stays where it is)
+            if !self.find_tag(&key).is_some_and(|t| here.contains(&t.id)) {
+                let w = patch.w.unwrap_or(now.w);
+                let place = Place { x: patch.x, y: patch.y, page: patch.page.take(), zone: Some(key), ..Default::default() };
+                let at = self.settle(place, w, Item { w, ..now.clone() }.rough_height(&text))?;
+                (patch.x, patch.y, patch.page) = (at.x, at.y, at.page);
+            }
+        }
         let page = match patch.page.as_deref() {
             Some(key) => {
                 let page = self.page_without(now, key)?;
@@ -829,11 +975,13 @@ impl Board {
     pub fn show_on_page(&mut self, id: &str, place: Place) -> io::Result<Option<Item>> {
         let Some(item) = self.index.items.iter().find(|i| i.id == id).cloned() else { return Ok(None) };
         let invalid = |msg: &str| io::Error::new(io::ErrorKind::InvalidInput, msg.to_string());
+        let w = place.w.unwrap_or(item.w).max(20.0);
+        let text = if item.kind == Kind::Text { self.read_text(&item) } else { String::new() };
+        let place = self.settle(place, w, Item { w, ..item.clone() }.rough_height(&text))?;
         let page = self.page_without(&item, place.page.as_deref().ok_or_else(|| invalid("say which page to show it on"))?)?;
         if page == item.page {
             return Err(invalid("it's already on that page"));
         }
-        let w = place.w.unwrap_or(item.w).max(20.0);
         let (x, y) = self.place(&place, w, &page);
         let font = place.font.filter(|f| *f > 0.0).map(|f| f.clamp(6.0, 400.0)).or(item.font);
         let new = Item { id: new_id(), page, x, y, w, z: self.next_z(), font, ..item };
@@ -923,13 +1071,19 @@ impl Board {
         }
         // No colour given: the next one in the palette.
         let color = color.unwrap_or(TagColor::ALL[(self.index.tags.len() + 1) % TagColor::ALL.len()]);
-        let tag = Tag { id: new_id(), name: name.chars().take(40).collect(), color };
+        let tag = Tag { id: new_id(), name: name.chars().take(40).collect(), color, skip: false };
         self.index.tags.push(tag.clone());
         self.save()?;
         Ok(tag)
     }
 
-    pub fn update_tag(&mut self, id: &str, name: Option<&str>, color: Option<TagColor>) -> io::Result<Option<Tag>> {
+    /// Find a tag by id or (case-insensitive) name.
+    pub fn find_tag(&self, key: &str) -> Option<&Tag> {
+        let key = key.trim();
+        self.index.tags.iter().find(|t| t.id == key).or_else(|| self.index.tags.iter().find(|t| t.name.eq_ignore_ascii_case(key)))
+    }
+
+    pub fn update_tag(&mut self, id: &str, name: Option<&str>, color: Option<TagColor>, skip: Option<bool>) -> io::Result<Option<Tag>> {
         let Some(tag) = self.index.tags.iter_mut().find(|t| t.id == id) else { return Ok(None) };
         if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
             tag.name = n.chars().take(40).collect();
@@ -937,12 +1091,13 @@ impl Board {
         if let Some(c) = color {
             tag.color = c;
         }
+        tag.skip = skip.unwrap_or(tag.skip);
         let tag = tag.clone();
         self.save()?;
         Ok(Some(tag))
     }
 
-    /// Remove a tag, and take it off every item.
+    /// Remove a tag: take it off every item, and remove its zones.
     pub fn delete_tag(&mut self, id: &str) -> io::Result<bool> {
         let before = self.index.tags.len();
         self.index.tags.retain(|t| t.id != id);
@@ -951,6 +1106,88 @@ impl Board {
         }
         for item in &mut self.index.items {
             item.tags.retain(|t| t != id);
+        }
+        self.index.zones.retain(|z| z.tag != id);
+        self.save()?;
+        Ok(true)
+    }
+
+    // ---------- zones ----------
+
+    /// Where an item counts as being (`text`: of a text item).
+    fn middle(item: &Item, text: &str) -> (f64, f64) {
+        (item.x + item.w / 2.0, item.y + item.rough_height(text) / 2.0)
+    }
+
+    /// Ids of the tags an item gets from the zones it's in.
+    pub fn zone_tags(&self, item: &Item, text: &str) -> Vec<String> {
+        let at = Board::middle(item, text);
+        let mut tags: Vec<String> = vec![];
+        for z in self.index.zones.iter().filter(|z| z.page == item.page && z.has(at)) {
+            if !tags.contains(&z.tag) {
+                tags.push(z.tag.clone());
+            }
+        }
+        tags
+    }
+
+    fn items_in(&self, zone: &Zone) -> Vec<String> {
+        self.index.items.iter().filter(|i| i.page == zone.page)
+            .filter(|i| zone.has(Board::middle(i, &if i.kind == Kind::Text { self.read_text(i) } else { String::new() })))
+            .map(|i| i.id.clone()).collect()
+    }
+
+    /// The tag a zone should have: by id or name, made if there's none yet.
+    fn zone_tag(&mut self, key: &str) -> io::Result<String> {
+        match self.find_tag(key) {
+            Some(t) => Ok(t.id.clone()),
+            None => Ok(self.add_tag(key, None)?.id),
+        }
+    }
+
+    /// `id`: the one it had, when it's put back (undo).
+    pub fn add_zone(&mut self, tag: &str, page: Option<&str>, at: [f64; 4], id: Option<String>) -> io::Result<Zone> {
+        let invalid = |msg: &str| io::Error::new(io::ErrorKind::InvalidInput, msg.to_string());
+        let [x, y, w, h] = at;
+        if !at.iter().all(|v| v.is_finite()) || w < 20.0 || h < 20.0 {
+            return Err(invalid("a zone is at least 20 by 20 px"));
+        }
+        if id.as_ref().is_some_and(|id| self.index.zones.iter().any(|z| &z.id == id)) {
+            return Err(invalid("that zone is still there"));
+        }
+        let page = self.page_for(page)?;
+        let zone = Zone { id: id.unwrap_or_else(new_id), page, tag: self.zone_tag(tag)?, x, y, w, h };
+        self.index.zones.push(zone.clone());
+        self.save()?;
+        Ok(zone)
+    }
+
+    pub fn update_zone(&mut self, id: &str, p: ZonePatch) -> io::Result<Option<Zone>> {
+        let Some(n) = self.index.zones.iter().position(|z| z.id == id) else { return Ok(None) };
+        let old = self.index.zones[n].clone();
+        let mut zone = Zone {
+            x: p.x.unwrap_or(old.x), y: p.y.unwrap_or(old.y),
+            w: p.w.unwrap_or(old.w).max(20.0), h: p.h.unwrap_or(old.h).max(20.0), ..old.clone()
+        };
+        if let Some(t) = &p.tag {
+            zone.tag = self.zone_tag(t)?;
+        }
+        let along: HashSet<String> = p.items.unwrap_or_else(|| if p.move_items { self.items_in(&old) } else { vec![] }).into_iter().collect();
+        for i in self.index.items.iter_mut().filter(|i| i.page == old.page && along.contains(&i.id)) {
+            i.x += zone.x - old.x;
+            i.y += zone.y - old.y;
+        }
+        self.index.zones[n] = zone.clone();
+        self.save()?;
+        Ok(Some(zone))
+    }
+
+    /// Remove a zone (what's in it stays, without the zone's tag).
+    pub fn delete_zone(&mut self, id: &str) -> io::Result<bool> {
+        let before = self.index.zones.len();
+        self.index.zones.retain(|z| z.id != id);
+        if self.index.zones.len() == before {
+            return Ok(false);
         }
         self.save()?;
         Ok(true)
@@ -998,6 +1235,7 @@ impl Board {
             self.delete(item)?;
         }
         self.index.pages.retain(|p| p.id != id);
+        self.index.zones.retain(|z| z.page != id);
         self.save()?;
         Ok(Some(ids.len()))
     }
@@ -1010,7 +1248,8 @@ impl Board {
     }
 
     /// The page and position for something that will be added later.
-    pub fn reserve(&self, place: &Place, w: f64) -> io::Result<(String, f64, f64)> {
+    pub fn reserve(&self, place: &Place, w: f64, h: f64) -> io::Result<(String, f64, f64)> {
+        let place = &self.settle(place.clone(), w, h)?;
         let page = self.page_for(place.page.as_deref())?;
         let (x, y) = self.place(place, w, &page);
         Ok((page, x, y))
@@ -1211,6 +1450,45 @@ mod tests {
         b.show_on_page(&a.id, on(&third)).unwrap();
         b.delete_page(&second).unwrap();
         assert!(b.index.items.len() == 2 && dir.join(&a.file).is_file());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn zones_tag_what_is_in_them() {
+        let dir = std::env::temp_dir().join(format!("moodboard-zones-{}", new_id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut b = Board::open(&dir).unwrap();
+        let at = |x: f64, y: f64| Place { x: Some(x), y: Some(y), w: Some(100.0), ..Default::default() };
+        let a = b.add_text("in", at(10.0, 10.0)).unwrap();
+        let out = b.add_text("out", at(960.0, 10.0)).unwrap();   // (its middle is past the edge)
+        let z = b.add_zone("Film", None, [0.0, 0.0, 1000.0, 400.0], None).unwrap();
+        let film = b.find_tag("film").unwrap().id.clone();
+        let of = |b: &Board, id: &str| b.zone_tags(b.index.items.iter().find(|i| i.id == id).unwrap(), "in");
+        assert_eq!(of(&b, &a.id), [film.clone()]);
+        assert!(of(&b, &out.id).is_empty());
+        assert!(a.tags.is_empty());
+
+        // Put into the zone: free spots, not covering anything, nor in a zone inside it.
+        b.add_zone("Inner", None, [300.0, 0.0, 600.0, 400.0], None).unwrap();
+        let into = |w: f64| Place { w: Some(w), zone: Some("Film".into()), ..Default::default() };
+        let n = b.add_text("one", into(100.0)).unwrap();
+        assert!(n.x >= 134.0 && n.x + n.w <= 300.0 || n.y > 40.0, "{n:?}");
+        assert_eq!(of(&b, &n.id), [film.clone()]);
+        assert!(b.add_text("too wide", into(2000.0)).is_err());
+        assert!(b.add_text("x", Place { zone: Some("nope".into()), ..Default::default() }).is_err());
+        assert_eq!(b.settle_anyway(into(2000.0), 2000.0, 10.0).zone, None);
+        let moved = b.update(&out.id, ItemPatch { zone: Some("Film".into()), ..Default::default() }).unwrap().unwrap();
+        assert_eq!(of(&b, &moved.id), [film.clone()]);
+
+        // Moved along, or not.
+        b.update_zone(&z.id, ZonePatch { x: Some(5000.0), items: Some(vec![a.id.clone()]), ..Default::default() }).unwrap();
+        assert_eq!(b.index.items.iter().find(|i| i.id == a.id).unwrap().x, 5010.0);
+        assert!(of(&b, &n.id).is_empty());
+        // It's all kept, and a tag takes its zones with it.
+        let mut b = Board::open(&dir).unwrap();
+        assert_eq!(b.index.zones.len(), 2);
+        b.delete_tag(&film).unwrap();
+        assert_eq!(b.index.zones.len(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

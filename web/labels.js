@@ -8,7 +8,8 @@ ICONS.dots = '<circle cx="6" cy="12" r=".6"/><circle cx="12" cy="12" r=".6"/><ci
 const TAG_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink'];
 
 const isDisabled = (it) => it?.priority === 'disabled';
-const tagsOf = (it) => it?.tags || [];
+const tagsOf = (it) => it?.tags || [];           // its own
+const zoneTagsOf = (it) => it?.zone_tags || [];   // from the zones it's in
 const boardTags = () => board?.tags || [];
 
 // ---------- popover menus (screen space, one at a time) ----------
@@ -25,8 +26,10 @@ function lbSoftRefresh() {
 
 function lbClose() {
   if (!lbMenu) return;
-  lbMenu.root.remove();
+  const { root, onClose } = lbMenu;
   lbMenu = null;
+  root.remove();
+  onClose?.();
 }
 
 function lbPlace() {
@@ -103,7 +106,7 @@ document.addEventListener('pointerdown', (e) => {
   lbClose();
 }, true);
 document.addEventListener('keydown', (e) => {
-  if (lbMenu && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); lbClose(); }
+  if (lbMenu && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); lbMenu.cancelled = true; lbClose(); }
 }, true);
 document.addEventListener('wheel', (e) => {
   if (lbMenu && !lbMenu.root.contains(e.target)) lbClose();
@@ -166,11 +169,13 @@ async function updateTag(tagId, patch) {
   const cur = boardTags().find((x) => x.id === tagId);
   if (cur) Object.assign(cur, t && t.id ? t : patch);
   refreshAllChips();
+  renderZones();
 }
 
 async function deleteTag(tagId) {
   await api('DELETE', '/api/tags/' + encodeURIComponent(tagId));
   if (board) board.tags = boardTags().filter((x) => x.id !== tagId);
+  if (board) { board.zones = boardZones().filter((z) => z.tag !== tagId); renderZones(); }
   for (const it of items.values()) {
     if (tagsOf(it).includes(tagId)) { it.tags = it.tags.filter((t) => t !== tagId); upsert(it); }
   }
@@ -244,17 +249,18 @@ function tagMenu(anchor, id) {
         try { await updateTag(t.id, { color: c }); } catch (err) { toast(err.message); }
         if (lbMenu === m) m.refresh();
       });
-      const uses = [...items.values()].filter((it) => tagsOf(it).includes(t.id)).length;
+      const uses = [...all.values()].filter((it) => tagsOf(it).includes(t.id) || zoneTagsOf(it).includes(t.id)).length;
+      const zoned = boardZones().filter((z) => z.tag === t.id).length;
       const del = el('button', 'lb-del' + (confirmDel === t.id ? ' confirm' : ''));
       del.type = 'button';
       if (confirmDel === t.id) {
-        del.innerHTML = icon('trash', 15) + `<span>Delete from ${uses === 1 ? '1 item' : uses + ' items'}?</span><small>Confirm</small>`;
+        del.innerHTML = icon('trash', 15) + `<span>Delete from ${uses === 1 ? '1 item' : uses + ' items'}${zoned ? ', with its zone' + (zoned > 1 ? 's' : '') : ''}?</span><small>Confirm</small>`;
       } else {
         del.innerHTML = icon('trash', 15) + '<span>Delete tag</span>' +
           (uses ? `<small>on ${uses === 1 ? '1 item' : uses + ' items'}</small>` : '');
       }
       del.onclick = async () => {
-        if (!uses || confirmDel === t.id) {
+        if (!(uses || zoned) || confirmDel === t.id) {
           try { await deleteTag(t.id); } catch (err) { toast(err.message); }
           editingId = confirmDel = null;
         } else {
@@ -262,7 +268,7 @@ function tagMenu(anchor, id) {
         }
         if (lbMenu === m) m.refresh();
       };
-      box.append(name, sw, del);
+      box.append(name, sw, skipSwitch(t, () => { if (lbMenu === m) m.refresh(); }), del);
       return box;
     }
 
@@ -281,7 +287,9 @@ function tagMenu(anchor, id) {
         const dot = el('span', 'lb-dot lb-c-' + t.color);
         const chk = el('span', 'lb-check');
         if (on.has(t.id)) chk.innerHTML = icon('check', 16);
-        tog.append(dot, el('span', 'lb-tag-name', t.name), chk);
+        tog.append(dot, el('span', 'lb-tag-name', t.name));
+        if (zoneTagsOf(it).includes(t.id)) tog.append(el('span', 'lb-from', 'from its zone'));
+        tog.append(chk);
         tog.onclick = () => { toggleTag(id, t.id); input.focus({ preventScroll: true }); };
         const more = el('button', 'lb-more');
         more.type = 'button';
@@ -327,12 +335,30 @@ function tagMenu(anchor, id) {
 
 // ---------- on the board ----------
 
+// Only the item that's pointed at or selected shows its tags, so only that one
+// has chips: with zones nearly every item has a tag, and hundreds of unseen
+// chips would slow the board down.
+let chipsFor = null;   // id of the item that's pointed at
+viewport.addEventListener('pointerover', (e) => {
+  const id = e.target.closest?.('.item')?.dataset.id || null;
+  if (id === chipsFor) return;
+  const before = chipsFor;
+  chipsFor = id;
+  for (const i of [before, id]) if (i && nodes.has(i) && items.has(i)) renderChips(nodes.get(i), items.get(i));
+});
+viewport.addEventListener('pointerleave', () => {
+  const id = chipsFor;
+  chipsFor = null;
+  if (id && nodes.has(id) && items.has(id)) renderChips(nodes.get(id), items.get(id));
+});
+
 function renderChips(node, it) {
   const byId = new Map(boardTags().map((t) => [t.id, t]));
-  const tags = tagsOf(it).map((t) => byId.get(t)).filter(Boolean);
+  const own = new Set(tagsOf(it));
+  const tags = [...new Set([...own, ...zoneTagsOf(it)])].map((t) => byId.get(t)).filter(Boolean);
   // An invisible frame the size of the image (or the whole text item) holds the chips.
   let frame = node.querySelector(':scope > .lb-chips-frame');
-  if (!tags.length) { frame?.remove(); return; }
+  if (!tags.length || (it.id !== chipsFor && it.id !== selectedId)) { frame?.remove(); return; }
   if (!frame) {
     frame = el('div', 'lb-chips-frame');
     frame.append(el('div', 'lb-chips'));
@@ -340,10 +366,10 @@ function renderChips(node, it) {
   }
   if (it.kind !== 'text') frame.style.aspectRatio = it.iw && it.ih ? `${it.iw} / ${it.ih}` : '1';
   const box = frame.firstChild;
-  const key = tags.map((t) => t.id + ':' + t.color + ':' + t.name).join('|');
+  const key = tags.map((t) => t.id + ':' + own.has(t.id) + ':' + t.color + ':' + t.name).join('|');
   if (box.dataset.key === key) return;
   box.dataset.key = key;
-  box.replaceChildren(...tags.map((t) => el('span', 'lb-chip lb-c-' + t.color, t.name)));
+  box.replaceChildren(...tags.map((t) => el('span', 'lb-chip lb-c-' + t.color + (own.has(t.id) ? '' : ' from-zone'), t.name)));
 }
 
 hooks.itemTools.push((inner, item, node) => {
@@ -367,7 +393,7 @@ hooks.itemRender.push((node, it) => {
     btn.title = disabled ? 'Disabled: assistants skip it. Click to enable' : 'Disable: stays on the board, but assistants skip it';
   }
   const tb = node.querySelector('.lb-tag-btn');
-  if (tb) tb.classList.toggle('has', tagsOf(it).length > 0);
+  if (tb) tb.classList.toggle('has', tagsOf(it).length + zoneTagsOf(it).length > 0);
 
   renderChips(node, it);
   if (lbMenu && lbMenu.itemId === it.id) lbSoftRefresh();
