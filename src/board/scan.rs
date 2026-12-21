@@ -2,23 +2,23 @@
 //! it or removed from it outside the app.
 
 use super::names::{hidden, unique_path};
-use super::{Board, IMAGES_DIR, Item, Kind, Stamp, TEXTS_DIR, VIDEOS_DIR, default_page_id, sanitize};
+use super::{Board, IMAGES_DIR, Item, Kind, Map, Stamp, TEXTS_DIR, VIDEOS_DIR, default_page_id, sanitize};
 use crate::error::Result;
 use crate::media::{mp4::video_info, sniff::{ext_of, has_ext}};
 use super::model::{IMAGE_EXTS, VIDEO_EXTS};
-use std::{collections::{HashMap, HashSet}, fs, path::Path};
+use std::{collections::HashSet, fs, path::Path};
 
 /// What's in a board's images/, videos/ and texts/ folders: each file's
 /// stamp, and the files in order. Made without the board (it takes a while
 /// on a large one), then given to `Board::apply`.
 pub struct Listing {
-    now: HashMap<String, Stamp>,
+    now: Map<String, Stamp>,
     listed: Vec<(Kind, String)>,
 }
 
 impl Listing {
     pub fn of(root: &Path) -> Listing {
-        let mut now: HashMap<String, Stamp> = HashMap::new();
+        let mut now: Map<String, Stamp> = Map::default();
         let mut listed = vec![];
         for kind in [Kind::Image, Kind::Video, Kind::Text] {
             let Ok(entries) = fs::read_dir(root.join(kind.dir())) else { continue };

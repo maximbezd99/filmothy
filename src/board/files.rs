@@ -3,9 +3,8 @@
 //! through again now and then (see `scan`), which notices files changed
 //! outside the app.
 
-use super::{Board, Item, Kind};
+use super::{Board, Item, Kind, Map};
 use std::{
-    collections::HashMap,
     fs,
     path::Path,
     sync::Arc,
@@ -39,8 +38,8 @@ impl Stamp {
 
 #[derive(Default)]
 pub(super) struct Files {
-    stamps: HashMap<String, Stamp>,
-    texts: HashMap<String, Arc<str>>,
+    stamps: Map<String, Stamp>,
+    texts: Map<String, Arc<str>>,
     /// Files found changed since the board last said what changed.
     pub(super) noticed: Vec<String>,
 }
@@ -92,7 +91,7 @@ impl Files {
 
     /// The files as they are now (`now`, from a listing of the folder): those
     /// changed outside the app are read again when needed. -> those that changed.
-    pub(super) fn restat(&mut self, root: &Path, now: HashMap<String, Stamp>) -> Vec<String> {
+    pub(super) fn restat(&mut self, root: &Path, now: Map<String, Stamp>) -> Vec<String> {
         let mut changed = vec![];
         for (f, s) in now {
             match self.stamps.get_mut(&f) {

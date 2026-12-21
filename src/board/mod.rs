@@ -17,6 +17,7 @@ mod files;
 mod generation;
 mod items;
 mod layout;
+mod map;
 mod model;
 mod names;
 mod pages;
@@ -26,6 +27,7 @@ mod tags;
 mod zones;
 
 pub use changes::Changes;
+pub use map::Map;
 pub use files::Stamp;
 pub use generation::{GenRef, Generation, GenerationStatus, Job, Media, RefRole};
 pub use model::*;
@@ -36,7 +38,6 @@ pub use tags::tag_name;
 use crate::error::{Error, Result};
 use files::Files;
 use std::{
-    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -59,9 +60,9 @@ pub struct Board {
     /// What changed since `take_changes` was last called.
     changes: Changes,
     /// Where each item is in `index.items`, by id…
-    at: HashMap<String, usize>,
+    at: Map<String, usize>,
     /// …and the ids of the items showing each file.
-    by_file: HashMap<String, Vec<String>>,
+    by_file: Map<String, Vec<String>>,
     /// The last id given out (time in ns, and a count within it).
     last_id: (u64, u64),
 }
@@ -88,7 +89,7 @@ impl Board {
             serde_json::from_str(&fs::read_to_string(&index_path)?)
                 .map_err(|e| Error::new(crate::error::Kind::Unreadable, format!("{INDEX_FILE} is not valid: {e}")))?
         };
-        let mut board = Board { root, index, files: Default::default(), changes: Changes::default(), at: HashMap::new(), by_file: HashMap::new(), last_id: (0, 0) };
+        let mut board = Board { root, index, files: Default::default(), changes: Changes::default(), at: Map::default(), by_file: Map::default(), last_id: (0, 0) };
         board.reindex();
         let paged = board.fix_pages();
         let found = board.rescan()?;
