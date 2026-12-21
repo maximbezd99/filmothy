@@ -28,9 +28,11 @@ const LINKS_TO_BROWSER: &str = r#"(() => {
   }, true);
 })();"#;
 
-/// The window has no title bar, only its three buttons floating over the page. The page's
-/// empty top edge (52px) moves the window as a title bar would, and a double-click zooms it.
+/// The window has no title bar, only its three buttons floating over the page: the board's
+/// bars move down to clear them (`.mac-app` in style.css). The page's empty top edge (52px)
+/// moves the window as a title bar would, and a double-click zooms it.
 const NO_TITLE_BAR: &str = r#"(() => {
+  document.documentElement.classList.add('mac-app');
   const TOP = 52, EMPTY = 'html, body, #home, .home-head, #viewport, #zones, #world';
   addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.clientY > TOP || !e.target.matches?.(EMPTY)) return;
