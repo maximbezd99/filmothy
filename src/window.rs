@@ -3,9 +3,10 @@
 
 use muda::{AboutMetadata, Menu, PredefinedMenuItem as Item, Submenu};
 use tao::{
-    dpi::LogicalSize,
+    dpi::{LogicalPosition, LogicalSize},
     event::{Event, StartCause, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    platform::macos::WindowBuilderExtMacOS,
     window::WindowBuilder,
 };
 use wry::{NewWindowResponse, WebViewBuilder};
@@ -27,12 +28,39 @@ const LINKS_TO_BROWSER: &str = r#"(() => {
   }, true);
 })();"#;
 
+/// The window has no title bar, only its three buttons over the page: the page makes room
+/// for them (`.mac-app` in style.css), and its empty top edge moves the window as a title
+/// bar would (a double-click zooms it): the strip the buttons sit in, 52px tall.
+const NO_TITLE_BAR: &str = r#"(() => {
+  document.documentElement.classList.add('mac-app');
+  const TOP = 52, EMPTY = 'html, body, #home, .home-head, #viewport, #zones, #world';
+  addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.clientY > TOP || !e.target.matches?.(EMPTY)) return;
+    e.preventDefault(); e.stopPropagation();
+    window.ipc.postMessage(e.detail === 2 ? 'zoom' : 'drag');
+  }, true);
+  addEventListener('dblclick', (e) => { if (e.clientY <= TOP && e.target.matches?.(EMPTY)) e.stopPropagation(); }, true);
+})();"#;
+/// Where the buttons sit: in line with the board's floating bars (style.css `.topbar`).
+const BUTTONS: LogicalPosition<f64> = LogicalPosition::new(20.0, 41.0);
+
+/// What the page asks of the window.
+enum Ask {
+    Drag,
+    Zoom,
+}
+
 /// Shows the board at `url` until the window is closed, then ends the app (and so the
 /// server, if it runs in here). `runtime` runs the server meanwhile.
 pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
-    let event_loop = EventLoop::new();
+    let event_loop = EventLoopBuilder::<Ask>::with_user_event().build();
+    let asks = event_loop.create_proxy();
     let window = WindowBuilder::new()
         .with_title("Moodboard")
+        .with_title_hidden(true)
+        .with_titlebar_transparent(true)
+        .with_fullsize_content_view(true)
+        .with_traffic_light_inset(BUTTONS)
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(480.0, 360.0))
         .build(&event_loop)
@@ -41,7 +69,14 @@ pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
     let webview = WebViewBuilder::new()
         .with_url(url)
         .with_initialization_script(LINKS_TO_BROWSER)
-        .with_ipc_handler(|r| open_in_browser(r.body()))
+        .with_initialization_script(NO_TITLE_BAR)
+        .with_ipc_handler(move |r| {
+            let _ = match r.body().as_str() {
+                "drag" => asks.send_event(Ask::Drag),
+                "zoom" => asks.send_event(Ask::Zoom),
+                url => Ok(open_in_browser(url)),
+            };
+        })
         // The board's own pages stay in the window; anything else goes to the browser.
         .with_navigation_handler(move |to| {
             let here = to == home || to.starts_with(&format!("{home}/")) || to.starts_with("about:") || to.starts_with("blob:");
@@ -68,6 +103,8 @@ pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
         match event {
             Event::NewEvents(StartCause::Init) => menu.init_for_nsapp(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            Event::UserEvent(Ask::Drag) => drop(window.drag_window()),
+            Event::UserEvent(Ask::Zoom) => window.set_maximized(!window.is_maximized()),
             _ => {}
         }
     })

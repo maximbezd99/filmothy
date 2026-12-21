@@ -681,3 +681,13 @@ body.locked #empty-hint .keys { display: none; }
 /* Touch screens: no soft shadow under each picture: redrawing dozens of blurred
    shadows is a big part of what makes a phone stutter while the board moves. */
 @media (pointer: coarse) { .item.image img { box-shadow: none; } }
+
+/* ---------- the macOS app: no title bar, its three buttons float at the top left ---------- */
+
+.mac-app .topbar, .mac-app .corner { top: 18px; }
+.mac-app .topbar { left: 92px; max-width: calc(100% - 110px); }
+.mac-app .brand { margin-left: clamp(0px, 48px - (100vw - 1160px) / 2, 48px); }
+@media (max-width: 640px) {
+  .mac-app .topbar { max-width: calc(100% - 206px); }
+  .mac-app .brand { margin-left: 76px; }
+}
