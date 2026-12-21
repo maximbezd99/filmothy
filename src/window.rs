@@ -28,11 +28,9 @@ const LINKS_TO_BROWSER: &str = r#"(() => {
   }, true);
 })();"#;
 
-/// The window has no title bar, only its three buttons over the page: the page makes room
-/// for them (`.mac-app` in style.css), and its empty top edge moves the window as a title
-/// bar would (a double-click zooms it): the strip the buttons sit in, 52px tall.
+/// The window has no title bar, only its three buttons floating over the page. The page's
+/// empty top edge (52px) moves the window as a title bar would, and a double-click zooms it.
 const NO_TITLE_BAR: &str = r#"(() => {
-  document.documentElement.classList.add('mac-app');
   const TOP = 52, EMPTY = 'html, body, #home, .home-head, #viewport, #zones, #world';
   addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.clientY > TOP || !e.target.matches?.(EMPTY)) return;
@@ -41,7 +39,7 @@ const NO_TITLE_BAR: &str = r#"(() => {
   }, true);
   addEventListener('dblclick', (e) => { if (e.clientY <= TOP && e.target.matches?.(EMPTY)) e.stopPropagation(); }, true);
 })();"#;
-/// Where the buttons sit: in line with the board's floating bars (style.css `.topbar`).
+/// Where the three buttons sit.
 const BUTTONS: LogicalPosition<f64> = LogicalPosition::new(20.0, 41.0);
 
 /// What the page asks of the window.
