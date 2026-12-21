@@ -6,6 +6,7 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
+    platform::macos::WindowBuilderExtMacOS,
     window::WindowBuilder,
 };
 use wry::{NewWindowResponse, WebViewBuilder};
@@ -33,6 +34,8 @@ pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title("Moodboard")
+        // (the title bar stays, empty: the window is named in the menu bar and Dock)
+        .with_title_hidden(true)
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(480.0, 360.0))
         .build(&event_loop)
