@@ -8,7 +8,7 @@ mod common;
 // (in a module, so that `cargo test props` finds them by name)
 mod props {
     use crate::common::{self, Live, large, tempdir};
-    use moodboard::app::{Store, find_preview_image, views::item_value};
+    use moodboard::app::{Store, TextKeys, find_preview_image, views::item_value, wanted};
     use moodboard::board::{
         Board, Deleted, Generation, GenerationStatus, INDEX_FILE, Index, Item, ItemPatch, Keyframe, Kind, Place, ZonePatch,
         sanitize, tag_name, text_height,
@@ -316,6 +316,39 @@ mod props {
         fn a_board_stays_whole_and_pages_keep_up(ops in proptest::collection::vec(op(), 1..60)) {
             run_ops(&ops);
         }
+
+        /// Search, which looks only at what changed, misses nothing: whatever
+        /// is done, a look through the whole board then finds nothing new.
+        #[test]
+        fn search_keeps_up(ops in proptest::collection::vec(op(), 1..60)) {
+            search_ops(&ops);
+        }
+    }
+
+    /// Do `ops` to a new board; after each, make searchable what search finds
+    /// new among the items that changed (as its worker does). -> panics if a
+    /// look through the whole board finds anything left.
+    fn search_ops(ops: &[Op]) {
+        let dir = tempdir::Dir::new();
+        let mut live = Live::new(Board::open(&dir.0).unwrap());
+        let (keys, failed, mut undo) = (std::sync::Mutex::new(TextKeys::default()), HashSet::new(), vec![]);
+        let mut store = Store::load(&dir.0);
+        let send = |store: &mut Store, found: Vec<(String, moodboard::app::Source)>| {
+            for (k, _) in found {
+                store.add(&k, &[0.5; 768]).unwrap();
+            }
+        };
+        // (the board opened: all of it)
+        let found = wanted(&keys, &live.b, &store, &failed, None);
+        send(&mut store, found);
+        for op in ops {
+            apply(&mut live.b, op, &mut undo);
+            let changed: HashSet<String> = live.commit().items.into_iter().collect();
+            let found = wanted(&keys, &live.b, &store, &failed, Some(&changed));
+            send(&mut store, found);
+        }
+        let left: Vec<String> = wanted(&keys, &live.b, &store, &failed, None).into_iter().map(|(k, _)| k).collect();
+        assert!(left.is_empty(), "following the changes missed {left:?}");
     }
 
     // Failures proptest found once, replayed for good.

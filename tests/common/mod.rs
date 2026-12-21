@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use moodboard::app::views::Views;
-use moodboard::board::{Board, ItemPatch};
+use moodboard::board::{Board, Changes, ItemPatch};
 
 /// A board of `n` items in a new folder: 55% images, 35% texts, 10% videos
 /// (without keyframes), in 20 zones.
@@ -56,8 +56,8 @@ impl Live {
         Live { views: Views::new(&b, 1), b, rev: 1 }
     }
 
-    /// What a change did, made known.
-    pub fn commit(&mut self) {
+    /// What a change did, made known. -> what changed.
+    pub fn commit(&mut self) -> Changes {
         let changes = self.b.take_changes();
         if changes.index {
             self.b.save().unwrap();
@@ -66,6 +66,7 @@ impl Live {
             self.rev += 1;
             self.views.apply(&self.b, &changes, self.rev);
         }
+        changes
     }
 
     /// The board for the web page, all of it or what changed after `since`.

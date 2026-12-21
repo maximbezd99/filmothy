@@ -28,7 +28,7 @@ pub use connect::{SignIns, pasted_code};
 pub use fetch::{MAX_UPLOAD, find_preview_image};
 pub use generate::{GenerateBody, RefInput, VideoBody, keys::read_key_file};
 pub use pick::{Pick, Picked, pick};
-pub use search::{Hit, SearchOut, Store};
+pub use search::{Hit, SearchOut, Source, Store, TextKeys, wanted};
 pub use settings::Settings;
 pub use views::out::*;
 pub use crate::openrouter::{images::{ImageModel, ImagePrice}, videos::{Audio, VideoModel, VideoPrice}};

@@ -18,12 +18,13 @@ mod index;
 mod store;
 mod work;
 
+pub use index::{Source, TextKeys, wanted};
 pub use store::Store;
 
 use super::AppState;
 use crate::board::{Board, Item, Kind, Priority};
 use crate::error::{Error, Kind as ErrorKind, Result};
-use index::{TextKeys, pictures, with_text_keys};
+use index::{pictures, with_text_keys};
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::{BTreeSet, HashSet}, path::Path, sync::Mutex};
