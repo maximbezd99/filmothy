@@ -17,6 +17,9 @@ fn read<T: DeserializeOwned>(args: Value) -> Result<T> {
 }
 
 pub async fn call(s: &Shared, name: &str, a: Value) -> Result<Value> {
+    if let Some(done) = super::timeline::call(s, name, a.clone()).await {
+        return done;
+    }
     match name {
         "list_boards" => Ok(list_boards(s).await),
         "open_board" => { s.open(&read::<OpenBoard>(a)?.name).await?; get_board(s).await }

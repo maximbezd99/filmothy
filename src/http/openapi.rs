@@ -1,7 +1,7 @@
 //! OpenAPI spec for the REST API, generated from the handlers and the types
 //! they answer with. Served at `/openapi.json`.
 
-use super::{boards, files, generate, items, labels};
+use super::{boards, files, generate, items, labels, timelines};
 use crate::app::Shared;
 use axum::{extract::State, http::header, response::IntoResponse};
 use utoipa::{OpenApi, openapi::server::Server};
@@ -35,6 +35,19 @@ its top-left corner.",
         items::show_item,
         items::delete_item,
         items::restore_item,
+        timelines::create,
+        timelines::list,
+        timelines::get,
+        timelines::edit,
+        timelines::replace,
+        timelines::frame,
+        timelines::frames,
+        timelines::live,
+        timelines::levels,
+        timelines::card,
+        timelines::render,
+        timelines::render_status,
+        timelines::stop_render,
         labels::create_tag,
         labels::update_tag,
         labels::delete_tag,
@@ -57,6 +70,7 @@ its top-left corner.",
     tags(
         (name = "boards", description = "Boards: list, open, create"),
         (name = "items", description = "Images, videos and text on the open board"),
+        (name = "timelines", description = "Timelines: video edits made of other items on the board (videos, images, texts, sounds) on tracks; frames, loudness and rendering"),
         (name = "tags", description = "Tags on the open board"),
         (name = "zones", description = "Zones: rectangles that give their tag to the items in them"),
         (name = "pages", description = "Pages of the open board (every item is on one page; the same thing can be shown on several)"),

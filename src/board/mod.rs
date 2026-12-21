@@ -4,9 +4,12 @@
 //!   <folder>/images/          image files
 //!   <folder>/videos/          video files
 //!   <folder>/texts/           text references, one .md file each
+//!   <folder>/audio/           sounds: music, voices
+//!   <folder>/timelines/       video edits, one .json file each (see `timeline`)
 //!   <folder>/.posters/        a still from a video the server can't read (made by the browser)
 //!   <folder>/.frames/         keyframes of each video
 //!   <folder>/.trash/          files of deleted items (recoverable by hand)
+//!   <folder>/.renders/        timelines being rendered, and parts rendered to look at
 //!
 //! `Board` keeps its index to itself: it's read through its methods, and
 //! changed only through them, each of which marks what it changed (see
@@ -24,6 +27,7 @@ mod pages;
 pub mod peek;
 mod scan;
 mod tags;
+pub mod timeline;
 mod zones;
 
 pub use changes::Changes;
@@ -48,9 +52,13 @@ pub const INDEX_FILE: &str = "moodboard.json";
 pub const IMAGES_DIR: &str = "images";
 pub const VIDEOS_DIR: &str = "videos";
 pub const TEXTS_DIR: &str = "texts";
+pub const AUDIO_DIR: &str = "audio";
+pub const TIMELINES_DIR: &str = "timelines";
 pub const POSTERS_DIR: &str = ".posters";
 pub const FRAMES_DIR: &str = ".frames";
 pub const TRASH_DIR: &str = ".trash";
+/// Timelines rendered to video, before they go on the board (and parts kept just to look at).
+pub const RENDERS_DIR: &str = ".renders";
 
 pub struct Board {
     root: PathBuf,
@@ -78,7 +86,7 @@ impl Board {
             return Err(Error::not_found("folder does not exist"));
         }
         let root = dir.canonicalize()?;
-        for d in [IMAGES_DIR, VIDEOS_DIR, TEXTS_DIR] {
+        for d in [IMAGES_DIR, VIDEOS_DIR, TEXTS_DIR, AUDIO_DIR, TIMELINES_DIR] {
             fs::create_dir_all(root.join(d))?;
         }
         let index_path = root.join(INDEX_FILE);

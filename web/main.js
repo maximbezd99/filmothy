@@ -25,6 +25,7 @@ import * as home from './home/home.js';
 import * as pages from './organize/pages.js';
 import * as search from './organize/search.js';
 import * as tags from './organize/tags.js';
+import * as timeline from './timeline/item.js';
 import * as zones from './organize/zones.js';
 import { el } from './ui/dom.js';
 import { fillIcons } from './ui/icons.js';
@@ -52,6 +53,7 @@ pages.install();
 video.install();
 videoGen.install();
 zones.install();
+timeline.install();
 const sceneReady = startScene();
 search.install();
 

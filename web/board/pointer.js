@@ -1,6 +1,7 @@
 // The pointer on the board: what it points at, pressing, dragging and resizing items,
 // panning, pinching (fingers, and Safari's gestures), the wheel and double-clicks.
 
+import { hooks } from '../core/hooks.js';
 import { state } from '../core/state.js';
 import { scene } from '../gpu/scene.js';
 import { clamp } from '../lib/geometry.js';
@@ -136,6 +137,15 @@ function endDrag() {
   if (d.type === 'pan' || d.type === 'pinch') return;
   const it = state.items.get(d.id);
   if (!it) return;
+  // Dropped onto something that takes it (a timeline's track): it stays where it was.
+  if (d.moved && d.type === 'move' && d.cx != null && hooks.dropped.some((f) => f(it, d.cx, d.cy))) {
+    it.x = d.ox; it.y = d.oy;
+    const node = state.nodes.get(it.id);
+    if (node) { node.style.left = it.x + 'px'; node.style.top = it.y + 'px'; node.classList.remove('carried'); }
+    place(it);
+    if (d.raised) save(it.id, { z: it.z });
+    return;
+  }
   const patch = {};
   if (d.moved && d.type === 'move') Object.assign(patch, { x: it.x, y: it.y });
   if (d.moved && d.type === 'resize') patch.w = it.w;
@@ -278,6 +288,8 @@ export function install() {
       it.y = Math.round(state.drag.oy + dy / state.view.s);
       node.style.left = it.x + 'px';
       node.style.top = it.y + 'px';
+      state.drag.cx = e.clientX; state.drag.cy = e.clientY;
+      for (const f of hooks.dragging) f(it, e.clientX, e.clientY);
     } else {
       it.w = Math.round(Math.max(60, state.drag.ow + dx / state.view.s));
       node.style.width = it.w + 'px';

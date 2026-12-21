@@ -9,8 +9,23 @@ export const linesOf = (text, font, w) => text.replace(/\n$/, '').split('\n').re
 // The words an item shows: a text's text, or a picture's caption.
 export const words = (it) => (it.kind === 'text' ? it.text : it.caption) || '';
 
-// The height of an image or video, without its caption.
-export const pictureHeight = (it) => (it.iw && it.ih ? (it.w * it.ih) / it.iw : it.w);
+// How high a sound is, and a timeline's tracks and controls under its picture (as the
+// server has them: AUDIO_HEIGHT, TIMELINE_PANEL).
+export const AUDIO_HEIGHT = 88;
+export const TIMELINE_PANEL = 190;
+
+// A timeline's picture size (16:9 if it can't be read).
+export const shapeOf = (it) => {
+  const t = it.timeline;
+  return t && t.width >= 1 && t.height >= 1 ? [t.width, t.height] : [16, 9];
+};
+
+// The height of an image, video, sound or timeline, without its caption.
+export const pictureHeight = (it) => {
+  if (it.kind === 'audio') return AUDIO_HEIGHT;
+  if (it.kind === 'timeline') { const [w, h] = shapeOf(it); return it.w * h / w + TIMELINE_PANEL; }
+  return it.iw && it.ih ? (it.w * it.ih) / it.iw : it.w;
+};
 
 // The way the server guesses it (Item::rough_height): for what's in a zone, both agree.
 export const roughHeight = (it) => (it.kind === 'text' ? linesOf(it.text || '', it.font || 28, it.w) * (it.font || 28) * 1.2 + 4 : pictureHeight(it));

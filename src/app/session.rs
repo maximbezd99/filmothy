@@ -41,6 +41,7 @@ impl AppState {
             let rev = self.clock.tick();
             open.views.apply(&open.board, &changes, rev);
             self.keyframes.wake();
+            self.sounds.wake();
             // (only what changed: looking through the whole board each time is slow on a large one)
             self.search.changed(&changes.items);
         }
@@ -54,6 +55,7 @@ impl AppState {
         self.watch_open(Some(board.root()));
         app.open = Some(Open { board, views });
         self.keyframes.wake();
+        self.sounds.wake();
         self.search.wake();
     }
 }

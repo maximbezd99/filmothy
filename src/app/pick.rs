@@ -108,7 +108,7 @@ impl AppState {
                 } else {
                     "a video with no still to show yet (one is made when the board is open in a browser)"
                 }))?,
-                Kind::Text => return Err(Error::invalid(format!("item {id} is not an image"))),
+                Kind::Text | Kind::Audio | Kind::Timeline => return Err(Error::invalid(format!("item {id} is not an image"))),
             };
             let path = b.resolve(file).ok_or_else(|| Error::not_found("image file is missing"))?;
             Ok((item.clone(), path))

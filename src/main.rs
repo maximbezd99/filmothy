@@ -64,6 +64,12 @@ enum Command {
         #[arg(long, default_value_t = DEFAULT_PORT)]
         port: u16,
     },
+    /// Which ffmpeg it renders timelines with
+    Ffmpeg {
+        /// Just the folder it's in
+        #[arg(long)]
+        dir: bool,
+    },
 }
 
 /// Built as the macOS app (`cargo app`): the board opens in a window of its own.
@@ -80,6 +86,19 @@ fn main() {
     let _ = (window, runtime);
 }
 
+/// Where the ffmpeg in use is, its version and how it makes H.264 (`cargo app` copies it into the app).
+fn say_ffmpeg(dir: bool) {
+    match moodboard::media::ffmpeg::Ffmpeg::find() {
+        Ok(f) if dir => println!("{}", f.ffmpeg.parent().unwrap_or(&f.ffmpeg).display()),
+        Ok(f) => println!("ffmpeg {} at {}
+H.264: {}", f.version, f.ffmpeg.display(), f.h264.join(" ")),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+}
+
 /// Does what was asked for. -> the address to show in the app's window, if it has one.
 async fn run() -> Option<String> {
     use clap::Parser;
@@ -91,6 +110,10 @@ async fn run() -> Option<String> {
         Some(Command::Mcp { port: p }) => {
             port = p;
             true
+        }
+        Some(Command::Ffmpeg { dir }) => {
+            say_ffmpeg(dir);
+            return None;
         }
         None => false,
     };

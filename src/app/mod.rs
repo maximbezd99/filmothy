@@ -20,7 +20,9 @@ mod pick;
 mod search;
 mod session;
 mod settings;
+mod sounds;
 mod sync;
+mod timelines;
 mod watch;
 pub mod views;
 
@@ -30,6 +32,7 @@ pub use generate::{GenerateBody, RefInput, VideoBody, keys::read_key_file};
 pub use pick::{Pick, Picked, pick};
 pub use search::{Hit, SearchOut, Source, Store, TextKeys, wanted};
 pub use settings::Settings;
+pub use timelines::{ClipView, EditOut, FramesQuery, Gap, LevelsOut, LivePart, NewTimeline, RenderBody, RenderOut, TimelineView};
 pub use views::out::*;
 pub use crate::openrouter::{images::{ImageModel, ImagePrice}, videos::{Audio, VideoModel, VideoPrice}};
 
@@ -73,6 +76,10 @@ pub struct AppState {
     keyframes: keyframes::Keyframes,
     /// The open board's folder, watched for changes.
     watch: watch::Watch,
+    /// ffmpeg, to render timelines and read sounds with (or why it isn't there).
+    media: std::result::Result<Arc<crate::media::render::Sources>, String>,
+    renders: timelines::Renders,
+    sounds: sounds::Sounds,
 }
 
 pub type Shared = Arc<AppState>;
@@ -97,14 +104,21 @@ impl AppState {
             search: Default::default(),
             keyframes: Default::default(),
             watch: Default::default(),
+            media: crate::media::ffmpeg::Ffmpeg::find().map(|ff| Arc::new(crate::media::render::Sources::new(ff))),
+            renders: Default::default(),
+            sounds: Default::default(),
         }
     }
 
-    /// The workers: keyframes, search, watching the folder, and following videos being made.
+    /// The workers: keyframes, sounds, search, watching the folder, and following videos being made.
     pub async fn start(self: &Shared) {
         keyframes::start(self);
         watch::start(self);
         search::start(self);
+        sounds::start(self);
+        if let Err(e) = &self.media {
+            eprintln!("  ffmpeg isn't there, so timelines can't be rendered: {e}");
+        }
         self.resume_videos().await;
     }
 }

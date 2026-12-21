@@ -1,10 +1,14 @@
 //! Lists the web UI's files (everything in `web/` but `package.json`), so the
 //! app serves each at its path: `web/board/view.js` at `/board/view.js`, and
-//! `web/index.html` at `/`.
+//! `web/index.html` at `/`. And makes ffmpeg available (see build/ffmpeg.rs).
 
 use std::{env, fs, path::Path};
 
+#[path = "build/ffmpeg.rs"]
+mod ffmpeg;
+
 fn main() {
+    ffmpeg::provide();
     println!("cargo:rerun-if-changed=web");
     let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
     let mut files = vec![];

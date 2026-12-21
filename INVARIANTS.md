@@ -21,6 +21,20 @@ The board's implicit rules, written down, and how each is known to hold.
 | Items that show one file are alike apart from where they are (id, page, x, y, w, z, font). | Tested |
 | The index file on disk is the board, generations included. | Tested |
 
+## Timelines (`check` in tests/timelines.rs, after each of up to 8 random batches of edits; also evals/timeline.rs)
+
+| Rule | Status |
+|---|---|
+| Track and clip ids are unique in a timeline. | Tested |
+| Every clip starts and ends on a frame, starts at 0 or later, and is at least one frame long. | Tested. Counterexamples, fixed: a picture or title kept a nonzero in-point after a split or an overwrite; inserting and closing gaps moved clips by sums that weren't on frames; a one-frame clip was refused as shorter than a frame (0.033333 < 1/30); snapping a clip's start and length separately could leave its end a frame off its neighbour's start (`regression_ripple_by_a_length_off_the_frames`). Ends are now rounded, not lengths. |
+| Clips on a track are in order and never share a frame. | Tested. Counterexamples, fixed: overlaps were judged to a microsecond, so clips meeting a microsecond apart (on the same frame) were refused; changing 24 to 60 fps moved two clips that met between two of the new frames to different frames (`regression_frame_rate_change_keeps_clips_that_met_together`). Times are now compared within a quarter of a frame, and a frame rate change rounds frame numbers, not seconds. |
+| A clip is on a track of its kind: videos, pictures and titles on video tracks, sounds on audio tracks. | Tested |
+| A video or sound clip never plays past its source's end. | Tested. Counterexample, fixed: a clip taking the rest of a sound from an in-point off the frames ended past it; such lengths are now rounded down to a frame. |
+| An edit that's refused changes nothing, and says so; one that isn't goes up one revision. | Tested |
+| A timeline written back whole (`PUT`) is the same timeline, and every timeline can be rendered. | Tested |
+| Frame n of a render is the moment n/fps. A video shows its last frame at or before that moment. | Measured (evals/timeline.rs): of 150 exported frames, none wrong; the frame API agrees on all 13 stills checked; the preview's live stream has every frame right, from the start and from the middle, and its sound in place within 10 ms (evals/timeline.rs); played in the browser, each frame shown is the server's for its moment, through the cuts (tests/ui/timeline-play.js). |
+| A sound starts with the picture it belongs to. | Measured: a flash and its beep land in the same frame (0 ms apart, 0 ms off where they were put). |
+
 ## What pages are sent
 
 | Rule | Status |

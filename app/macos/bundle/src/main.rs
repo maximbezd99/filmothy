@@ -30,9 +30,14 @@ fn main() {
         fs::create_dir_all(contents.join(d)).unwrap();
     }
     fs::copy(&binary, contents.join("MacOS/moodboard")).unwrap();
+    ffmpeg(&binary, &contents);
     fs::write(contents.join("Info.plist"), info_plist(&version(&root))).unwrap();
     icon(&root.join("app/macos/icon.png"), &contents.join("Resources/AppIcon.icns"));
     // Signed for this Mac ("ad hoc"): enough to run it here, not to hand it to others.
+    // (what's inside first: ffmpeg and ffprobe, then the app)
+    for tool in ["ffmpeg", "ffprobe"] {
+        run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(contents.join("MacOS").join(tool)), "sign ffmpeg");
+    }
     run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app), "sign the app");
 
     println!("\nBuilt {}", app.display());
@@ -42,6 +47,41 @@ fn main() {
     if open {
         run(Command::new("open").arg(&app), "open the app");
     }
+}
+
+/// ffmpeg and ffprobe beside the board in the app (it looks there first), the ones it was
+/// built with (see build/ffmpeg.rs), and what they are and where their source is.
+fn ffmpeg(binary: &Path, contents: &Path) {
+    let ask = |args: &[&str]| {
+        let out = Command::new(binary).args(args).output().unwrap_or_else(|e| fail(&format!("couldn't ask the board where ffmpeg is: {e}")));
+        if !out.status.success() {
+            fail(&format!("the board has no ffmpeg: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let dir = PathBuf::from(ask(&["ffmpeg", "--dir"]));
+    for tool in ["ffmpeg", "ffprobe"] {
+        let to = contents.join("MacOS").join(tool);
+        fs::copy(dir.join(tool), &to).unwrap_or_else(|e| fail(&format!("couldn't copy {tool} from {}: {e}", dir.display())));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&to, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let about = ask(&["ffmpeg"]);
+    fs::write(contents.join("Resources/ffmpeg-NOTICE.txt"), format!("\
+This app includes FFmpeg (ffmpeg and ffprobe, in Contents/MacOS), run as separate programs
+to read and write video and sound.
+
+{about}
+
+FFmpeg is free software, here licensed under the GNU General Public License, version 3
+(https://www.gnu.org/licenses/gpl-3.0.html); it is not part of this app's own code.
+These builds are by Martin Riedl: https://ffmpeg.martin-riedl.de
+Their source: https://ffmpeg.org/download.html, and how they're built:
+https://git.martin-riedl.de/ffmpeg/build-script
+")).unwrap();
 }
 
 /// The board's version, from its Cargo.toml.

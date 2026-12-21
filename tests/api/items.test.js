@@ -20,7 +20,7 @@ test('add an image: the kind comes from its bytes, not its name', async () => {
   assert.deepEqual([a.kind, a.file, a.iw, a.ih, a.x, a.y, a.w, a.caption], ['image', 'images/My-Photo-1.png', 60, 30, 5, 6, 200, 'Sea']);
   assert.equal((await t.upload(Buffer.from('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'), 'name=x')).file, 'images/x.svg');
   assert.equal((await t.upload(file('still.jpg'), 'name=../../out')).file, 'images/out.jpg');
-  await t.refused(422, /not a supported image or video/, 'POST', '/api/images?name=a.png', Buffer.from('just words'));
+  await t.refused(422, /not a supported image, video or sound/, 'POST', '/api/images?name=a.png', Buffer.from('just words'));
   await t.refused(422, /not a supported/, 'POST', '/api/images?name=a.png', Buffer.alloc(0));
 });
 
@@ -33,7 +33,10 @@ test('add a video: size and length from its headers', async () => {
   assert.equal((await of(mp4({ brand: 'qt  ' })))[1], 'mov');
   // stills and sound in the same container
   assert.equal((await t.upload(mp4({ brand: 'avif' }), 'name=v')).kind, 'image');
-  for (const brand of ['heic', 'M4A ']) await t.refused(422, /not a supported/, 'POST', '/api/images?name=v', mp4({ brand }));
+  await t.refused(422, /not a supported/, 'POST', '/api/images?name=v', mp4({ brand: 'heic' }));
+  // (just sound in it: a sound)
+  const m4a = await t.upload(mp4({ brand: 'M4A ' }), 'name=v');
+  assert.deepEqual([m4a.kind, m4a.file], ['audio', 'audio/v.m4a']);
 });
 
 test('a video that’s cut short is added without a size, wherever it ends', async () => {
@@ -158,7 +161,7 @@ test('add from a link', async () => {
   assert.equal((await from(site + '/moved')).iw, 40);
   const page = await from(site + '/article');   // (a page's preview picture)
   assert.deepEqual([page.iw, page.source], [40, site + '/article']);
-  await t.refused(422, /not an image or a video/, 'POST', '/api/images/url', { url: site + '/plain' });
+  await t.refused(422, /not an image, a video or a sound/, 'POST', '/api/images/url', { url: site + '/plain' });
   await t.refused(502, /download failed/, 'POST', '/api/images/url', { url: site + '/missing' });
   for (const url of ['not a link', 'file:///etc/passwd', 'ftp://x/y.png']) await t.refused(400, /URL|http/, 'POST', '/api/images/url', { url });
 });

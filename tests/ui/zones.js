@@ -51,7 +51,13 @@ const mcp = async (name, args = {}) => { const r = (await (await fetch(B + '/mcp
   await p.click('#add-zone'); await p.keyboard.press('Escape'); ok('Escape leaves drawing', !await p.$('#zone-sheet'));
   await p.evaluate(() => moodboard.setLocked(true)); ok('locked: name not in the way', await p.$eval(Z + '.zone-label', (n) => getComputedStyle(n).pointerEvents) === 'none'); await p.evaluate(() => moodboard.setLocked(false));
   // zoomed far out; dark; phone
-  await at(.25, 40, 100); await p.waitForTimeout(300); await p.screenshot({ path: process.env.OUT + '/z4.png' }); await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: process.env.OUT + '/z5.png' });
+  await at(.25, 40, 100); await p.waitForTimeout(300); await p.screenshot({ path: process.env.OUT + '/z4.png' });
+  // further out, a zone too narrow on screen for its name shows none (and has nothing to press), until it's wide enough again
+  const narrow = () => p.evaluate(() => [...document.querySelectorAll('.zone.on')].map((n) => [n.getBoundingClientRect().width, n.hasAttribute('data-narrow'), getComputedStyle(n.querySelector('.zone-label')).display]));
+  await at(.03, 40, 100); await p.waitForTimeout(400); const far = await narrow();
+  ok('far out: narrow zones have no name', far.length && far.every(([w, n, d]) => (w < 60) === n && (n ? d === 'none' : d !== 'none')), far);
+  await at(.25, 40, 100); await p.waitForTimeout(400); const near = await narrow();
+  ok('closer: their names are back', near.every(([w, n]) => (w < 60) === n) && near.some(([, n]) => !n), near); await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: process.env.OUT + '/z5.png' });
   const m = await (await br.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })).newPage(); m.on('pageerror', (e) => errs.push('phone ' + e.message)); await m.goto(B); await m.evaluate(() => moodboard.scriptsReady); await m.waitForFunction(() => moodboard.items.size > 100); await m.waitForTimeout(600); await m.evaluate(() => { moodboard.setLocked(false); Object.assign(moodboard.view, { s: .4, x: 30, y: 160 }); moodboard.applyView(); }); await m.waitForTimeout(400); await m.touchscreen.tap(...await m.$eval('.zone-label', (n) => { const r = n.getBoundingClientRect(); return [r.x + 30, r.y + 12]; })); await m.waitForSelector('.zone-menu'); await m.waitForTimeout(400); await m.screenshot({ path: process.env.OUT + '/z6.png' }); ok('phone: bars do not overlap', await m.evaluate(() => { const a = moodboard.$('#dock').getBoundingClientRect(), b = moodboard.$('.zoom').getBoundingClientRect(); return (b.bottom <= a.top || b.left >= a.right) && a.right <= innerWidth; }));
   ok('no errors', !errs.length, errs.join()); process.exit(0);
 })().catch((e) => { console.log('CRASH', e.stack.slice(0, 700)); process.exit(1); });

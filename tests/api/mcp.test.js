@@ -151,7 +151,9 @@ test('generate', async () => {
 });
 
 // (search has a file of its own: search.test.js)
-test('every tool was used here', () => assert.deepEqual(tools.map((x) => x.name).filter((n) => !t.called.has(n) && n !== 'search'), []));
+// (the timeline tools are used in timelines.test.js)
+const ELSEWHERE = ['search', 'create_timeline', 'get_timeline', 'edit_timeline', 'view_timeline', 'timeline_levels', 'render_timeline', 'check_render'];
+test('every tool was used here', () => assert.deepEqual(tools.map((x) => x.name).filter((n) => !t.called.has(n) && !ELSEWHERE.includes(n)), []));
 
 // ---------- over stdin and stdout ----------
 

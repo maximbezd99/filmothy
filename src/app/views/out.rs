@@ -1,7 +1,7 @@
 //! What the app answers with. These are what the REST API returns, and they
 //! also make its OpenAPI description, so the two can't drift apart.
 
-use crate::board::{Generation, Item, Page, Tag, Zone};
+use crate::board::{Generation, Item, Page, Tag, Zone, timeline::Timeline};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use utoipa::ToSchema;
@@ -20,6 +20,12 @@ pub struct ItemOut {
     /// The text (text items only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// The timeline (timeline items only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<TimelineOut>,
+    /// Why a timeline's file can't be read (someone wrote something wrong in it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline_error: Option<String>,
     /// Ids of the tags it gets from the zones it's in (besides its own, in `tags`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub zone_tags: Vec<String>,
@@ -41,6 +47,15 @@ pub struct ItemOut {
     /// original is deleted, the oldest reference becomes the original.)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original: Option<Placement>,
+}
+
+/// A timeline, and how long it is.
+#[derive(Serialize, ToSchema)]
+pub struct TimelineOut {
+    #[serde(flatten)]
+    pub timeline: Timeline,
+    /// To the end of its last clip, in seconds.
+    pub duration: f64,
 }
 
 /// One of the places of something that's on several pages.

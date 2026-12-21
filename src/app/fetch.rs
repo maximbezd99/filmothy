@@ -3,7 +3,7 @@
 use super::AppState;
 use crate::board::Place;
 use crate::error::{Error, Kind, Result};
-use crate::media::sniff::{sniff_image, sniff_video};
+use crate::media::sniff::{sniff_image, sniff_video, sniff_audio};
 use serde_json::Value;
 
 /// The largest file taken, uploaded or downloaded.
@@ -18,12 +18,12 @@ impl AppState {
             return Err(Error::invalid("only http(s) links are supported"));
         }
         let (mut bytes, mut final_url) = fetch(&self.http, url.clone()).await?;
-        if sniff_image(&bytes).is_none() && sniff_video(&bytes).is_none() {
+        if sniff_image(&bytes).is_none() && sniff_video(&bytes).is_none() && sniff_audio(&bytes).is_none() {
             let html = String::from_utf8_lossy(&bytes[..bytes.len().min(512 * 1024)]).into_owned();
             let preview = find_preview_image(&html).and_then(|u| final_url.join(&u).ok());
             match preview {
                 Some(img_url) => (bytes, final_url) = fetch(&self.http, img_url).await?,
-                None => return Err(Error::new(Kind::Unreadable, "that link is not an image or a video")),
+                None => return Err(Error::new(Kind::Unreadable, "that link is not an image, a video or a sound")),
             }
         }
         let name = final_url

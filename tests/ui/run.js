@@ -7,14 +7,14 @@ const OUT = path.join(__dirname, 'out');
 const LARGE = { large: true }, ELEMENTS = { env: { ELEMENTS: '1' } };
 const SUITES = {
   'generate-video': ELEMENTS, 'two-pages': ELEMENTS, references: ELEMENTS, 'board-pages': ELEMENTS, 'sign-in': ELEMENTS,
-  timeline: ELEMENTS, fullscreen: ELEMENTS, 'drawn-nearby': ELEMENTS, players: ELEMENTS, zones: ELEMENTS, search: ELEMENTS,
+  timeline: ELEMENTS, 'video-edit': ELEMENTS, 'timeline-tracks': ELEMENTS, 'timeline-play': ELEMENTS, fullscreen: ELEMENTS, 'drawn-nearby': ELEMENTS, players: ELEMENTS, zones: ELEMENTS, search: ELEMENTS,
   'webgpu-mouse': { ...LARGE, file: 'webgpu', arg: 'mouse' }, 'webgpu-look': { ...LARGE, file: 'webgpu', arg: 'look' },
   'webgpu-touch': { ...LARGE, file: 'webgpu', arg: 'touch' }, 'webgpu-zones': { ...LARGE, file: 'webgpu', arg: 'zones' },
   'webgpu-http': { file: 'webgpu', arg: 'http' },
   phone: { ...LARGE, ...ELEMENTS }, 'phone-memory': LARGE,
 };
 // These measure how it moves: a few at a time, after the others.
-const TIMED = ['webgpu-mouse', 'webgpu-look', 'webgpu-touch', 'webgpu-zones', 'phone', 'phone-memory'];
+const TIMED = ['webgpu-mouse', 'webgpu-look', 'webgpu-touch', 'webgpu-zones', 'phone', 'phone-memory', 'timeline-play'];
 const LIMIT = 90e3;
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));

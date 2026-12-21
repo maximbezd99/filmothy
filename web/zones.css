@@ -26,6 +26,7 @@
 .zone-label:hover { background: color-mix(in srgb, var(--c) 30%, var(--surface)); }
 .zone.dragging .zone-label { cursor: grabbing; }
 body.locked .zone-label { pointer-events: none; }
+.zone[data-narrow] .zone-label { display: none; }   /* (too narrow on screen for its name: see scene.js) */
 
 /* Handles, once it's selected: the edges, and the corners on top of them. */
 /* (The edges are there before too: clicking one selects the zone, if items cover its name.) */

@@ -219,16 +219,51 @@ input { font: inherit; color: inherit; }
 .topbar { top: max(18px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); padding: 4px 18px 4px 4px; gap: 6px; max-width: calc(100% - 36px); }
 #board-name { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.dock { left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 5px; }
 .dock-buttons { display: flex; gap: 2px; }
 .dock-btn {
-  display: flex; align-items: center; gap: 8px;
-  height: 42px; padding: 0 18px 0 14px;
-  border: 0; border-radius: 999px; background: none;
-  color: var(--ink-2); font-size: 14px; font-weight: 500;
+  position: relative; display: flex; align-items: center; justify-content: center;
+  width: 42px; height: 42px; padding: 0; flex: none;
+  border: 0; border-radius: 50%; background: none;
+  color: var(--ink-2);
   transition: background .15s, color .15s;
 }
 .dock-btn:hover { background: var(--hover); color: var(--ink); }
+/* The add bar: icons in a column on the right; each one's name beside it on hover. (On phones and
+   in short windows, a row at the bottom: see below.) */
+.rail {
+  position: absolute; z-index: 20; right: max(18px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%);
+  display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+}
+.rail > .float { position: relative; }
+.dock { padding: 5px; border-radius: 26px; }
+.dock .dock-buttons { flex-direction: column; }
+.edits { flex-direction: column; padding: 5px; gap: 2px; border-radius: 26px; }
+.edits:empty { display: none; }
+.edits .icon-btn { width: 42px; height: 42px; }
+/* (where there's room: one panel, the adding above a line, lock, undo and redo below it; a link
+   is pasted into a field beside it) */
+@media (min-width: 641px) and (min-height: 701px) {
+  .rail { gap: 0; padding: 4px; align-items: stretch; background: var(--float); border: 1px solid var(--hairline); border-radius: 23px; box-shadow: var(--shadow); will-change: transform; }
+  .rail > .float { padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; will-change: auto; }
+  /* (one size for every button in it, the edits' `sm` included, so they line up) */
+  .rail .dock-btn, .rail .edits .icon-btn { width: 36px; height: 36px; }
+  .rail > .dock + .edits { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hairline); }
+  body.locked .rail > .edits { margin-top: 0; padding-top: 0; border-top: 0; }
+  /* (beside the link button: the fourth, 36px buttons 2px apart) */
+  .rail #link-form {
+    position: absolute; right: calc(100% + 16px); top: 132px; transform: translateY(-50%);
+    padding: 4px 4px 4px 14px; background: var(--float); border: 1px solid var(--hairline); border-radius: 999px; box-shadow: var(--shadow);
+  }
+}
+.dock:has(#link-form:not([hidden])) { border-radius: 999px; }
+.dock-btn span {
+  position: absolute; right: calc(100% + 14px); top: 50%; transform: translate(6px, -50%);
+  padding: 7px 11px; border-radius: 9px; background: var(--ink); color: var(--surface);
+  font-size: 13px; font-weight: 600; line-height: 1.2; white-space: nowrap;
+  opacity: 0; pointer-events: none; transition: opacity .12s, transform .12s; box-shadow: var(--shadow);
+}
+.dock-btn span i { font-style: normal; font-weight: 400; opacity: .7; margin-left: 4px; }
+.dock-btn:hover span, .dock-btn:focus-visible span { opacity: 1; transform: translate(0, -50%); transition-delay: .12s; }
 #link-form { display: flex; align-items: center; gap: 6px; padding-left: 14px; }
 #link-input {
   width: min(380px, 60vw); height: 42px;
@@ -266,6 +301,8 @@ input { font: inherit; color: inherit; }
   opacity: 0;
 }
 .item.image img.loaded { opacity: 1; }
+/* (selected: the ring around it instead of a shadow, which would fall over the ring: it's drawn underneath, by scene.js) */
+.item.selected.image img, .item.selected .vid, .item.selected.timeline .tl, .item.selected.audio .aud { box-shadow: none; }
 .item .caption {
   margin-top: 10px; padding: 0 2px;
   font-size: 13px; line-height: 1.45; color: var(--ink-2);
@@ -342,7 +379,7 @@ input { font: inherit; color: inherit; }
 }
 
 #toast {
-  position: fixed; left: 50%; bottom: 92px;
+  position: fixed; left: 50%; bottom: max(22px, env(safe-area-inset-bottom));
   transform: translate(-50%, 8px);
   background: var(--ink); color: var(--bg);
   padding: 10px 18px; border-radius: 999px;
@@ -572,12 +609,8 @@ input { font: inherit; color: inherit; }
   .home-empty h1 { font-size: 32px; }
   .corner { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
   .topbar { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); max-width: calc(100% - 132px); }
-  .dock {
-    left: max(12px, env(safe-area-inset-left)); transform: none;
-    bottom: max(14px, env(safe-area-inset-bottom));
-  }
   .zoom { right: max(12px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
-  .dock-btn { height: 44px; }
+  .dock-btn { width: 44px; height: 44px; }
   #link-input { width: calc(100vw - 150px); }
 
   /* generate panel: full width; model on its own line, shapes + Generate below */
@@ -625,7 +658,7 @@ body.locked .dock,
 body.locked .gen,
 body.locked .item .tools,
 body.locked .item .handle,
-body.locked .zoom .undo-btn,
+body.locked .undo-btn,
 body.locked .zoom .undo-sep:not(.lock-sep),
 body.locked .pg-act,
 body.locked .pg-foot,
@@ -641,21 +674,26 @@ body.locked #empty-hint .keys { display: none; }
 @media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
   #zoom-in, #zoom-out { display: none; }
 }
-/* Medium windows and landscape phones: icons only, so the add bar doesn't run into the zoom controls */
-@media (max-width: 1210px), (pointer: coarse) and (max-height: 500px) {
+/* Phones and short windows: no room for a column, so the add bar is a row at the bottom left,
+   the zoom controls on the right; and no names on hover (there's no hover on a phone) */
+@media (max-width: 640px), (max-height: 700px) {
+  .rail { display: contents; }
+  .rail > .dock { position: absolute; top: auto; right: auto; left: max(12px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); border-radius: 999px; }
+  .dock .dock-buttons { flex-direction: row; }
   .dock-btn span { display: none; }
-  .dock-btn { padding: 0 12px; }
+  #toast { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 64px); }
 }
-/* Narrower: the add bar on the left, the zoom controls on the right */
-@media (max-width: 870px) {
-  .dock { left: max(12px, env(safe-area-inset-left)); transform: none; }
+/* (the narrowest phones: eight buttons only just fit) */
+@media (max-width: 400px) {
+  .dock .dock-buttons { gap: 0; }
+  .dock-btn { width: 40px; }
 }
 /* Phones: no room for both next to each other, so the zoom controls go above */
 @media (max-width: 600px) {
-  body:not(.locked) .dock ~ .zoom { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 64px); }
+  body:not(.locked) .rail ~ .zoom { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 64px); }
   body:not(.locked) #toast { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 122px); }
 }
 
 /* undo and redo (undo.js) */
-.zoom .undo-btn:disabled { opacity: .32; background: none; color: var(--ink-2); cursor: default; }
+.undo-btn:disabled { opacity: .32; background: none; color: var(--ink-2); cursor: default; }
 .zoom .undo-sep { width: 1px; height: 16px; margin: 0 4px; background: var(--hairline); flex: none; }

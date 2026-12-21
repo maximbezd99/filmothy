@@ -30,8 +30,27 @@ const up = async (f, t, page) => (await fetch(`${B}/api/images?name=${f}&page=${
   await p.evaluate((i) => moodboard.deleteItem(i), b.items.find((i) => i.page === p2.id && i.kind === 'text').id); await p.waitForFunction(() => moodboard.items.size === 1);
   await p.click('#add-ref'); await p.waitForSelector('.ref-pick-here'); ok('already here: not offered', (await p.$$('.ref-pick-cell:disabled')).length === 1); await p.keyboard.press('Escape');
   await p.setViewportSize({ width: 390, height: 780 }); await p.waitForTimeout(300); await p.screenshot({ path: process.env.OUT + '/42-phone.png' });
-  const bad = []; for (const w of [360, 390, 480, 600, 601, 700, 870, 871, 960, 1120, 1210, 1211, 1300]) { await p.setViewportSize({ width: w, height: 780 }); await p.waitForTimeout(60); if (await p.evaluate(() => { const a = moodboard.$('#dock').getBoundingClientRect(), z = moodboard.$('.float.zoom').getBoundingClientRect(); return a.left < 0 || a.right > innerWidth || (a.right > z.left && a.bottom > z.top && z.bottom > a.top); })) bad.push(w); }
-  ok('add bar and zoom never overlap', !bad.length, bad.join());
+  // (the add bar: a column on the right, or a row at the bottom on phones and in short windows; either way inside the window and clear of the rest)
+  const bad = [];
+  for (const [w, h] of [[360, 780], [390, 844], [600, 780], [641, 780], [700, 700], [700, 701], [1280, 701], [870, 640], [960, 700], [1280, 800], [1440, 900], [1920, 1080], [1300, 560], [844, 390]]) {
+    await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(80);
+    const hit = await p.evaluate(() => {
+      // (the add bar, and lock, undo and redo under it where they aren't in the zoom bar)
+      const box = (q) => { const b = moodboard.$(q)?.getBoundingClientRect(); return b && b.width ? b : null; };
+      const hit = [];
+      for (const q of ['#dock', '#edits']) {
+        const a = box(q); if (!a) continue;
+        const over = (b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        if (a.left < 0 || a.top < 0 || a.right > innerWidth || a.bottom > innerHeight) hit.push(q + ' outside');
+        for (const o of ['.float.zoom', '.corner', '.topbar', '#dock']) if (o !== q && box(o) && over(box(o))) hit.push(q + ' over ' + o);
+      }
+      const three = ['#lock-btn', '.undo-btn'].every((q) => moodboard.$(q)?.getBoundingClientRect().width > 0);
+      if (!three) hit.push('lock or undo not shown');
+      return hit.join(', ');
+    });
+    if (hit) bad.push(`${w}x${h}: ${hit}`);
+  }
+  ok('the add bar (and lock, undo, redo) in the window, clear of the zoom, the corner buttons, the board name and each other', !bad.length, bad.join('; '));
   await p.setViewportSize({ width: 1200, height: 800 });
   await go('default'); await p.waitForTimeout(500); ok('moves only where it is not', await goneMenu(a.id) === 'Move to pageMoodsHas a referenceFilm');
   await call('DELETE', '/api/items/' + txt.id);

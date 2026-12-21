@@ -31,6 +31,7 @@ pub fn status(kind: Kind) -> StatusCode {
         Kind::Invalid => StatusCode::BAD_REQUEST,
         Kind::NotFound => StatusCode::NOT_FOUND,
         Kind::NoBoard => StatusCode::CONFLICT,
+        Kind::Conflict => StatusCode::PRECONDITION_FAILED,
         Kind::Unreadable => StatusCode::UNPROCESSABLE_ENTITY,
         Kind::Forbidden => StatusCode::FORBIDDEN,
         Kind::NeedsKey => StatusCode::PRECONDITION_REQUIRED,

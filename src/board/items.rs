@@ -3,7 +3,7 @@
 use super::names::{relative, unique_path};
 use super::{Board, Deleted, Item, ItemPatch, Keyframe, Kind, POSTERS_DIR, Place, TEXTS_DIR, TRASH_DIR, resolve_in, sanitize, text_height};
 use crate::error::{Error, Result};
-use crate::media::{mp4::video_info, sniff::{ext_of, sniff_image, sniff_video}};
+use crate::media::{mp4::video_info, sniff::{ext_of, sniff_audio, sniff_image, sniff_video}};
 use std::{collections::HashSet, fs, path::Path};
 
 /// A font size as it's kept: none for the default, else 6 to 400 px.
@@ -12,14 +12,15 @@ fn font_size(f: Option<f64>) -> Option<f64> {
 }
 
 impl Board {
-    /// Add an image or a video (which one is told from the bytes).
+    /// Add an image, a video or a sound (which one is told from the bytes).
     pub fn add_media(&mut self, bytes: &[u8], name_hint: &str, place: Place, source: Option<String>) -> Result<Item> {
         let (kind, ext) = sniff_image(bytes).map(|e| (Kind::Image, e))
             .or_else(|| sniff_video(bytes).map(|e| (Kind::Video, e)))
-            .ok_or_else(|| Error::new(crate::error::Kind::Unreadable, "that file is not a supported image or video"))?;
+            .or_else(|| sniff_audio(bytes).map(|e| (Kind::Audio, e)))
+            .ok_or_else(|| Error::new(crate::error::Kind::Unreadable, "that file is not a supported image, video or sound"))?;
         let stem = Path::new(name_hint).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         self.page_for(place.page.as_deref())?;   // (it exists)
-        let fallback = if kind == Kind::Video { "video" } else { "image" };
+        let fallback = match kind { Kind::Video => "video", Kind::Audio => "sound", _ => "image" };
         let dest = unique_path(&self.root.join(kind.dir()), &sanitize(&stem, fallback), ext);
         let file = relative(kind.dir(), &dest);
         self.forget(&file);
@@ -27,11 +28,13 @@ impl Board {
         let (size, seconds) = if kind == Kind::Video {
             let v = video_info(&dest);
             (v.map(|v| (v.width, v.height)), v.and_then(|v| v.seconds))
-        } else {
+        } else if kind == Kind::Image {
             (imagesize::blob_size(bytes).ok().map(|s| (s.width as u32, s.height as u32)), None)
+        } else {
+            (None, None)   // (a sound's length is found by the app: see `set_sound`)
         };
         let w = place.w.unwrap_or(kind.default_width()).max(20.0);
-        let h = size.map_or(w, |(iw, ih)| w * ih as f64 / iw.max(1) as f64);
+        let h = if kind == Kind::Audio { super::AUDIO_HEIGHT } else { size.map_or(w, |(iw, ih)| w * ih as f64 / iw.max(1) as f64) };
         let place = self.settle(place, w, h).inspect_err(|_| { let _ = fs::remove_file(&dest); })?;
         let page = self.page_for(place.page.as_deref())?;
         let at = self.place(&place, &page);
@@ -40,6 +43,25 @@ impl Board {
         item.caption = place.caption.unwrap_or_default().trim().to_string();
         item.source = source;
         (item.iw, item.ih, item.seconds) = (size.map(|s| s.0), size.map(|s| s.1), seconds);
+        self.push(item.clone());
+        Ok(item)
+    }
+
+    /// Add a video file that's in the board's folder already (a timeline
+    /// rendered): it's moved into videos/.
+    pub fn adopt_video(&mut self, src: &Path, name: &str, place: Place) -> Result<Item> {
+        let dest = unique_path(&self.root.join(Kind::Video.dir()), &sanitize(&name.to_lowercase(), "video"), "mp4");
+        let file = relative(Kind::Video.dir(), &dest);
+        let info = video_info(src);
+        let w = place.w.unwrap_or(Kind::Video.default_width()).max(20.0);
+        let page = self.page_for(place.page.as_deref())?;
+        self.forget(&file);
+        fs::rename(src, &dest)?;
+        let at = self.place(&place, &page);
+        let (id, z) = (self.new_id(), self.next_z());
+        let mut item = Item::new(id, Kind::Video, file, at, w, z, page);
+        item.caption = place.caption.unwrap_or_default().trim().to_string();
+        (item.iw, item.ih, item.seconds) = (info.map(|v| v.width), info.map(|v| v.height), info.and_then(|v| v.seconds));
         self.push(item.clone());
         Ok(item)
     }
@@ -242,6 +264,25 @@ impl Board {
         }
         self.push(item.clone());
         Ok(item)
+    }
+
+    // ---------- sounds ----------
+
+    /// Sounds whose length and waveform aren't known yet: their files.
+    pub fn sounds_unheard(&self) -> Vec<String> {
+        let mut files: Vec<String> = self.index.items.iter().filter(|i| i.kind == Kind::Audio && i.wave.is_none()).map(|i| i.file.clone()).collect();
+        files.dedup();
+        files
+    }
+
+    /// Keep a sound's length and waveform, on every item showing it.
+    pub fn set_sound(&mut self, file: &str, seconds: Option<f64>, wave: Vec<u8>) {
+        let ids: Vec<String> = self.places(file).map(|i| i.id.clone()).collect();
+        for id in &ids {
+            let item = self.item_mut(id).unwrap();
+            (item.seconds, item.wave) = (seconds.or(item.seconds), Some(wave.clone()));
+            self.changed(id);
+        }
     }
 
     // ---------- videos' stills ----------

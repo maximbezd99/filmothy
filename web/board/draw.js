@@ -13,6 +13,8 @@ import { onPage } from './open.js';
 import { pinchedOn } from './pointer.js';
 import { equip, queueToolsFit } from './select.js';
 import { buildVideo, updateVideo } from './video.js';
+import { buildAudio, updateAudio } from './audio.js';
+import { buildTimeline, updateTimeline } from '../timeline/item.js';
 import { boundsChanged } from './view.js';
 
 export function maxZ() {
@@ -64,7 +66,9 @@ export function paint(node, it) {
       // Reserve the right height before the image has loaded.
       node.querySelector('img').style.aspectRatio = it.iw && it.ih ? `${it.iw} / ${it.ih}` : '';
       sizeImage(node, it);
-    } else updateVideo(node, it);
+    } else if (it.kind === 'audio') updateAudio(node, it);
+    else if (it.kind === 'timeline') updateTimeline(node, it);
+    else updateVideo(node, it);
     const cap = node.querySelector('.caption');
     if (cap !== state.editing && cap.textContent !== (it.caption || '')) cap.textContent = it.caption || '';
   }
@@ -261,6 +265,10 @@ function buildNode(it) {
     node.append(img, el('div', 'caption'));
   } else if (it.kind === 'video') {
     node.append(buildVideo(node, it), el('div', 'caption'));
+  } else if (it.kind === 'audio') {
+    node.append(buildAudio(node, it), el('div', 'caption'));
+  } else if (it.kind === 'timeline') {
+    node.append(buildTimeline(node, it), el('div', 'caption'));
   } else {
     node.append(el('div', 'text'));
   }

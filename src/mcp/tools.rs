@@ -1,7 +1,7 @@
 //! The tools: what each is called, what it does and takes, and how it may
 //! touch things (its hints).
 
-use super::{args::*, schema};
+use super::{args::*, schema, timeline::*};
 use serde_json::{Value, json};
 
 /// What a tool may do, for the assistant's sake.
@@ -78,7 +78,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "get_board",
         title: "Get board",
-        description: "Overview of the open board: its name, its pages (with how many images, videos and texts each holds) and its tags. Tags say if they're marked `skip` (left out unless asked for), pages which zones they have. Use get_page to read a page's items.",
+        description: "Overview of the open board: its name, its pages (with how many images, videos, texts, sounds and timelines each holds) and its tags. Tags say if they're marked `skip` (left out unless asked for), pages which zones they have. Use get_page to read a page's items.",
         hints: Hints { read_only: true, destructive: false, idempotent: false, open_world: false },
         takes: schema::of::<Nothing>,
     },
@@ -119,8 +119,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "add_image_from_url",
-        title: "Add image or video from URL",
-        description: "Download an image or a video file (MP4, MOV) into the board. A link to a web page uses that page's preview image.",
+        title: "Add image, video or sound from URL",
+        description: "Download an image, a video file (MP4, MOV) or a sound (MP3, WAV, M4A, AAC, Ogg, Opus, FLAC) into the board. A link to a web page uses that page's preview image.",
         hints: Hints { read_only: false, destructive: false, idempotent: false, open_world: true },
         takes: schema::of::<AddFromUrl>,
     },
@@ -168,8 +168,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "add_image_from_base64",
-        title: "Add image from data",
-        description: "Add an image from base64 data (PNG, JPEG, GIF, WebP, AVIF, BMP or SVG). A data: URL is also accepted.",
+        title: "Add image, video or sound from data",
+        description: "Add an image (PNG, JPEG, GIF, WebP, AVIF, BMP or SVG), a video (MP4, MOV) or a sound (MP3, WAV, M4A, AAC, Ogg, Opus, FLAC) from base64 data. A data: URL is also accepted.",
         hints: Hints { read_only: false, destructive: false, idempotent: false, open_world: false },
         takes: schema::of::<AddFromBase64>,
     },
@@ -249,6 +249,55 @@ pub const TOOLS: &[Tool] = &[
         description: "Images and videos generated on the open board, newest first: generation id, item id, status (ok, failed or running), model, aspect ratio, cost in USD, seconds taken, prompt (cut to 120 characters) and errors; plus totals.",
         hints: Hints { read_only: true, destructive: false, idempotent: false, open_world: false },
         takes: schema::of::<ListGenerations>,
+    },
+    Tool {
+        name: "create_timeline",
+        title: "Create timeline",
+        description: "Make a timeline on the board: a video edit made of other items on the board (videos, images, texts as titles, sounds), which the user sees as a preview with tracks. It starts with a video track V1 and an audio track A1. Pass ops (as in edit_timeline) to put clips on it at once. Returns its id and a summary.",
+        hints: Hints { read_only: false, destructive: false, idempotent: false, open_world: false },
+        takes: schema::of::<CreateTimeline>,
+    },
+    Tool {
+        name: "get_timeline",
+        title: "Get timeline",
+        description: "A timeline: a summary in words (tracks top first, each clip with its id, what it shows and when), then the timeline as JSON (with rev, the revision), the gaps on video tracks and warnings. Without id: the board's timelines.",
+        hints: Hints { read_only: true, destructive: false, idempotent: true, open_world: false },
+        takes: schema::of::<TimelineId>,
+    },
+    Tool {
+        name: "edit_timeline",
+        title: "Edit timeline",
+        description: "Edit a timeline: a list of edits made in order, all or none (an edit that can't be made says why, and nothing changes). Put board items on tracks (add_clip), move, trim, cut or remove clips, add, rename, mute, hide, solo, lock, reorder or remove tracks, change the size or frame rate. Video tracks show pictures (videos, images, texts as titles over what's below) and play videos' sound; audio tracks play sounds (or a video's sound). Tracks are listed top first: a higher video track covers the ones below. Clips on one track never overlap. Returns what each edit did, the new revision and a summary.",
+        hints: Hints { read_only: false, destructive: false, idempotent: false, open_world: false },
+        takes: schema::of::<EditTimeline>,
+    },
+    Tool {
+        name: "view_timeline",
+        title: "View timeline",
+        description: "Look at a timeline as it will render: one frame (t), or a sheet of frames (times, or count frames spread from from to to; default 8 over all of it), labelled with their times.",
+        hints: Hints { read_only: true, destructive: false, idempotent: true, open_world: false },
+        takes: schema::of::<ViewTimeline>,
+    },
+    Tool {
+        name: "timeline_levels",
+        title: "Timeline loudness",
+        description: "How loud a timeline's mix is along the way (RMS and peak in dB below full scale; -90 is silence, 0 clips), as it will sound when rendered, with warnings for silence and clipping. Use it to check music and voices are there and balanced.",
+        hints: Hints { read_only: true, destructive: false, idempotent: true, open_world: false },
+        takes: schema::of::<TimelineLevels>,
+    },
+    Tool {
+        name: "render_timeline",
+        title: "Render timeline",
+        description: "Render a timeline (or from–to of it) to an MP4 video. The whole timeline's video is put on the board beside it; a part is only kept as a file (url), to check. Waits up to `wait` seconds (default 60) and returns the render: status (running, done, failed, stopped), progress, the video's item and url, and warnings. If it's still running, follow it with check_render.",
+        hints: Hints { read_only: false, destructive: false, idempotent: false, open_world: false },
+        takes: schema::of::<RenderTimeline>,
+    },
+    Tool {
+        name: "check_render",
+        title: "Check render",
+        description: "How far a render is (optionally waiting for it to finish), or stop it.",
+        hints: Hints { read_only: false, destructive: false, idempotent: false, open_world: false },
+        takes: schema::of::<CheckRender>,
     },
     Tool {
         name: "delete_item",

@@ -3,7 +3,7 @@
 //! through again now and then (see `scan`), which notices files changed
 //! outside the app.
 
-use super::{Board, Item, Kind, Map};
+use super::{Board, Item, Map};
 use std::{
     fs,
     path::Path,
@@ -49,7 +49,7 @@ impl Files {
     /// (`fresh`) as it is now.
     fn look(&mut self, root: &Path, item: &Item, fresh: bool) -> (Option<Stamp>, Option<Arc<str>>) {
         let Files { stamps, texts, noticed } = self;
-        let is_text = item.kind == Kind::Text;
+        let is_text = item.kind.is_words();
         let known = stamps.get(&item.file).copied();
         if let Some(s) = known.filter(|_| !fresh) {
             match texts.get(&item.file) {
@@ -120,7 +120,7 @@ impl Files {
 }
 
 impl Board {
-    /// What a text item says. (Looked at again: one changed outside the app
+    /// What a text (or a timeline's) file says. (Looked at again: one changed outside the app
     /// is read again, and pages hear of it.)
     pub fn read_text(&self, item: &Item) -> Arc<str> {
         self.look(item, true).1.unwrap_or_else(|| Arc::from(""))
@@ -132,9 +132,9 @@ impl Board {
         self.look(item, false).1.unwrap_or_else(|| Arc::from(""))
     }
 
-    /// What an item says if it's a text, or nothing.
+    /// What an item's file says if it's kept as words (a text, a timeline), or nothing.
     pub fn text_of(&self, item: &Item) -> Arc<str> {
-        if item.kind == Kind::Text { self.read_text(item) } else { Arc::from("") }
+        if item.kind.is_words() { self.read_text(item) } else { Arc::from("") }
     }
 
     /// An item's file's stamp: as last seen, or (`fresh`) as it is now.

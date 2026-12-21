@@ -1,8 +1,11 @@
 //! Image and video files, without boards: recognising them, reading their size
-//! and length, making smaller copies, and choosing a video's keyframes.
+//! and length, making smaller copies, choosing a video's keyframes, and
+//! rendering timelines (with ffmpeg).
 
+pub mod ffmpeg;
 pub mod keyframes;
 pub mod mp4;
+pub mod render;
 pub mod sniff;
 pub mod thumbs;
 

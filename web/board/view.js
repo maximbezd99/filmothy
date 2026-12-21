@@ -1,6 +1,7 @@
 // The view: panning and zooming the board, keeping it near what's on it, and
 // remembering where it was (per board and page).
 
+import { hooks } from '../core/hooks.js';
 import { state } from '../core/state.js';
 import { scene } from '../gpu/scene.js';
 import { clamp } from '../lib/geometry.js';
@@ -15,7 +16,7 @@ import { queueToolsFit, select } from './select.js';
 // ---------- settings ----------
 
 export const ZOOM_DEFAULT = 1;     // boards open at 100%
-export const ZOOM_MIN = 0.25;
+export const ZOOM_MIN = 0.02;   // (far enough to see a whole long page: 30,000 px tall fits a screen at 3%)
 export const ZOOM_MAX = 3;
 export const GRID = 24;            // dot spacing at 100%
 const PAN_MARGIN = 2000;    // max empty canvas space (at 100% zoom: px) between the content and the window edge
@@ -79,6 +80,7 @@ export function applyView() {
     repoint();
     draw(true);
     if (state.selectedId && !state.locked) queueToolsFit();   // measuring forces a layout: only once stopped
+    for (const f of hooks.viewSettled) f();
   }, 120);
   if (starts) pointZone(null);
   if (starts && state.hovered) { state.hovered = null; showChipsOf(null); }
@@ -167,7 +169,7 @@ export function animateTo(target) {
 }
 
 export function zoomStep(dir) {
-  const steps = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 2.5, 3];
+  const steps = [0.02, 0.05, 0.1, 0.15, 0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 2.5, 3];
   const cur = state.view.s;
   const next = dir > 0
     ? steps.find((s) => s > cur + 0.01) ?? ZOOM_MAX

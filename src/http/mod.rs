@@ -11,6 +11,7 @@ mod generate;
 mod items;
 mod labels;
 pub mod openapi;
+mod timelines;
 pub mod ui;
 
 pub use error::{ApiError, ApiResult};
@@ -29,7 +30,7 @@ use tower_http::compression::{CompressionLayer, predicate::{DefaultPredicate, No
 
 /// Every route: the API's, the files', the UI's, and `more` (MCP's).
 pub fn router(state: Shared, ui: ui::Ui, more: Router<Shared>) -> Router {
-    ui::routes(Router::new(), ui)
+    timelines::routes(ui::routes(Router::new(), ui))
         .route("/openapi.json", get(openapi::spec))
         // boards
         .route("/api/state", get(boards::state))
@@ -78,7 +79,7 @@ pub fn router(state: Shared, ui: ui::Ui, more: Router<Shared>) -> Router {
         .layer(axum::middleware::map_response(no_stale_ui))
         // Board data, scripts and styles are text: compressed they're 4-5x
         // smaller (images, videos and live-update streams are left as they are).
-        .layer(CompressionLayer::new().compress_when(DefaultPredicate::new().and(NotForContentType::const_new("video/"))))
+        .layer(CompressionLayer::new().compress_when(DefaultPredicate::new().and(NotForContentType::const_new("video/")).and(NotForContentType::const_new("audio/"))))
         .with_state(state)
 }
 

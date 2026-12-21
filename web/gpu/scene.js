@@ -30,6 +30,8 @@ export let scene = null;
 export function startScene() {
   return (async () => {
     const SMALL = 0.25;             // pixels per board unit of the copy every item on the page has
+    const NARROW = 60;              // screen px: a zone narrower than this shows no name
+    const CORNER = { image: 3, video: 3, timeline: 6, audio: 12 };   // board px: how round each kind's corners are (style.css, video.css, timeline.css)
     // Phones have little memory, and the browser closes a page that takes too much of it,
     // also if only for a moment. So there, few cards are made at a time.
     const { ROOM, PICTURES, NEAR, AT_ONCE, WAITING } = coarse
@@ -122,7 +124,11 @@ export function startScene() {
         list.push({ x, y, w, h, ink: rgb(n._color || '#888888'), line: n.classList.contains('selected') ? 1 : .55, fill: skip ? 0 : .05, width: 1.5 * dpr, dash: skip ? 5 * dpr : 0, radius: skip ? 0 : 6 * dpr });
       }
       for (const n of zoneLayer.children) {
-        const t = n._box && label(n, n._box.w * s);
+        if (!n._box) continue;
+        // (far out, a narrow zone's name would be a stub on top of its neighbours': none)
+        const narrow = n._box.w * s < NARROW;
+        if (('narrow' in n.dataset) !== narrow) { if (narrow) n.dataset.narrow = ''; else delete n.dataset.narrow; }
+        const t = !narrow && label(n, n._box.w * s);
         if (t) list.push({ tex: t.tex, x: Math.round(n._box.x * k + vx), y: Math.round(n._box.y * k + vy - 31 * dpr), w: t.w, h: t.h, alpha: 1, gray: 0 });
       }
 
@@ -136,8 +142,10 @@ export function startScene() {
         if (!b) continue;
         const h = b.y1 - b.y0;
         if (it.x > x1 || it.x + it.w < x0 || it.y > y1 || it.y + h < y0) continue;
-        if (caught.has(it.id)) marks.push(around(it, h, 4, 2, 5, rgb(caughtInk || theme.accent), .75));
-        if (it.id === state.selectedId) marks.push(around(it, h, 5, 1.5, 4, rgb(theme.accent), 1));
+        // (rounded as the item's own corner is, gap and all: the two curves run side by side)
+        const r = (CORNER[it.kind] ?? 0) * state.view.s;
+        if (caught.has(it.id)) marks.push(around(it, h, 4, 2, r ? r + 4 : 5, rgb(caughtInk || theme.accent), .75));
+        if (it.id === state.selectedId) marks.push(around(it, h, 5, 1.5, r ? r + 5 : 4, rgb(theme.accent), 1));
         const node = state.nodes.get(it.id);
         if (node?._real) { if (ready(node, it)) continue; late = true; }
         const c = cards.get(it.id), t = c && (c.big && (c.big.k < k * 2.5 || !c.small) ? c.big : c.small || c.big);
@@ -175,7 +183,7 @@ export function startScene() {
     // Is an element's own picture on the screen? Until then its card is drawn behind it.
     const unpacked = new WeakMap();   // img -> the address it's ready with
     function ready(node, it) {
-      if (it.kind === 'text') return true;
+      if (it.kind === 'text' || it.kind === 'audio' || it.kind === 'timeline') return true;
       if (it.kind === 'video') return !node.querySelector('.vid.waiting');
       const img = node.querySelector('img'), src = img?.getAttribute('src');
       if (!src || !img.classList.contains('loaded')) return false;
@@ -201,7 +209,8 @@ export function startScene() {
 
     // Shown by its element: moving pictures, what's on another site, what can't be
     // unpacked, and videos that don't have a still yet (their element makes one).
-    const needs = (it) => (it.kind === 'image' ? !it.file || /\.gif$/i.test(it.file) || bad(it) : it.kind === 'video' && !it.poster);
+    // Sounds and timelines are their elements (they're few, and they're used).
+    const needs = (it) => (it.kind === 'image' ? !it.file || /\.gif$/i.test(it.file) || bad(it) : it.kind === 'video' ? !it.poster : it.kind === 'audio' || it.kind === 'timeline');
 
     function forget(id) {
       const c = cards.get(id);

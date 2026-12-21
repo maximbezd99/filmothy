@@ -8,6 +8,7 @@ mod args;
 mod calls;
 mod present;
 mod schema;
+mod timeline;
 mod tools;
 mod view;
 
@@ -53,7 +54,11 @@ page, and the user sees one page at a time. Pass `page` (a page name) to put new
 (default: the first page) or to move an item with update_item. To have the same thing on several pages, don't \
 add it again: use show_on_page, which adds a reference to it. Such items list their other places in `also_on`, \
 and a reference says where its `original` is; text, caption, tags and \
-priority are shared between them, place and size are not."
+priority are shared between them, place and size are not.\n\
+Sounds (music, voices) are items too, added like images (add_image_from_url, add_image_from_base64). A timeline \
+is a video edit made of items on the board: create_timeline, then edit_timeline to put items on its tracks as clips \
+(nothing is copied: a clip names its item). Check your work before rendering: get_timeline says what's where, \
+view_timeline shows frames as they'll render, timeline_levels says how loud it is; render_timeline makes the video."
     )
 }
 

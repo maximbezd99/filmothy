@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/video.css">
 <link rel="stylesheet" href="/zones.css">
 <link rel="stylesheet" href="/search.css">
+<link rel="stylesheet" href="/timeline.css">
 <link rel="icon" href="data:,">
 </head>
 <body>
@@ -70,19 +71,25 @@
     <div class="search-list" id="search-list" hidden></div>
   </div>
 
+  <!-- (on the right: what can be added, then lock, undo and redo; on phones these three are in the zoom bar, see undo.js) -->
+  <div class="rail">
   <div class="float dock" id="dock">
     <div class="dock-buttons">
-      <button class="dock-btn" id="add-text" data-icon="type" title="Write text (or double-click the board)"><span>Text</span></button>
-      <button class="dock-btn" id="add-image" data-icon="image" title="Add images or videos from your computer"><span>Media</span></button>
-      <button class="dock-btn" id="add-url" data-icon="link" title="Add an image or video from a link"><span>Link</span></button>
-      <button class="dock-btn" id="add-ref" title="Show something from another page here too" hidden><span>Reference</span></button>
-      <button class="dock-btn" id="add-zone" title="Tag everything in an area of the page"><span>Zone</span></button>
-      <button class="dock-btn" id="add-gen" data-icon="sparkle" title="Generate an image or video"><span>Generate</span></button>
+      <button class="dock-btn" id="add-text" data-icon="type"><span>Text <i>or double-click the board</i></span></button>
+      <button class="dock-btn" id="add-image" data-icon="image"><span>Images and videos <i>from your computer</i></span></button>
+      <button class="dock-btn" id="add-sound" data-icon="music"><span>Sound <i>music or a voice, from your computer</i></span></button>
+      <button class="dock-btn" id="add-url" data-icon="link"><span>From a link <i>an image, video, sound or page</i></span></button>
+      <button class="dock-btn" id="add-ref" hidden><span>Reference <i>show something from another page here too</i></span></button>
+      <button class="dock-btn" id="add-timeline" data-icon="film"><span>Timeline <i>make a video from what's on the board</i></span></button>
+      <button class="dock-btn" id="add-zone"><span>Zone <i>tag everything in an area of the page</i></span></button>
+      <button class="dock-btn" id="add-gen" data-icon="sparkle"><span>Generate <i>an image or a video</i></span></button>
     </div>
     <form id="link-form" hidden>
-      <input id="link-input" placeholder="Paste a link to an image, video or page" autocomplete="off" spellcheck="false">
+      <input id="link-input" placeholder="Paste a link to an image, video, sound or page" autocomplete="off" spellcheck="false">
       <button class="btn dark sm" type="submit">Add</button>
     </form>
+  </div>
+  <div class="float edits" id="edits"></div>
   </div>
 
   <form class="gen" id="gen" hidden>
@@ -119,7 +126,8 @@
     <button class="icon-btn sm" id="zoom-in" title="Zoom in" data-icon="plus" data-size="16"></button>
   </div>
 
-  <input type="file" id="file-input" accept="image/*,video/mp4,video/quicktime" multiple hidden>
+  <input type="file" id="file-input" accept="image/*,video/mp4,video/quicktime,audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac" multiple hidden>
+  <input type="file" id="sound-input" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac" multiple hidden>
 </main>
 
 <div id="modal-root" hidden></div>

@@ -17,6 +17,8 @@ pub enum Kind {
     Forbidden,
     /// It needs an OpenRouter key first.
     NeedsKey,
+    /// It was changed by someone else meanwhile (read it again).
+    Conflict,
     /// OpenRouter, or a site something was downloaded from, failed.
     Upstream,
     Internal,

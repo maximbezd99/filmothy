@@ -8,6 +8,13 @@ use utoipa::ToSchema;
 pub const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "ico"];
 pub const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mov"];
 pub const TEXT_EXTS: &[&str] = &["md", "txt"];
+pub const AUDIO_EXTS: &[&str] = &["mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "flac"];
+pub const TIMELINE_EXTS: &[&str] = &["json"];
+
+/// How high an audio item is (it's as high however wide it is).
+pub const AUDIO_HEIGHT: f64 = 88.0;
+/// How high a timeline's tracks and controls are, under its picture.
+pub const TIMELINE_PANEL: f64 = 190.0;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -15,6 +22,10 @@ pub enum Kind {
     Image,
     Video,
     Text,
+    /// Music, a voice, a sound.
+    Audio,
+    /// A video edit: clips of other items on tracks, shown as a preview (see `timeline`).
+    Timeline,
 }
 
 impl Kind {
@@ -24,6 +35,8 @@ impl Kind {
             Kind::Image => super::IMAGES_DIR,
             Kind::Video => super::VIDEOS_DIR,
             Kind::Text => super::TEXTS_DIR,
+            Kind::Audio => super::AUDIO_DIR,
+            Kind::Timeline => super::TIMELINES_DIR,
         }
     }
 
@@ -33,6 +46,8 @@ impl Kind {
             Kind::Image => IMAGE_EXTS,
             Kind::Video => VIDEO_EXTS,
             Kind::Text => TEXT_EXTS,
+            Kind::Audio => AUDIO_EXTS,
+            Kind::Timeline => TIMELINE_EXTS,
         }
     }
 
@@ -42,11 +57,18 @@ impl Kind {
             Kind::Image => 300.0,
             Kind::Video => 400.0,
             Kind::Text => 320.0,
+            Kind::Audio => 360.0,
+            Kind::Timeline => 800.0,
         }
+    }
+
+    /// Kept as words, read into memory: texts, and timelines (JSON).
+    pub fn is_words(self) -> bool {
+        matches!(self, Kind::Text | Kind::Timeline)
     }
 }
 
-/// Something on the board: an image, a video or a piece of text.
+/// Something on the board: an image, a video, a piece of text, a sound, or a timeline.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Item {
     pub id: String,
@@ -82,7 +104,7 @@ pub struct Item {
     /// Natural pixel height of an image or video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ih: Option<u32>,
-    /// Length of a video, in seconds.
+    /// Length of a video or a sound, in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<f64>,
     /// A still from a video, relative to the board folder: one of its
@@ -94,6 +116,9 @@ pub struct Item {
     /// (`GET /api/board` leaves out all but empty lists.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames: Option<Vec<Keyframe>>,
+    /// A sound's loudness along it (0–255 each), to draw its waveform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave: Option<Vec<u8>>,
     /// `disabled` items stay on the board but should be ignored.
     #[serde(default, skip_serializing_if = "Priority::is_default")]
     pub priority: Priority,
@@ -113,24 +138,30 @@ impl Item {
     pub fn new(id: String, kind: Kind, file: String, (x, y): (f64, f64), w: f64, z: i64, page: String) -> Item {
         Item {
             id, kind, file, x, y, w, z, font: None, caption: String::new(), source: None, added: super::now(),
-            iw: None, ih: None, seconds: None, poster: None, frames: None, priority: Priority::Default, tags: vec![],
+            iw: None, ih: None, seconds: None, poster: None, frames: None, wave: None, priority: Priority::Default, tags: vec![],
             generation: None, page,
         }
     }
 
-    /// Displayed height, when it can be known without rendering (images and videos).
+    /// Displayed height, when it can be known without rendering (images, videos and sounds).
     pub fn height(&self) -> Option<f64> {
         match (self.kind, self.iw, self.ih) {
             (Kind::Image | Kind::Video, Some(iw), Some(ih)) if iw > 0 && ih > 0 => Some(self.w * ih as f64 / iw as f64),
+            (Kind::Audio, ..) => Some(AUDIO_HEIGHT),
             _ => None,
         }
     }
 
-    /// Its height, guessed where only a browser knows it exactly (`text`: of a
-    /// text item). The page guesses the same way: see `roughHeight` in the page's code.
+    /// Its height, guessed where only a browser knows it exactly (`text`: what
+    /// a text or a timeline's file says). The page guesses the same way: see
+    /// `roughHeight` in the page's code.
     pub fn rough_height(&self, text: &str) -> f64 {
         match self.kind {
             Kind::Text => text_height(text, self.font.unwrap_or(28.0), self.w),
+            Kind::Timeline => {
+                let (w, h) = super::timeline::shape_of(text);
+                self.w * h / w + TIMELINE_PANEL
+            }
             _ => self.height().unwrap_or(self.w),
         }
     }

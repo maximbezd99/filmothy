@@ -11,4 +11,7 @@ export const hooks = {
   locked: [],       // (locked): the board was locked or unlocked
   genControls: [],  // (): the generate panel's controls were redrawn (model changed, opened…)
   synced: [],       // (reply): the server said how things are (POST /api/sync)
+  dragging: [],     // (item, clientX, clientY): an item is being dragged over the board
+  viewSettled: [],  // (): the board stopped moving or zooming (what's shown may want sharper pictures)
+  dropped: [],      // (item, clientX, clientY) -> true if it was taken (e.g. onto a timeline): it goes back where it was
 };

@@ -250,7 +250,10 @@ fn in_page<'a>(b: &'a Board, page: &Page, tag: Option<&Tag>) -> Result<Vec<&'a I
 /// How many items, and of each kind.
 fn count(items: &[&Item]) -> Value {
     let of = |kind: Kind| items.iter().filter(|i| i.kind == kind).count();
-    json!({ "items": items.len(), "images": of(Kind::Image), "videos": of(Kind::Video), "texts": of(Kind::Text) })
+    json!({
+        "items": items.len(), "images": of(Kind::Image), "videos": of(Kind::Video), "texts": of(Kind::Text),
+        "sounds": of(Kind::Audio), "timelines": of(Kind::Timeline),
+    })
 }
 
 fn tag_name<'a>(tags: &'a [Tag], id: &str) -> &'a str {

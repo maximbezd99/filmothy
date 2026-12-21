@@ -119,7 +119,7 @@ export function install() {
     press(kind);
   });
 
-  // ---------- buttons (in the zoom float, bottom right) ----------
+  // ---------- buttons (on the right, or in the zoom bar) ----------
 
   const make = (kind) => el('button', 'icon-btn sm undo-btn', {
     type: 'button', innerHTML: icon(kind, 16), disabled: true, ariaLabel: sentence(kind),
@@ -128,7 +128,16 @@ export function install() {
     onclick: () => { if (state.board && $('#modal-root').hidden) press(kind); },
   });
   undoBtn = make('undo'); redoBtn = make('redo');
-  $('.zoom .lock-sep').after(undoBtn, redoBtn, el('span', 'undo-sep'));
+  // (lock, undo and redo: in the column on the right, under what can be added; on phones and in
+  // short windows, where that's a row at the bottom, in the zoom bar)
+  const lock = $('#lock-btn'), lockSep = $('.zoom .lock-sep'), undoSep = el('span', 'undo-sep');
+  const narrow = matchMedia('(max-width: 640px), (max-height: 700px)');
+  const place = () => {
+    if (narrow.matches) $('.zoom').prepend(lock, lockSep, undoBtn, redoBtn, undoSep);
+    else { $('#edits').append(lock, undoBtn, redoBtn); lockSep.remove(); undoSep.remove(); }
+  };
+  narrow.addEventListener('change', place);
+  place();
   refresh();
 }
 
