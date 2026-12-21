@@ -74,11 +74,11 @@ function showProgress(d) {
   search.note.replaceChildren();
   search.note.hidden = false;
   if (d.problem) {
-    search.note.append(el('span', '', d.searchable ? `Only ${d.searchable} of ${d.items} items can be found: ${d.problem}.` : `Search needs ${d.problem.replace(/ first$/, '')}.`));
+    search.note.append(el('span', '', d.searchable ? `Only ${d.searchable} of ${d.items} items can be found: ${d.problem}.` : `Nothing can be found yet: ${d.problem}.`));
     if (/key/i.test(d.problem)) {
-      const add = el('button', 'link-btn', 'Add key');
+      const add = el('button', 'link-btn', 'Sign in');
       add.type = 'button';
-      add.onclick = () => { closeSearch(); keyModal(() => openSearch()); };
+      add.onclick = () => { closeSearch(); signInModal(() => openSearch()); };
       search.note.append(' ', add);
     }
   } else if (d.searchable < d.items && d.to_go) {
