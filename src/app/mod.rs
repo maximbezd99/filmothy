@@ -21,6 +21,7 @@ mod search;
 mod session;
 mod settings;
 mod sync;
+mod watch;
 pub mod views;
 
 pub use connect::{SignIns, pasted_code};
@@ -70,6 +71,8 @@ pub struct AppState {
     sign_ins: SignIns,
     search: search::Search,
     keyframes: keyframes::Keyframes,
+    /// The open board's folder, watched for changes.
+    watch: watch::Watch,
 }
 
 pub type Shared = Arc<AppState>;
@@ -93,12 +96,14 @@ impl AppState {
             sign_ins: Default::default(),
             search: Default::default(),
             keyframes: Default::default(),
+            watch: Default::default(),
         }
     }
 
-    /// The workers: keyframes, search, and following videos being made.
+    /// The workers: keyframes, search, watching the folder, and following videos being made.
     pub async fn start(self: &Shared) {
         keyframes::start(self);
+        watch::start(self);
         search::start(self);
         self.resume_videos().await;
     }

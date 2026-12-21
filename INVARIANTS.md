@@ -28,7 +28,7 @@ The board's implicit rules, written down, and how each is known to hold.
 | A page that only ever asks `?since=` has exactly what a page loading the whole board has, made anew from nothing. | Tested, after every kind of change (text edits on disk, keyframes and posters, generations landing, zones moved), plus a 400-item board on two pages. Counterexamples, fixed: an item that was not moved but whose other places changed was given the previous item's zone tags; a change to one place of a file didn't send its other places again (`regression_long_text_shown_then_moved_to_page`, `regression_zone_undo_page_then_show_on`). |
 | The page and the server agree on which items each zone holds. | Tested against the page's own code from web/. Counterexample (a50a803, fixed earlier): a text ending in a line break was measured one line taller by the server. |
 | What `/api/board` says of an item is what `/api/items/{id}` says. | Tested |
-| A text changed by another program reaches open pages within a second. | Tested. Counterexample, fixed: such a change never bumped the revision, so pages were not told. |
+| A text changed by another program reaches open pages within a second (about 0.25 s: the folder is watched; a folder that can't be watched is looked through every second; a watched one every 30 s too, in case a change went untold). | Tested. Counterexample, fixed: such a change never bumped the revision, so pages were not told. |
 
 ## Pieces
 

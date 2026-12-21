@@ -108,6 +108,7 @@ impl AppState {
         let mut app = self.app.lock().await;
         if app.open.as_ref().is_some_and(|o| o.board.root() == dir.canonicalize().unwrap_or(dir.clone())) {
             app.open = None;
+            self.watch_open(None);
         }
         self.library.trash(&dir)?;
         app.config.board_moved(&old, None);
@@ -118,6 +119,7 @@ impl AppState {
     pub async fn close(&self) {
         let mut app = self.app.lock().await;
         app.open = None;
+        self.watch_open(None);
         app.config.last = None;
         app.config.save();
         self.clock.tick();

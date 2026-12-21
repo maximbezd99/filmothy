@@ -6,19 +6,24 @@ use crate::board::{Listing, display_path};
 use std::time::{Duration, Instant};
 use tokio::time;
 
-/// The folder is looked through at most this often, however many ask.
+/// A folder that can't be watched is looked through at most this often,
+/// however many ask…
 const RESCAN_EVERY: Duration = Duration::from_millis(900);
+/// …and a watched one at least this often (in case a change went untold).
+const RESCAN_ANYWAY: Duration = Duration::from_secs(30);
 
 impl AppState {
     /// Pick up files changed on disk and report the current revision.
     pub async fn sync(&self) -> SyncOut {
-        // Every open page, phone and assistant asks about once a second;
-        // looking through the folder once a second is enough for all of them.
+        // The folder is looked through when the system says something in it
+        // changed (see `watch`). Unwatched, every open page, phone and
+        // assistant asks about once a second: once a second is enough for all.
         // (Its folders are listed without holding the board: that's what takes a while.)
         let root = {
             let mut app = self.app.lock().await;
             let app = &mut *app;
-            let due = app.rescanned.is_none_or(|t| t.elapsed() >= RESCAN_EVERY);
+            let every = if self.watch.watching() { RESCAN_ANYWAY } else { RESCAN_EVERY };
+            let due = self.watch.take_changed() || app.rescanned.is_none_or(|t| t.elapsed() >= every);
             match app.open.as_mut() {
                 Some(o) if due => {
                     app.rescanned = Some(Instant::now());

@@ -51,6 +51,7 @@ impl AppState {
     pub(super) fn show(&self, app: &mut super::App, board: Board) {
         let rev = self.clock.tick();
         let views = Views::new(&board, rev);
+        self.watch_open(Some(board.root()));
         app.open = Some(Open { board, views });
         self.keyframes.wake();
         self.search.wake();
