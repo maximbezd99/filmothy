@@ -25,9 +25,6 @@ const ICONS = {
   trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
   pencil: '<path d="M15.5 4.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>',
   caption: '<path d="M4 7h16M4 12h16M4 17h9"/>',
-  external: '<path d="M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>',
-  folder: '<path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h3.6l2 2h7.4a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>',
-  folderPlus: '<path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h3.6l2 2h7.4a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/><path d="M12 10.5v5M9.5 13h5"/>',
   x: '<path d="M17 7 7 17M7 7l10 10"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
@@ -47,11 +44,38 @@ for (const e of document.querySelectorAll('[data-icon]')) {
   e.insertAdjacentHTML('afterbegin', icon(e.dataset.icon, e.dataset.size || 18));
 }
 
+// el('span', 'cls', 'text'), or el('img', 'cls', { alt: '', src }): with properties set.
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
+  if (text != null && typeof text === 'object') Object.assign(e, text);
+  else if (text !== undefined) e.textContent = text;
   return e;
+}
+const sentence = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const t = el('textarea', '', { value: text });
+    t.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+    document.body.append(t);
+    t.select();
+    document.execCommand('copy');
+    t.remove();
+  }
+}
+// A button that copies `text`, and shows that it did.
+function copyButton(cls, title, text, after) {
+  const b = el('button', cls, { type: 'button', title, innerHTML: icon('copy', 16) });
+  b.onclick = async () => {
+    await copyText(text);
+    b.innerHTML = icon('check', 16);
+    setTimeout(() => { b.innerHTML = icon('copy', 16); }, 1200);
+    after?.();
+  };
+  return b;
 }
 
 let scene = null;   // draws the board with the graphics card (scene.js sets it, before any board is shown)
@@ -80,10 +104,6 @@ const scriptsReady = new Promise((ok) => {
   else ok();
 }).then(() => sceneReady);   // (and the graphics card is: see scene.js)
 
-async function api(method, path, body) {
-  return request(method, path, body);
-}
-
 async function request(method, path, body) {
   const opts = { method, headers: {} };
   if (body instanceof Blob) {
@@ -98,6 +118,7 @@ async function request(method, path, body) {
   if (!res.ok) throw new Error(data.error || `Something went wrong (${res.status})`);
   return data;
 }
+const api = request;
 
 let toastTimer;
 function toast(msg, ms = 3200) {
@@ -164,24 +185,11 @@ function renderCards(boards) {
     const card = el('article', 'card');
 
     const thumb = el('div', 'thumb n' + Math.min(r.previews.length, 4));
-    for (const f of r.previews) {
-      const img = el('img');
-      img.loading = 'lazy';
-      img.alt = '';
-      img.src = `/preview?board=${encodeURIComponent(r.name)}&file=${encodeURIComponent(f)}&w=480`;
-      thumb.append(img);
-    }
+    for (const f of r.previews) thumb.append(el('img', '', { loading: 'lazy', alt: '', src: `/preview?board=${encodeURIComponent(r.name)}&file=${encodeURIComponent(f)}&w=480` }));
     if (!r.previews.length) thumb.append(el('span', 'thumb-empty', 'Empty'));
 
     const acts = el('div', 'card-acts');
-    const act = (ic, title, fn, cls = '') => {
-      const b = el('button', 'card-act ' + cls);
-      b.type = 'button';
-      b.innerHTML = icon(ic, 15);
-      b.title = title;
-      b.onclick = (e) => { e.stopPropagation(); fn(); };
-      acts.append(b);
-    };
+    const act = (ic, title, fn, cls = '') => acts.append(el('button', 'card-act ' + cls, { type: 'button', innerHTML: icon(ic, 15), title, onclick: (e) => { e.stopPropagation(); fn(); } }));
     act('pencil', 'Rename', () => renameBoardModal(r.name));
     act('trash', 'Delete board', () => deleteBoardModal(r), 'del');
 
@@ -226,20 +234,14 @@ function modal(build, cls = '', onDismiss) {
 }
 
 function button(label, cls, onclick, type = 'button') {
-  const b = el('button', 'btn ' + cls, label);
-  b.type = type;
-  if (onclick) b.onclick = onclick;
-  return b;
+  return el('button', 'btn ' + cls, { textContent: label, type, onclick });
 }
 
 // A small form with one name field.
 function nameModal({ title, sub, value = '', action, submit }) {
   modal((box, close) => {
     const form = el('form');
-    const input = el('input', 'field');
-    input.placeholder = 'Name your board';
-    input.value = value;
-    input.maxLength = 80;
+    const input = el('input', 'field', { placeholder: 'Name your board', value, maxLength: 80 });
     const foot = el('div', 'modal-foot');
     foot.append(el('span', 'grow'), button('Cancel', 'ghost', close), button(action, 'dark', null, 'submit'));
     form.append(input, foot);
@@ -304,25 +306,7 @@ function connectModal() {
     const row = (label, value) => {
       const r = el('div', 'connect-row');
       const field = el('div', 'copy-field');
-      const copy = el('button', 'icon-btn');
-      copy.type = 'button';
-      copy.title = 'Copy';
-      copy.innerHTML = icon('copy', 16);
-      copy.onclick = async () => {
-        try {
-          await navigator.clipboard.writeText(value);
-        } catch {
-          const sel = getSelection();
-          const range = document.createRange();
-          range.selectNodeContents(field.querySelector('code'));
-          sel.removeAllRanges();
-          sel.addRange(range);
-          document.execCommand('copy');
-        }
-        copy.innerHTML = icon('check', 16);
-        setTimeout(() => { copy.innerHTML = icon('copy', 16); }, 1200);
-      };
-      field.append(el('code', '', value), copy);
+      field.append(el('code', '', value), copyButton('icon-btn', 'Copy', value));
       r.append(el('label', '', label), field);
       return r;
     };
@@ -348,7 +332,7 @@ function keyRow() {
   const status = (text, sub, cls = '') => {
     const st = el('div', 'key-status ' + cls);
     st.append(el('div', '', text));
-    if (sub) { const f = el('div', 'key-file', sub); f.title = sub; st.append(f); }
+    if (sub) st.append(el('div', 'key-file', { textContent: sub, title: sub }));
     return st;
   };
   const render = () => {
@@ -402,7 +386,6 @@ const world = $('#world');
 // it on every pointer move forces the browser to lay out the page each time.
 let vpRect = viewport.getBoundingClientRect();
 const measureViewport = () => { vpRect = viewport.getBoundingClientRect(); };
-new ResizeObserver(measureViewport).observe(viewport);
 window.addEventListener('resize', measureViewport);
 
 // ---------- read-only lock ----------
@@ -429,8 +412,8 @@ function setLocked(v, announce) {
   if (v) {
     if (editing) editing.blur();
     select(null);
-    closeGen?.();
-    showLinkInput?.(false);
+    closeGen();
+    showLinkInput(false);
   }
   for (const f of hooks.locked) f(v);
   if (announce) toast(v ? 'Locked — view only' : 'Unlocked', 1600);
@@ -519,7 +502,7 @@ const sizeRank = (s) => (s ? s : Infinity);    // 0 means the original
 
 // Is the item on screen (or close to it)?
 function nearScreen(it) {
-  const h = it.iw && it.ih ? (it.w * it.ih) / it.iw : it.w;
+  const h = pictureHeight(it);
   const x = view.x + it.x * view.s, y = view.y + it.y * view.s;
   const pad = 300;
   return x + it.w * view.s > -pad && y + h * view.s > -pad &&
@@ -709,9 +692,10 @@ const words = (it) => (it.kind === 'text' ? it.text : it.caption) || '';
 function heightOf(it) {
   const m = measured.get(it.id);
   if (m && m.w === it.w && m.font === it.font && m.text === words(it)) return m.h;
-  if (it.kind === 'text') { const f = it.font || 28; return linesOf(words(it), f, it.w) * f * 1.2 + 4; }
-  return pictureHeight(it) + (it.caption ? 10 + linesOf(it.caption, 13, it.w) * 18.85 : 0);
+  return it.kind === 'text' ? roughHeight(it) : pictureHeight(it) + (it.caption ? 10 + linesOf(it.caption, 13, it.w) * 18.85 : 0);
 }
+// The way the server guesses it (Item::rough_height): for what's in a zone, both agree.
+const roughHeight = (it) => (it.kind === 'text' ? linesOf(it.text || '', it.font || 28, it.w) * (it.font || 28) * 1.2 + 4 : pictureHeight(it));
 const pictureHeight = (it) => (it.iw && it.ih ? (it.w * it.ih) / it.iw : it.w);
 
 // Note where an item is (call it whenever that changes).
@@ -867,11 +851,7 @@ function buildNode(it) {
   node.dataset.id = it.id;
   node._kind = it.kind;
   if (it.kind === 'image') {
-    const img = el('img');
-    img.alt = '';
-    img.draggable = false;
-    img.onload = () => { clearTimeout(img._watch); img.classList.add('loaded'); };
-    img.onerror = () => retryImage(img);
+    const img = el('img', '', { alt: '', draggable: false, onload: () => { clearTimeout(img._watch); img.classList.add('loaded'); }, onerror: () => retryImage(img) });
     node.append(img, el('div', 'caption'));
   } else if (it.kind === 'video') {
     node.append(buildVideo(node, it), el('div', 'caption'));
@@ -885,8 +865,7 @@ function buildNode(it) {
 function equip(node, it) {
   if (node.querySelector(':scope > .tools')) return;
   node.querySelector('.vid')?._equip();
-  const tools = el('div', 'tools');
-  const inner = el('div', 'tools-inner');
+  const tools = el('div', 'tools'), inner = el('div', 'tools-inner');
   if (it.kind === 'text') {
     inner.append(
       toolBtn('<span class="aa sm">A</span>', 'Smaller text', () => setFont(it.id, 1 / 1.2)),
@@ -898,22 +877,16 @@ function equip(node, it) {
     inner.append(toolBtn(icon('caption', 17), 'Caption', () => startEdit(node.querySelector('.caption'), it.id)));
   }
   for (const f of hooks.itemTools) f(inner, it, node);
-  const del = toolBtn(icon('trash', 16), 'Remove', () => deleteItem(it.id));
-  del.classList.add('del');
-  inner.append(del);
+  inner.append(toolBtn(icon('trash', 16), 'Remove', () => deleteItem(it.id), 'del'));
   tools.append(inner);
   node.append(tools, el('div', 'handle'));
   for (const f of hooks.itemRender) f(node, it);
 }
 
-function toolBtn(html, title, fn) {
-  const b = el('button', 'icon-btn');
-  b.innerHTML = html;
-  b.title = title;
-  b.onpointerdown = (e) => e.stopPropagation();
-  b.ondblclick = (e) => e.stopPropagation();
-  b.onclick = (e) => { e.stopPropagation(); fn(); };
-  return b;
+const stopEvent = (e) => e.stopPropagation();
+// `cls`: more classes.
+function toolBtn(html, title, fn, cls = '') {
+  return el('button', ('icon-btn ' + cls).trim(), { innerHTML: html, title, onpointerdown: stopEvent, ondblclick: stopEvent, onclick: (e) => { e.stopPropagation(); fn(); } });
 }
 
 function select(id) {
@@ -1036,7 +1009,6 @@ function point(id) {
 }
 
 function applyView() {
-  lastViewAt = performance.now();
   Object.assign(view, clampView(view));
   const at = placed();
   world.style.transform = `translate(${at.x}px, ${at.y}px) scale(${view.s})`;
@@ -1074,7 +1046,6 @@ function applyView() {
   if (!draw(starts)) scene.render();
   saveViewSoon();
   queueSizes();
-  perfFrame();
 }
 // Wheel, pinch and finger events can arrive faster than the screen refreshes: apply at most once per frame.
 let viewQueued = false;
@@ -1084,61 +1055,10 @@ function queueView() {
   requestAnimationFrame(() => { if (viewQueued) applyView(); });
 }
 
-// Speed probe for real devices: open the board with ?perf once, and each
-// gesture's frame times are sent to the server, which prints them.
-const perfOn = (() => {
-  try {
-    if (new URLSearchParams(location.search).has('perf')) sessionStorage.setItem('perf', '1');
-    return sessionStorage.getItem('perf') === '1';
-  } catch { return false; }
-})();
-let perfRun = null;
-function perfFrame() {
-  if (!perfOn || perfRun) return;
-  perfRun = { start: performance.now(), frames: [], last: performance.now(), idle: 0, events: perfEvents, zooms: [] };
-  perfEvents = {};
-  const tick = (t) => {
-    const r = perfRun;
-    r.frames.push(t - r.last); r.last = t; r.zooms.push(view.s);
-    if (lastViewAt < t - 400) { perfRun = null; perfSend(r); return; }
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
-}
-let lastViewAt = 0;
-// Which input arrived during a gesture: pinches come as gesture events in Safari, as wheel events with ctrl elsewhere.
-let perfEvents = {};
-function perfEvent(type) {
-  if (!perfOn) return;
-  const into = perfRun ? perfRun.events : perfEvents;
-  into[type] = (into[type] || 0) + 1;
-}
-function perfSend(r) {
-  const f = r.frames.slice(1).sort((a, b) => a - b);
-  if (f.length < 10) return;
-  const pick = (q) => +f[Math.min(f.length - 1, Math.floor(q * f.length))].toFixed(1);
-  const body = {
-    frames: f.length, ms: Math.round(r.last - r.start),
-    median: pick(0.5), p90: pick(0.9), p99: pick(0.99), max: +f[f.length - 1].toFixed(1),
-    slow: f.filter((x) => x > 25).length,
-    events: r.events,
-    // Times the zoom changed direction: two inputs fighting look like dropped frames.
-    turns: r.zooms.reduce((n, z, i, a) => n + (i > 1 && (z - a[i - 1]) * (a[i - 1] - a[i - 2]) < 0 ? 1 : 0), 0),
-    zoomFrom: Math.round(r.zooms[0] * 100), zoomMin: Math.round(Math.min(...r.zooms) * 100), zoomMax: Math.round(Math.max(...r.zooms) * 100),
-    zoom: Math.round(view.s * 100), dpr: window.devicePixelRatio,
-    vw: innerWidth, vh: innerHeight, items: nodes.size,
-    imgs: [...document.querySelectorAll('.item.image img')].map((i) => i.naturalWidth).join(','),
-    ua: navigator.userAgent.slice(0, 120),
-  };
-  fetch('/api/debug/perf', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
-}
-
 let saveViewTimer;
 function saveViewSoon() {
   clearTimeout(saveViewTimer);
-  saveViewTimer = setTimeout(() => {
-    saveViewNow();
-  }, 300);
+  saveViewTimer = setTimeout(saveViewNow, 300);
 }
 
 const viewKey = () => 'view:' + board.path + (currentPage && currentPage !== board.pages?.[0]?.id ? '#' + currentPage : '');
@@ -1245,14 +1165,13 @@ function fit() {
   animateTo(viewFor(s, b));
 }
 
-$('#zoom-in').onclick = () => zoomStep(1);
-$('#zoom-out').onclick = () => zoomStep(-1);
+zoomIn.onclick = () => zoomStep(1);
+zoomOut.onclick = () => zoomStep(-1);
 zoomLabel.onclick = fit;
 
 // Trackpad / wheel: scroll pans. Zoom with ⌘ or Space held, or by pinching.
 viewport.addEventListener('wheel', (e) => {
   e.preventDefault();
-  perfEvent(e.ctrlKey ? 'pinchWheel' : 'wheel');
   if (drag) return;
   const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? vpRect.height : 1;
   const dx = e.deltaX * unit, dy = e.deltaY * unit;
@@ -1277,7 +1196,6 @@ let gestureBase = 1;
 let pinchedOn = null, pinchTimer = 0;
 viewport.addEventListener('gesturestart', (e) => {
   e.preventDefault();
-  perfEvent('gesturestart');
   pinchedOn = e.target.closest?.('.item')?.dataset.id || null;
   gestureBase = view.s;
 });
@@ -1285,7 +1203,6 @@ const pinchEnded = () => { clearTimeout(pinchTimer); if (pinchedOn) { pinchedOn 
 viewport.addEventListener('gestureend', (e) => { e.preventDefault(); pinchEnded(); });
 viewport.addEventListener('gesturechange', (e) => {
   e.preventDefault();
-  perfEvent('gesture');
   // (in case its end never comes)
   clearTimeout(pinchTimer); pinchTimer = setTimeout(pinchEnded, 1000);
   const r = vpRect;
@@ -1635,10 +1552,7 @@ function startEdit(target, id) {
 function newText(at) {
   select(null);
   const node = el('div', 'item text');
-  node.style.left = at.x + 'px';
-  node.style.top = at.y + 'px';
-  node.style.width = '320px';
-  node.style.zIndex = maxZ() + 1;
+  Object.assign(node.style, { left: at.x + 'px', top: at.y + 'px', width: '320px', zIndex: maxZ() + 1 });
   const t = el('div', 'text');
   t.style.fontSize = '28px';
   node.append(t);
@@ -1804,9 +1718,6 @@ const gen = {
 };
 
 const ratio = (a) => { const [w, h] = a.split(':').map(Number); return w / h; };
-function nearestAspect(r) {
-  return ASPECTS.reduce((best, a) => Math.abs(Math.log(ratio(a) / r)) < Math.abs(Math.log(ratio(best) / r)) ? a : best);
-}
 // "Google: Nano Banana 2 (Gemini 3.1 Flash Image)" -> ["Nano Banana 2 (Gemini 3.1 Flash Image)", "Google"]
 function splitName(m) {
   const i = m.name.indexOf(': ');
@@ -1930,15 +1841,11 @@ function renderGenControls() {
   const box = $('#gen-aspects');
   box.replaceChildren();
   for (const a of allowed) {
-    const b = el('button', 'aspect' + (a === gen.aspect ? ' on' : ''));
-    b.type = 'button';
-    b.title = a;
-    const r = ratio(a);
-    const shape = el('i');
+    const b = el('button', 'aspect' + (a === gen.aspect ? ' on' : ''), { type: 'button', title: a, onclick: () => { gen.aspect = a; renderGenControls(); $('#gen-prompt').focus(); } });
+    const r = ratio(a), shape = el('i');
     shape.style.width = Math.round(r >= 1 ? 16 : 16 * r) + 'px';
     shape.style.height = Math.round(r >= 1 ? 16 / r : 16) + 'px';
     b.append(shape);
-    b.onclick = () => { gen.aspect = a; renderGenControls(); $('#gen-prompt').focus(); };
     box.append(b);
   }
   const s = gen.settings?.openrouter;
@@ -1991,28 +1898,22 @@ function renderMenu() {
       list.append(el('div', 'menu-group', by));
     }
     const [name, detail] = nameParts(full);
-    const row = el('button', 'menu-item' + (m.id === gen.model ? ' selected' : ''));
-    row.type = 'button';
+    const row = el('button', 'menu-item' + (m.id === gen.model ? ' selected' : ''), {
+      type: 'button', title: m.video ? videoModelHint(m) : m.description || m.id, onclick: () => pickModel(m.id),
+      onpointermove: () => { if (menuIndex !== i) { menuIndex = i; markActive(false); } },
+    });
     row.dataset.i = i;
-    row.title = m.video ? videoModelHint(m) : m.description || m.id;
     const label = el('span', 'mi-name', name);
     if (detail) label.append(el('small', '', detail));
-    const price = el('span', 'mi-price', m.video ? videoRateLabel(m) : priceLabel(m.price));
-    price.title = m.video ? videoRateHint(m) : priceHint(m.price);
     row.append(label);
     // Models that can work from reference images
     if (m.max_references) {
-      const r = el('span', 'mi-refs');
-      r.innerHTML = icon('image', 13);
-      r.title = m.min_references
+      row.append(el('span', 'mi-refs', { innerHTML: icon('image', 13), title: m.min_references
         ? `Edits images: needs ${m.min_references}${m.max_references > m.min_references ? `–${m.max_references}` : ''} reference image${m.max_references === 1 ? '' : 's'}`
-        : `Takes up to ${m.max_references} reference image${m.max_references === 1 ? '' : 's'}`;
-      row.append(r);
+        : `Takes up to ${m.max_references} reference image${m.max_references === 1 ? '' : 's'}` }));
     }
-    row.append(price);
+    row.append(el('span', 'mi-price', { textContent: m.video ? videoRateLabel(m) : priceLabel(m.price), title: m.video ? videoRateHint(m) : priceHint(m.price) }));
     if (m.id === gen.model) row.insertAdjacentHTML('beforeend', icon('check', 16));
-    row.onclick = () => pickModel(m.id);
-    row.onpointermove = () => { if (menuIndex !== i) { menuIndex = i; markActive(false); } };
     list.append(row);
   });
 }
@@ -2094,10 +1995,8 @@ const refInput = (r) => ({ item: r.item });
 
 // A picture or video that isn't there yet, drawn on the board.
 function placeholder({ x, y, w, h }, prompt, label) {
-  const ph = el('div', 'generating');
+  const ph = el('div', 'generating'), meta = el('div', 'g-meta'), text = el('span', '', label);
   Object.assign(ph.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', zIndex: maxZ() + 1 });
-  const meta = el('div', 'g-meta');
-  const text = el('span', '', label);
   meta.append(el('span', 'spin'), text);
   ph.append(el('div', 'g-prompt', prompt), meta);
   world.append(ph);
@@ -2109,24 +2008,34 @@ function failPlaceholder(ph, meta, label, message, { retry, edit, dismiss }) {
   meta.replaceChildren(el('span', '', label));
   const actions = el('div', 'g-actions');
   actions.append(button('Try again', 'sm', retry), button('Edit prompt', 'sm', edit), button('Dismiss', 'sm', dismiss));
-  ph.append(el('div', 'g-error', message.charAt(0).toUpperCase() + message.slice(1)), actions);
-  for (const b of actions.children) b.onpointerdown = (e) => e.stopPropagation();
+  ph.append(el('div', 'g-error', sentence(message)), actions);
+  for (const b of actions.children) b.onpointerdown = stopEvent;
+}
+
+// A placeholder `w` × `h` for a job, around job.at: several at once step down and to the
+// right (unless `job.exact`). `failed(err)` then offers to try again (`again(at)`), edit or dismiss.
+function jobPlaceholder(job, mode, w, h, label, again) {
+  const n = job.exact ? 0 : world.querySelectorAll('.generating').length;
+  const x = Math.round(job.at.x - w / 2 + n * 28), y = Math.round(job.at.y - h / 2 + n * 28);
+  const { ph, meta } = placeholder({ x, y, w, h }, job.prompt, label);
+  updateEmpty();
+  const failed = (err) => {
+    const at = { x: x + w / 2, y: y + h / 2 }, gone = () => { ph.remove(); updateEmpty(); };
+    failPlaceholder(ph, meta, modelLabel(job.model), err.message, {
+      retry: () => { ph.remove(); again(at); },
+      edit: () => { gone(); openGen({ ...job, mode, at }); },
+      dismiss: gone,
+    });
+    if (/API key/i.test(err.message)) gen.settings = null;   // re-check next time
+  };
+  return { ph, x, y, failed };
 }
 
 // Put a placeholder on the board right away, and swap in the picture when it's ready.
 function generateInPlace(job) {
-  const w = 320;
-  const h = Math.round(w / (job.aspect ? ratio(job.aspect) : 1));
-  // Several at once: step each new one down and to the right.
-  const n = world.querySelectorAll('.generating').length;
-  const x = Math.round(job.at.x - w / 2 + n * 28);
-  const y = Math.round(job.at.y - h / 2 + n * 28);
-
-  const { ph, meta } = placeholder({ x, y, w, h }, job.prompt, `Generating with ${modelLabel(job.model)}`);
-  updateEmpty();
-
+  const w = 320, h = Math.round(w / (job.aspect ? ratio(job.aspect) : 1));
+  const { ph, x, y, failed } = jobPlaceholder(job, 'image', w, h, `Generating with ${modelLabel(job.model)}`, (at) => generateInPlace({ ...job, at }));
   const forBoard = board.path;
-  // Not through api(): it can take a minute, and syncing shouldn't wait for it.
   const references = (job.refs || []).map(refInput);
   request('POST', '/api/images/generate', { prompt: job.prompt, model: job.model, aspect_ratio: job.aspect, references, x, y, w, page: currentPage })
     .then((it) => {
@@ -2135,15 +2044,7 @@ function generateInPlace(job) {
       if (board?.path === forBoard) { upsert(it); select(it.id); recordAdded(it, 'Generate image'); }
       updateEmpty();
     })
-    .catch((err) => {
-      const at = { x: x + w / 2, y: y + h / 2 };
-      failPlaceholder(ph, meta, modelLabel(job.model), err.message, {
-        retry: () => { ph.remove(); generateInPlace({ ...job, at }); },
-        edit: () => { ph.remove(); updateEmpty(); openGen({ ...job, mode: 'image', at }); },
-        dismiss: () => { ph.remove(); updateEmpty(); },
-      });
-      if (/API key/i.test(err.message)) gen.settings = null;   // re-check next time
-    });
+    .catch(failed);
 }
 
 // `then` runs after a key is saved; `back` when the dialog is left (cancel, remove).
@@ -2154,13 +2055,8 @@ function keyModal(then, back) {
   const ownFile = s?.file && !s.file_managed ? s.file : '';
   let mode = ownFile ? 'file' : 'key';
   modal((box, close) => {
-    const form = el('form');
-    const input = el('input', 'field');
-    input.autocomplete = 'off';
-    input.spellcheck = false;
-    const help = el('p', 'key-help');
-    const toggle = el('button', 'link-btn');
-    toggle.type = 'button';
+    const form = el('form'), input = el('input', 'field', { autocomplete: 'off', spellcheck: false });
+    const help = el('p', 'key-help'), toggle = el('button', 'link-btn', { type: 'button' });
 
     const showMode = () => {
       input.value = mode === 'file' ? ownFile : '';
@@ -2171,10 +2067,7 @@ function keyModal(then, back) {
         help.append('A text file with your OpenRouter key in it. Moodboard reads the key from that file each time and doesn’t copy it anywhere.');
         toggle.textContent = 'Paste the key instead';
       } else {
-        const a = el('a', '', 'openrouter.ai/keys');
-        a.href = 'https://openrouter.ai/keys';
-        a.target = '_blank';
-        a.rel = 'noopener';
+        const a = el('a', '', { textContent: 'openrouter.ai/keys', href: 'https://openrouter.ai/keys', target: '_blank', rel: 'noopener' });
         help.append('Create one at ', a, '. It’s saved in its own file in Moodboard’s settings folder, readable only by you. What you generate is billed to your OpenRouter account.');
         toggle.textContent = 'Use a key file instead';
       }
@@ -2198,7 +2091,7 @@ function keyModal(then, back) {
         close();
         then?.();
       } catch (err) {
-        toast(err.message.charAt(0).toUpperCase() + err.message.slice(1));
+        toast(sentence(err.message));
         save.disabled = false;
         save.textContent = s?.connected ? 'Save' : 'Connect';
         input.select();

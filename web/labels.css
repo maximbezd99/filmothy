@@ -58,7 +58,7 @@ body:not(.locked) .item.text.selected:not(:has(> .tools.below)) .lb-chips { marg
 @media (hover: hover) { .item:hover .lb-chips { opacity: 1; } }
 /* no hover on touch screens: show them on the selected item */
 @media (hover: none) { .item.selected .lb-chips { opacity: 1; } }
-.viewport.panning .lb-chips, #viewport.panning .lb-chips { opacity: 0; }
+#viewport.panning .lb-chips { opacity: 0; }
 .lb-chip {
   display: inline-flex; align-items: center;
   height: 22px; padding: 0 9px;
@@ -132,7 +132,6 @@ body:not(.locked) .item.text.selected:not(:has(> .tools.below)) .lb-chips { marg
 .lb-row:hover .lb-more, .lb-row.open .lb-more, .lb-more:focus-visible { opacity: 1; }
 @media (hover: none) { .lb-more { opacity: 1; } }
 .lb-more:hover { background: var(--hover); color: var(--ink); }
-@media (hover: none) { .lb-more { opacity: 1; } }
 
 .lb-edit {
   display: flex; flex-direction: column; gap: 10px;

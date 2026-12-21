@@ -9,11 +9,7 @@ function signInModal(then, back) {
   modal((box, close) => {
     const body = el('div');
     const leave = () => { over = true; close(); back?.(); };
-    const x = el('button', 'icon-btn sm sign-x');
-    x.type = 'button';
-    x.title = 'Close (Esc)';
-    x.innerHTML = icon('x', 16);
-    x.onclick = leave;
+    const x = el('button', 'icon-btn sm sign-x', { type: 'button', title: 'Close (Esc)', innerHTML: icon('x', 16), onclick: leave });
     box.append(x, el('h2', 'modal-title', 'Sign in to OpenRouter'), body);
 
     const ask = (error) => {
@@ -48,10 +44,7 @@ function signInModal(then, back) {
         toast('Connected to OpenRouter');
         then?.();
       };
-      const open = el('a', 'btn ghost', 'Open the page again');
-      open.href = s.url;
-      open.target = '_blank';
-      open.rel = 'noopener';
+      const open = el('a', 'btn ghost', { textContent: 'Open the page again', href: s.url, target: '_blank', rel: 'noopener' });
       const foot = el('div', 'sign-foot');
       foot.append(open);
       if (s.back === 'auto') {
@@ -68,14 +61,11 @@ function signInModal(then, back) {
         })();
         return;
       }
-      const form = el('form'), input = el('input', 'field'), error = el('p', 'sign-error');
+      const form = el('form'), input = el('input', 'field', { placeholder: 'Paste the code', autocomplete: 'off', spellcheck: false }), error = el('p', 'sign-error');
       const steps = el('ol', 'sign-steps');
       const step = (...t) => { const li = el('li'); li.append(...t); steps.append(li); };
       step('In the tab that just opened, approve access.');
       step('OpenRouter then shows a code. Copy it and paste it here.');
-      input.placeholder = 'Paste the code';
-      input.autocomplete = 'off';
-      input.spellcheck = false;
       const save = button('Connect', 'dark', null, 'submit');
       foot.prepend(save);
       form.append(steps, input, error, foot);

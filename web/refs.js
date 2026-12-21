@@ -13,10 +13,8 @@ const refsRow = el('div', 'gen-refs');
 refsRow.hidden = true;
 $('#gen').insertBefore(refsRow, $('#gen-prompt'));
 
-const attachBtn = el('button', 'icon-btn sm gen-attach');
-attachBtn.type = 'button';
-attachBtn.innerHTML = icon('paperclip', 16);
-attachBtn.title = 'Attach reference images';
+// (images come from the board only: to use another one, add it there first)
+const attachBtn = el('button', 'icon-btn sm gen-attach', { type: 'button', innerHTML: icon('paperclip', 16), title: 'Attach reference images', onclick: () => pickFromBoard('ref') });
 $('#gen .gen-model-wrap').before(attachBtn);
 
 const filesUrl = (rel, w) => fileUrl(rel) + (w ? '?w=' + w : '');
@@ -114,28 +112,16 @@ function renderRefWarn() {
 $('#gen-prompt').addEventListener('input', renderRefWarn);
 
 function refChip(r, label) {
-  const chip = el('div', 'ref-chip');
-  const img = el('img');
-  img.src = r.thumb;
-  img.alt = '';
-  img.draggable = false;
-  chip.title = r.label || '';
-  const x = el('button', 'ref-x');
-  x.type = 'button';
-  x.title = 'Remove';
-  x.innerHTML = icon('x', 12);
-  x.onclick = () => {
+  const chip = el('div', 'ref-chip', { title: r.label || '' });
+  chip.append(el('img', '', { src: r.thumb, alt: '', draggable: false }), el('button', 'ref-x', { type: 'button', title: 'Remove', innerHTML: icon('x', 12), onclick: () => {
     renumberRefs(() => { gen.refs = gen.refs.filter((o) => o !== r); });
     renderGenControls();
     $('#gen-prompt').focus();
-  };
-  chip.append(img, x);
+  } }));
   if (gen.mode === 'video') {
-    const b = el('button', 'ref-role', label);
-    b.type = 'button';
-    b.title = 'Change what this image is for';
+    const b = el('button', 'ref-role', { textContent: label, type: 'button', title: 'Change what this image is for',
+      onclick: () => roleMenu(b, { current: roleOf(r), others: gen.refs.filter((x) => x !== r), roles: rolesFor(modelInfo(gen.model)) }, (role) => setRole(r, role)) });
     b.insertAdjacentHTML('beforeend', icon('chevron', 9));
-    b.onclick = () => roleMenu(b, { current: roleOf(r), others: gen.refs.filter((x) => x !== r), roles: rolesFor(modelInfo(gen.model)) }, (role) => setRole(r, role));
     chip.append(b);
   } else {
     chip.append(el('span', 'ref-role', label));
@@ -145,16 +131,11 @@ function refChip(r, label) {
 
 // An empty place for an image in a video.
 function refSlot(role) {
-  const b = el('button', 'ref-slot');
-  b.type = 'button';
-  b.dataset.role = role;
-  b.innerHTML = icon('plus', 15);
-  b.append(el('span', '', ROLES[role]));
   const blocked = role === 'ref' ? hasFrames() : withRole('ref').length > 0;
   const why = role === 'ref' ? 'Remove the start and end frames to use references instead' : 'Remove the references to use start and end frames instead';
-  b.classList.toggle('blocked', blocked);
-  b.title = blocked ? why : ROLE_HINTS[role];
-  b.onclick = () => (blocked ? toast(why) : pickFromBoard(role));
+  const b = el('button', 'ref-slot' + (blocked ? ' blocked' : ''), { type: 'button', innerHTML: icon('plus', 15), title: blocked ? why : ROLE_HINTS[role], onclick: () => (blocked ? toast(why) : pickFromBoard(role)) });
+  b.dataset.role = role;
+  b.append(el('span', '', ROLES[role]));
   return b;
 }
 
@@ -189,9 +170,6 @@ hooks.genControls.push(renderRefs);
 
 // ---------- attaching ----------
 
-// Images come from the board only: to use another one, add it there first.
-attachBtn.onclick = () => pickFromBoard('ref');
-
 const MIX = 'A video takes either start/end frames or references, not both';
 
 // What is this image for in the video? `others` are the rest of its images.
@@ -199,15 +177,11 @@ function roleMenu(anchor, { current, others, roles = Object.keys(ROLES) }, choos
   const frames = others.some((r) => (r.role || 'ref') !== 'ref'), refs = others.some((r) => (r.role || 'ref') === 'ref');
   lbOpen(anchor, null, 'ref-menu', (root) => {
     for (const role of roles) {
-      const b = el('button', 'ref-opt');
-      b.type = 'button';
-      b.disabled = role !== current && (role === 'ref' ? frames : refs);
+      const b = el('button', 'ref-opt', { type: 'button', disabled: role !== current && (role === 'ref' ? frames : refs),
+        onclick: () => { lbClose(); if (role !== current) choose(role); $('#gen-prompt').focus(); } });
       const text = el('span', 'ref-opt-text', role === 'ref' ? 'Reference' : `${ROLES[role]} frame`);
       text.append(el('small', '', b.disabled ? MIX : ROLE_HINTS[role]));
-      const check = el('i', 'lb-check');
-      if (role === current) check.innerHTML = icon('check', 16);
-      b.append(text, check);
-      b.onclick = () => { lbClose(); if (role !== current) choose(role); $('#gen-prompt').focus(); };
+      b.append(text, el('i', 'lb-check', { innerHTML: role === current ? icon('check', 16) : '' }));
       root.append(b);
     }
   });
@@ -224,6 +198,41 @@ $('#gen-prompt').addEventListener('paste', (e) => {
 
 // ---------- picking images on the board ----------
 
+// A window's parts for picking things on the board, a page at a time (tabs). `pages`:
+// [{ id, name, items }]; `cell(it)`: an item's button (see pickCell); `mark(cells)`:
+// show which are picked. -> { tabs, foot, mark() }
+function picker(box, { title, pages, tab, cell, mark, empty, onTab }) {
+  const head = el('div', 'ref-head'), tabs = el('div', 'ref-tabs'), body = el('div', 'ref-pick'), foot = el('div', 'ref-foot');
+  head.append(el('h2', 'ref-title', title), tabs);
+  const pk = { tabs, foot, mark: () => mark([...body.querySelectorAll('.ref-pick-cell:not(:disabled)')]) };
+  const show = () => {
+    tabs.replaceChildren(...pages.map((p) => {
+      const t = el('button', 'ref-tab' + (p.id === tab ? ' on' : ''), { type: 'button', onclick: () => { tab = p.id; onTab?.(tab); show(); body.scrollTop = 0; } });
+      t.append(el('span', '', p.name), el('small', '', String(p.items.length)));
+      return t;
+    }));
+    const grid = el('div', 'ref-pick-grid');
+    grid.append(...pages.find((p) => p.id === tab).items.map(cell), el('span', 'ref-pick-fill'));
+    body.replaceChildren(grid);
+    pk.mark();
+  };
+  if (pages.length) show(); else body.append(el('p', 'modal-sub', empty));
+  box.append(head, body, foot);
+  pk.mark();
+  return pk;
+}
+
+// An item's button there: its picture (if `src`), at its shape (`r`: width / height).
+function pickCell(it, src, r) {
+  const c = el('button', 'ref-pick-cell', { type: 'button' });
+  c._it = it;
+  // Justified rows: each picture keeps its shape, rows fill the width.
+  c.style.setProperty('--r', r);
+  if (src) c.append(el('img', '', { loading: 'lazy', alt: '', draggable: false, src }));
+  if (it.caption) c.title = it.caption;
+  return c;
+}
+
 async function pickFromBoard(role = 'ref') {
   let b;
   try { b = await wholeBoard(); } catch (err) { return toast(err.message); }
@@ -232,17 +241,11 @@ async function pickFromBoard(role = 'ref') {
   const chosen = withRole(role).filter((r) => byId.has(r.item)).map((r) => r.item);
   const before = new Set(chosen);
   const pages = b.pages
-    .map((p) => ({ ...p, imgs: b.items.filter((i) => i.kind === 'image' && i.page === p.id).sort((a, c) => a.y - c.y || a.x - c.x) }))
-    .filter((p) => p.imgs.length);
-  let tab = pages.some((p) => p.id === currentPage) ? currentPage : pages[0]?.id;
+    .map((p) => ({ ...p, items: b.items.filter((i) => i.kind === 'image' && i.page === p.id).sort((a, c) => a.y - c.y || a.x - c.x) }))
+    .filter((p) => p.items.length);
+  const tab = pages.some((p) => p.id === currentPage) ? currentPage : pages[0]?.id;
 
   modal((box, close) => {
-    const head = el('div', 'ref-head');
-    head.append(el('h2', 'ref-title', role === 'ref' ? 'Reference images' : `${ROLES[role]} frame`));
-    const tabs = el('div', 'ref-tabs');
-    head.append(tabs);
-    const body = el('div', 'ref-pick');
-    const foot = el('div', 'ref-foot');
     const info = el('span', 'ref-info');
     const ok = button('', 'dark', () => {
       const keep = gen.refs.filter((r) => roleOf(r) !== 'ref');   // the frames
@@ -251,34 +254,9 @@ async function pickFromBoard(role = 'ref') {
       close();
       $('#gen-prompt').focus();
     });
-    foot.append(info, el('span', 'grow'), button('Cancel', 'ghost', close));
-    if (role === 'ref') foot.append(ok);   // (a frame is one image: clicking it is enough)
-
-    const cells = new Map();   // id -> cell
-    const mark = () => {
-      for (const [id, cell] of cells) {
-        const n = chosen.findIndex((c) => sameImage(byId.get(id)).includes(c));
-        cell.classList.toggle('on', n >= 0);
-        cell.querySelector('.ref-pick-check').textContent = n < 0 ? '' : role === 'ref' ? n + 1 : '✓';
-      }
-      const n = chosen.length;
-      ok.textContent = n ? `Use ${n} image${n === 1 ? '' : 's'}` : before.size ? 'Use none' : 'Choose images';
-      ok.disabled = !n && !before.size;
-      info.textContent = role !== 'ref' ? `${ROLE_HINTS[role]}. Click one to use it.` : n ? 'In the description, call them @Image1, @Image2…' : 'Click images to choose them.';
-    };
     const cell = (it) => {
-      const c = el('button', 'ref-pick-cell');
-      c.type = 'button';
-      const r = it.iw && it.ih ? it.iw / it.ih : 1;
-      // Justified rows: each picture keeps its shape, rows fill the width.
-      c.style.setProperty('--r', r);
-      const img = el('img');
-      img.loading = 'lazy';
-      img.alt = '';
-      img.draggable = false;
-      img.src = imageUrl(it, 480);
-      c.append(img, el('span', 'ref-pick-check'));
-      if (it.caption) c.title = it.caption;
+      const c = pickCell(it, imageUrl(it, 480), it.iw && it.ih ? it.iw / it.ih : 1);
+      c.append(el('span', 'ref-pick-check'));
       c.onclick = () => {
         if (role !== 'ref') {
           addRefs([refFromItem(it)], role);
@@ -287,32 +265,28 @@ async function pickFromBoard(role = 'ref') {
         }
         const i = chosen.findIndex((c) => sameImage(it).includes(c));
         if (i >= 0) chosen.splice(i, 1); else chosen.push(it.id);
-        mark();
+        pk.mark();
       };
-      cells.set(it.id, c);
       return c;
     };
-    const show = () => {
-      tabs.replaceChildren();
-      for (const p of pages) {
-        const t = el('button', 'ref-tab' + (p.id === tab ? ' on' : ''));
-        t.type = 'button';
-        t.append(el('span', '', p.name), el('small', '', String(p.imgs.length)));
-        t.onclick = () => { tab = p.id; show(); body.scrollTop = 0; };
-        tabs.append(t);
-      }
-      cells.clear();
-      const grid = el('div', 'ref-pick-grid');
-      for (const it of pages.find((p) => p.id === tab)?.imgs || []) grid.append(cell(it));
-      grid.append(el('span', 'ref-pick-fill'));   // keeps the last row from stretching
-      body.replaceChildren(grid);
-      mark();
-    };
-    if (!pages.length) body.append(el('p', 'modal-sub', 'There are no images on this board yet. Add some to the board first, then use them here.'));
-    else show();
-    if (pages.length < 2) tabs.hidden = true;
-    box.append(head, body, foot);
-    mark();
+    const pk = picker(box, {
+      title: role === 'ref' ? 'Reference images' : `${ROLES[role]} frame`, pages, tab, cell,
+      empty: 'There are no images on this board yet. Add some to the board first, then use them here.',
+      mark: (cells) => {
+        for (const c of cells) {
+          const n = chosen.findIndex((x) => sameImage(c._it).includes(x));
+          c.classList.toggle('on', n >= 0);
+          c.querySelector('.ref-pick-check').textContent = n < 0 ? '' : role === 'ref' ? n + 1 : '✓';
+        }
+        const n = chosen.length;
+        ok.textContent = n ? `Use ${n} image${n === 1 ? '' : 's'}` : before.size ? 'Use none' : 'Choose images';
+        ok.disabled = !n && !before.size;
+        info.textContent = role !== 'ref' ? `${ROLE_HINTS[role]}. Click one to use it.` : n ? 'In the description, call them @Image1, @Image2…' : 'Click images to choose them.';
+      },
+    });
+    pk.tabs.hidden = pages.length < 2;
+    pk.foot.append(info, el('span', 'grow'), button('Cancel', 'ghost', close));
+    if (role === 'ref') pk.foot.append(ok);   // (a frame is one image: clicking it is enough)
   }, 'ref-modal');
 }
 
@@ -340,8 +314,7 @@ async function renderAt() {
   const q = atQuery();
   if (!q || $('#gen').hidden) return closeAt();
   if (!atMenu) {
-    const root = el('div', 'menu at-menu');
-    root.onpointerdown = (e) => e.preventDefault();   // keep typing in the description
+    const root = el('div', 'menu at-menu', { onpointerdown: (e) => e.preventDefault() });   // (keep typing in the description)
     atMenu = { root, board: wholeBoard().catch(() => null), cells: [], at: 0 };
     $('#gen').append(root);
     $('#gen-menu').hidden = true;
@@ -381,18 +354,9 @@ async function renderAt() {
     if (!entries.length) continue;
     const grid = el('div', 'at-grid');
     for (const { r, name } of entries) {
-      const c = el('button', 'at-cell');
-      c.type = 'button';
-      c.tabIndex = -1;
-      c.title = name;
-      const img = el('img');
-      img.loading = 'lazy';
-      img.alt = name;
-      img.draggable = false;
-      img.src = r.thumb;
-      c.append(img);
+      const c = el('button', 'at-cell', { type: 'button', tabIndex: -1, title: name, onclick: () => pickAt(r) });
+      c.append(el('img', '', { loading: 'lazy', alt: name, draggable: false, src: r.thumb }));
       if (name) c.append(el('span', '', name));
-      c.onclick = () => pickAt(r);
       menu.cells.push(c);
       grid.append(c);
     }
@@ -462,13 +426,12 @@ $('#gen-prompt').addEventListener('blur', closeAt);
 // On an image's toolbar: start a new generation from it.
 hooks.itemTools.push((inner, item) => {
   if (item.kind !== 'image') return;
-  const b = toolBtn(icon('paperclip', 17), 'Use as reference for a new image', () => {
+  inner.append(toolBtn(icon('paperclip', 17), 'Use as reference for a new image', () => {
     const it = items.get(item.id);
     if (!it) return;
     const refs = gen.refs.some((r) => r.item === it.id) ? gen.refs : [...gen.refs, { ...refFromItem(it), role: 'ref' }];
     openGen({ mode: 'image', refs, at: besideItem(it.id) || undefined });
-  });
-  inner.append(b);
+  }));
 });
 
 // ---------- references of an earlier generation ----------
@@ -514,13 +477,8 @@ function refsSection(g, close) {
   box.append(el('div', 'gd-label', recordRole(g, list[0], 0) !== 'ref' ? (list.length === 1 ? 'Start frame' : 'Start and end frame') : list.length === 1 ? 'Reference image' : `Reference images (${list.length})`));
   const row = el('div', 'gd-refs-row');
   for (const r of list) {
-    const b = el('button', 'gd-ref');
-    b.type = 'button';
-    const img = el('img');
-    img.alt = '';
-    img.src = filesUrl(r.file, 480);
-    b.append(img);
-    b.title = r.item ? 'Show it on the board' : r.url ? r.url : 'Uploaded image';
+    const b = el('button', 'gd-ref', { type: 'button', title: r.item ? 'Show it on the board' : r.url ? r.url : 'Uploaded image' });
+    b.append(el('img', '', { alt: '', src: filesUrl(r.file, 480) }));
     b.onclick = async () => {
       if (r.item) {
         // it may be on another page

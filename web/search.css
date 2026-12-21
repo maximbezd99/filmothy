@@ -17,7 +17,6 @@
   overflow: hidden;
   will-change: transform;
 }
-.search-panel[hidden] { display: none; }
 
 .search-field {
   display: flex; align-items: center; gap: 8px;
@@ -43,7 +42,6 @@
   min-height: 0; flex: 1;
   border-top: 1px solid var(--hairline);
 }
-.search-list[hidden] { display: none; }
 .search-col {
   min-width: 0; overflow-y: auto; overscroll-behavior: contain;
   padding: 4px 6px 8px;

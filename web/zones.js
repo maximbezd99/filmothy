@@ -19,12 +19,6 @@ const zoneTag = (z) => boardTags().find((t) => t.id === z.tag);
 
 // ---------- what's in a zone ----------
 
-// An item's height the way the server guesses it (Item::rough_height), so both
-// agree on what's in a zone.
-const roughHeight = (it) => (it.kind === 'text'
-  ? linesOf(it.text || '', it.font || 28, it.w) * (it.font || 28) * 1.2 + 4
-  : pictureHeight(it));
-
 function itemsIn(z) {
   const out = [];
   for (const it of items.values()) {
@@ -127,15 +121,13 @@ const zoneBoxes = () => pageZones().map((z) => ({ x0: z.x, y0: z.y, x1: z.x + z.
 function zoneNode(id) {
   const n = el('div', 'zone');
   n.dataset.zone = id;
-  const label = el('button', 'zone-label');
-  label.type = 'button';
-  label.onpointerdown = (e) => startZoneDrag(e, id, 'move');
-  label.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); selectZone(id); zoneMenu(id); } };
-  n.append(label);
+  n.append(el('button', 'zone-label', {
+    type: 'button', onpointerdown: (e) => startZoneDrag(e, id, 'move'),
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); selectZone(id); zoneMenu(id); } },
+  }));
   for (const edge of ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se']) {
-    const g = el('div', 'zone-grip' + (edge.length > 1 ? ' knob' : ''));
+    const g = el('div', 'zone-grip' + (edge.length > 1 ? ' knob' : ''), { onpointerdown: (e) => startZoneDrag(e, id, edge) });
     g.dataset.e = edge;
-    g.onpointerdown = (e) => startZoneDrag(e, id, edge);
     n.append(g);
   }
   return n;
@@ -289,10 +281,8 @@ function drawZone(on) {
   selectZone(null);
   lbClose();
   toast('Drag a rectangle around what belongs together', 2600);
-  sheet = el('div');
-  sheet.id = 'zone-sheet';
+  sheet = el('div', '', { id: 'zone-sheet', ondblclick: stopEvent });
   viewport.append(sheet);
-  sheet.ondblclick = (e) => e.stopPropagation();
   sheet.onpointerdown = (e) => {
     e.stopPropagation();
     if (e.button !== 0 || draftZone) return;
@@ -329,17 +319,8 @@ function nameZone(z, color) {
   lbOpen(label, null, 'lb-tags zone-new', (root, m) => {
     m.zone = 'new';
     const count = itemsIn(z).length;
-    const field = el('div', 'lb-field');
-    field.innerHTML = icon('zone', 16);
-    const input = el('input');
-    input.placeholder = 'Name this zone';
-    input.autocomplete = 'off';
-    input.spellcheck = false;
-    input.maxLength = 40;
-    field.append(input, el('small', 'lb-from', count === 1 ? '1 item' : count + ' items'));
-    const list = el('div', 'lb-list');
-    const create = el('div', 'lb-create');
-    root.append(field, list, create);
+    const { field, input, list, create } = lbSearch(root, 'zone', 'Name this zone', 40);
+    field.append(el('small', 'lb-from', count === 1 ? '1 item' : count + ' items'));
     let done = false;
 
     async function make(name, tag) {
@@ -368,25 +349,13 @@ function nameZone(z, color) {
       const q = input.value.trim();
       const tags = boardTags().filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
       list.replaceChildren(...tags.map((t) => {
-        const row = el('div', 'lb-row');
-        const b = el('button', 'lb-toggle');
-        b.type = 'button';
+        const row = el('div', 'lb-row'), b = el('button', 'lb-toggle', { type: 'button', onclick: () => make(t.name, t) });
         b.append(el('span', 'lb-dot lb-c-' + t.color), el('span', 'lb-tag-name', t.name));
-        b.onclick = () => make(t.name, t);
         row.append(b);
         return row;
       }));
       list.hidden = !tags.length;
-      create.replaceChildren();
-      create.hidden = !q || boardTags().some((t) => t.name.toLowerCase() === q.toLowerCase());
-      if (!create.hidden) {
-        const b = el('button', 'lb-create-btn');
-        b.type = 'button';
-        b.append(el('span', 'lb-dot lb-c-' + color), el('span', 'lb-tag-name'), el('span', 'lb-enter', '↵'));
-        b.children[1].append('Create ', el('b', '', q));
-        b.onclick = typed;
-        create.append(b);
-      }
+      lbCreate(create, !q || boardTags().some((t) => t.name.toLowerCase() === q.toLowerCase()), color, q, typed);
       lbPlace();
     };
     input.oninput = m.refresh;
@@ -403,14 +372,12 @@ function nameZone(z, color) {
 // ---------- its menu ----------
 
 function switchRow(text, hint, on, set) {
-  const b = el('button', 'lb-switch');
-  b.type = 'button';
+  const b = el('button', 'lb-switch', { type: 'button', onclick: () => set(!on) });
   b.setAttribute('role', 'switch');
   b.setAttribute('aria-checked', String(on));
   const s = el('span', '', text);
   if (hint) s.append(el('small', '', hint));
   b.append(s, el('i'));
-  b.onclick = () => set(!on);
   return b;
 }
 
@@ -431,11 +398,7 @@ function zoneMenu(id) {
       const z = boardZones().find((x) => x.id === id), t = z && zoneTag(z);
       if (!t || !zoneNodes.has(id)) return lbClose();
       const body = el('div', 'zone-body');
-      const name = el('input', 'lb-name');
-      name.value = t.name;
-      name.maxLength = 40;
-      name.spellcheck = false;
-      name.title = 'The tag this zone gives';
+      const name = el('input', 'lb-name', { value: t.name, maxLength: 40, spellcheck: false, title: 'The tag this zone gives' });
       const commit = async () => {
         const v = name.value.trim();
         if (!v || v === t.name) { name.value = t.name; return; }
@@ -452,10 +415,7 @@ function zoneMenu(id) {
       name.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } };
       name.onblur = commit;
       const n = itemsIn(z).length;
-      const del = el('button', 'lb-del');
-      del.type = 'button';
-      del.innerHTML = icon('trash', 15) + '<span>Delete zone</span><small>items stay</small>';
-      del.onclick = () => deleteZone(id);
+      const del = el('button', 'lb-del', { type: 'button', innerHTML: icon('trash', 15) + '<span>Delete zone</span><small>items stay</small>', onclick: () => deleteZone(id) });
       body.append(
         name,
         swatches(t.color, async (c) => { try { await updateTag(t.id, { color: c }); } catch (err) { toast(err.message); } refresh(); }),

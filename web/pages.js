@@ -5,20 +5,15 @@
 
 ICONS.pages = '<rect x="4.5" y="6.5" width="12" height="14" rx="2"/><path d="M8 3.5h9.5a2 2 0 0 1 2 2V17"/>';
 ICONS.moveTo = '<rect x="3.5" y="5.5" width="12" height="14" rx="2"/><path d="M13 12.5h8m-3-3 3 3-3 3"/>';
-ICONS.plus = ICONS.plus || '<path d="M12 5v14M5 12h14"/>';
-ICONS.pencil = ICONS.pencil || '<path d="m14.5 5.5 4 4L8 20H4v-4z"/>';
 
 const pages = () => board?.pages || [];
 const pageName = (id) => pages().find((p) => p.id === id)?.name || '';
 
 // ---------- switcher in the top bar ----------
 
-const pageBtn = el('button', 'page-btn');
-pageBtn.type = 'button';
-pageBtn.title = 'Pages';
+const pageBtn = el('button', 'page-btn', { type: 'button', title: 'Pages', onclick: () => pageMenu(pageBtn) });
 pageBtn.append(el('span', 'page-sep'), el('span', 'page-label'));
 $('.float.topbar').append(pageBtn);
-pageBtn.onclick = () => pageMenu(pageBtn);
 
 function renderPageBtn() {
   pageBtn.querySelector('.page-label').textContent = pageName(currentPage);
@@ -69,10 +64,7 @@ function pageMenu(anchor) {
       for (const p of pages()) {
         const row = el('div', 'pg-row' + (p.id === currentPage ? ' on' : ''));
         if (renaming === p.id) {
-          const input = el('input', 'pg-input');
-          input.value = p.name;
-          input.maxLength = 60;
-          input.spellcheck = false;
+          const input = el('input', 'pg-input', { value: p.name, maxLength: 60, spellcheck: false });
           input.onkeydown = (e) => {
             if (e.key === 'Enter') { e.preventDefault(); rename(p, input.value); }
             if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); renaming = null; m.refresh(); }
@@ -83,46 +75,22 @@ function pageMenu(anchor) {
         } else if (confirmDel === p.id) {
           const n = pageCount(p.id);
           const msg = el('span', 'pg-confirm', n ? `Delete “${p.name}” and its ${n} item${n === 1 ? '' : 's'}?` : `Delete “${p.name}”?`);
-          const yes = el('button', 'pg-yes', 'Delete');
-          yes.type = 'button';
-          yes.onclick = () => remove(p);
-          const no = el('button', 'pg-no', 'Cancel');
-          no.type = 'button';
-          no.onclick = () => { confirmDel = null; m.refresh(); };
+          const yes = el('button', 'pg-yes', { textContent: 'Delete', type: 'button', onclick: () => remove(p) });
+          const no = el('button', 'pg-no', { textContent: 'Cancel', type: 'button', onclick: () => { confirmDel = null; m.refresh(); } });
           row.classList.add('confirm');
           row.append(msg, no, yes);
         } else {
-          const pick = el('button', 'pg-pick');
-          pick.type = 'button';
-          const chk = el('span', 'lb-check');
-          if (p.id === currentPage) chk.innerHTML = icon('check', 16);
-          pick.append(chk, el('span', 'pg-name', p.name), el('span', 'pg-count', String(pageCount(p.id) ?? '')));
-          pick.onclick = () => { lbClose(); showPage(p.id); };
-          pick.ondblclick = () => { if (!locked) { renaming = p.id; m.refresh(); } };
-          const ren = el('button', 'pg-act');
-          ren.type = 'button';
-          ren.title = 'Rename';
-          ren.innerHTML = icon('pencil', 15);
-          ren.onclick = () => { renaming = p.id; confirmDel = null; m.refresh(); };
-          row.append(pick, ren);
-          if (pages().length > 1) {
-            const del = el('button', 'pg-act del');
-            del.type = 'button';
-            del.title = 'Delete page';
-            del.innerHTML = icon('trash', 15);
-            del.onclick = () => { confirmDel = p.id; renaming = null; m.refresh(); };
-            row.append(del);
-          }
+          const pick = el('button', 'pg-pick', { type: 'button', onclick: () => { lbClose(); showPage(p.id); }, ondblclick: () => { if (!locked) { renaming = p.id; m.refresh(); } } });
+          pick.append(el('span', 'lb-check', { innerHTML: p.id === currentPage ? icon('check', 16) : '' }), el('span', 'pg-name', p.name), el('span', 'pg-count', String(pageCount(p.id) ?? '')));
+          row.append(pick, el('button', 'pg-act', { type: 'button', title: 'Rename', innerHTML: icon('pencil', 15), onclick: () => { renaming = p.id; confirmDel = null; m.refresh(); } }));
+          if (pages().length > 1) row.append(el('button', 'pg-act del', { type: 'button', title: 'Delete page', innerHTML: icon('trash', 15), onclick: () => { confirmDel = p.id; renaming = null; m.refresh(); } }));
         }
         list.append(row);
       }
 
       const foot = el('div', 'pg-foot');
       if (adding) {
-        const input = el('input', 'pg-input');
-        input.placeholder = 'Page name';
-        input.maxLength = 60;
-        input.spellcheck = false;
+        const input = el('input', 'pg-input', { placeholder: 'Page name', maxLength: 60, spellcheck: false });
         const done = async () => {
           const name = input.value.trim();
           adding = false;
@@ -141,11 +109,7 @@ function pageMenu(anchor) {
         foot.append(input);
         focus = () => input.focus();
       } else {
-        const add = el('button', 'pg-add');
-        add.type = 'button';
-        add.innerHTML = icon('plus', 16) + '<span>New page</span>';
-        add.onclick = () => { adding = true; renaming = null; confirmDel = null; m.refresh(); };
-        foot.append(add);
+        foot.append(el('button', 'pg-add', { type: 'button', innerHTML: icon('plus', 16) + '<span>New page</span>', onclick: () => { adding = true; renaming = null; confirmDel = null; m.refresh(); } }));
       }
       root.replaceChildren(list, foot);
       focus?.();
@@ -174,9 +138,8 @@ ICONS.original = '<path d="M18 13.5v4a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V8a2 2 0 0 
 
 hooks.itemTools.push((inner, item) => {
   const original = () => items.get(item.id)?.original;
-  const b = toolBtn('', '', () => (original() ? showOriginal(item.id) : moveMenu(b, item.id)));
+  const b = toolBtn('', '', () => (original() ? showOriginal(item.id) : moveMenu(b, item.id)), 'pg-move-btn');
   hoverMenu(b, () => { if (!original()) moveMenu(b, item.id); });
-  b.classList.add('pg-move-btn');
   inner.append(b);
 });
 function renderMoveBtn(node, it) {
@@ -212,19 +175,17 @@ function moveMenu(anchor, id) {
       const list = el('div', 'pg-list');
       const refs = new Set((items.get(id)?.also_on || []).map((p) => p.page));
       for (const p of pages().filter((p) => p.id !== currentPage)) {
-        const pick = el('button', 'pg-pick');
-        pick.type = 'button';
+        const pick = el('button', 'pg-pick', { type: 'button', onclick: () => {
+          lbClose();
+          select(null);
+          changeItem(id, 'Move to ' + p.name, { page: p.id });
+          toast(`Moved to “${p.name}”`);
+        } });
         pick.append(el('span', 'pg-name', p.name));
         if (refs.has(p.id)) {   // (once per page is enough)
           pick.disabled = true;
           pick.append(el('span', 'pg-count', 'Has a reference'));
         }
-        pick.onclick = () => {
-          lbClose();
-          select(null);
-          changeItem(id, 'Move to ' + p.name, { page: p.id });
-          toast(`Moved to “${p.name}”`);
-        };
         const row = el('div', 'pg-row');
         row.append(pick);
         list.append(row);
@@ -249,68 +210,40 @@ $('#add-ref').onclick = async () => {
   const from = b.pages.filter((p) => p.id !== here)
     .map((p) => ({ ...p, items: b.items.filter((i) => i.page === p.id).sort((a, c) => a.y - c.y || a.x - c.x) }))
     .filter((p) => p.items.length);
-  let tab = from.some((p) => p.id === refTab) ? refTab : from[0]?.id;
+  const tab = from.some((p) => p.id === refTab) ? refTab : from[0]?.id;
   const chosen = new Map();   // file -> item (something on several pages is one thing)
 
   modal((box, close) => {
-    const head = el('div', 'ref-head'), tabs = el('div', 'ref-tabs');
-    head.append(el('h2', 'ref-title', 'Add from another page'), tabs);
-    const body = el('div', 'ref-pick'), foot = el('div', 'ref-foot');
     const ok = button('', 'dark', () => { close(); showHere([...chosen.values()], here, at); });
-    foot.append(el('span', 'ref-info', 'Shown here too, not copied. Changes to it show on every page.'), el('span', 'grow'), button('Cancel', 'ghost', close), ok);
-    const marks = [];
-    const mark = () => {
-      const order = [...chosen.keys()];
-      for (const [it, c] of marks) {
-        const n = order.indexOf(it.file);
-        c.classList.toggle('on', n >= 0);
-        c.querySelector('.ref-pick-check').textContent = n < 0 ? '' : n + 1;
-      }
-      ok.textContent = order.length ? `Add ${order.length} item${order.length === 1 ? '' : 's'}` : 'Add';
-      ok.disabled = !order.length;
-    };
     const cell = (it) => {
-      const c = el('button', 'ref-pick-cell');
-      c.type = 'button';
-      c.style.setProperty('--r', it.kind === 'text' ? 1.2 : it.iw && it.ih ? it.iw / it.ih : 1);
       const still = it.kind === 'image' ? imageUrl(it, 480) : it.poster ? filesUrl(it.poster, 480) : '';
-      if (still) {
-        const img = el('img');
-        img.loading = 'lazy';
-        img.alt = '';
-        img.draggable = false;
-        img.src = still;
-        c.append(img);
-      } else c.append(el('span', 'ref-pick-text', it.kind === 'text' ? it.text : it.caption || 'Video'));
+      const c = pickCell(it, still, it.kind === 'text' ? 1.2 : it.iw && it.ih ? it.iw / it.ih : 1);
+      if (!still) c.append(el('span', 'ref-pick-text', it.kind === 'text' ? it.text : it.caption || 'Video'));
       if (it.kind === 'video') c.append(el('span', 'ref-pick-video', it.seconds ? clockTime(it.seconds) : 'Video'));
-      if (it.caption) c.title = it.caption;
       if (onHere(it)) {
         c.disabled = true;
         c.append(el('span', 'ref-pick-here', 'On this page'));
         return c;
       }
       c.append(el('span', 'ref-pick-check'));
-      c.onclick = () => { if (!chosen.delete(it.file)) chosen.set(it.file, it); mark(); };
-      marks.push([it, c]);
+      c.onclick = () => { if (!chosen.delete(it.file)) chosen.set(it.file, it); pk.mark(); };
       return c;
     };
-    const show = () => {
-      tabs.replaceChildren(...from.map((p) => {
-        const t = el('button', 'ref-tab' + (p.id === tab ? ' on' : ''));
-        t.type = 'button';
-        t.append(el('span', '', p.name), el('small', '', String(p.items.length)));
-        t.onclick = () => { refTab = tab = p.id; show(); body.scrollTop = 0; };
-        return t;
-      }));
-      marks.length = 0;
-      const grid = el('div', 'ref-pick-grid');
-      grid.append(...from.find((p) => p.id === tab).items.map(cell), el('span', 'ref-pick-fill'));
-      body.replaceChildren(grid);
-    };
-    if (from.length) show();
-    else body.append(el('p', 'modal-sub', 'There’s nothing on the other pages yet.'));
-    box.append(head, body, foot);
-    mark();
+    const pk = picker(box, {
+      title: 'Add from another page', pages: from, tab, cell, onTab: (t) => { refTab = t; },
+      empty: 'There’s nothing on the other pages yet.',
+      mark: (cells) => {
+        const order = [...chosen.keys()];
+        for (const c of cells) {
+          const n = order.indexOf(c._it.file);
+          c.classList.toggle('on', n >= 0);
+          c.querySelector('.ref-pick-check').textContent = n < 0 ? '' : n + 1;
+        }
+        ok.textContent = order.length ? `Add ${order.length} item${order.length === 1 ? '' : 's'}` : 'Add';
+        ok.disabled = !order.length;
+      },
+    });
+    pk.foot.append(el('span', 'ref-info', 'Shown here too, not copied. Changes to it show on every page.'), el('span', 'grow'), button('Cancel', 'ghost', close), ok);
   }, 'ref-modal');
 };
 

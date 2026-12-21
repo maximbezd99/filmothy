@@ -55,13 +55,10 @@ function lbOpen(anchor, itemId, cls, build) {
   if (same && lbMenu.hover) { lbMenu.hover = false; return; }
   lbClose();
   if (same) return;
-  const root = el('div', 'lb-pop ' + cls);
-  root.onpointerdown = (e) => { e.stopPropagation(); if (lbMenu) lbMenu.hover = false; };
+  const root = el('div', 'lb-pop ' + cls, { onpointerdown: (e) => { e.stopPropagation(); if (lbMenu) lbMenu.hover = false; }, ondblclick: stopEvent, onwheel: stopEvent });
   root.addEventListener('keydown', () => { if (lbMenu) lbMenu.hover = false; });
   root.addEventListener('pointerenter', () => clearTimeout(lbHover.close));
   root.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') lbHoverClose(); });
-  root.ondblclick = (e) => e.stopPropagation();
-  root.onwheel = (e) => e.stopPropagation();
   lbMenu = { root, anchor, itemId, refresh() {} };
   document.body.append(root);
   build(root, lbMenu);
@@ -127,26 +124,19 @@ function nextTagColor() {
 function swatches(current, onPick) {
   const row = el('div', 'lb-swatches');
   for (const c of TAG_COLORS) {
-    const s = el('button', 'lb-swatch lb-c-' + c + (c === current ? ' on' : ''));
-    s.type = 'button';
-    s.title = c[0].toUpperCase() + c.slice(1);
+    const s = el('button', 'lb-swatch lb-c-' + c + (c === current ? ' on' : ''), { type: 'button', title: sentence(c), onclick: () => onPick(c) });
     s.dataset.color = c;
-    s.onclick = () => onPick(c);
     row.append(s);
   }
   return row;
-}
-
-function setItemTags(id, tags, label) {
-  changeItem(id, label, { tags });
 }
 
 function toggleTag(id, tagId) {
   const it = items.get(id);
   if (!it) return;
   const tags = tagsOf(it);
-  if (tags.includes(tagId)) setItemTags(id, tags.filter((t) => t !== tagId), 'Remove tag');
-  else setItemTags(id, [...tags, tagId], 'Add tag');
+  if (tags.includes(tagId)) changeItem(id, 'Remove tag', { tags: tags.filter((t) => t !== tagId) });
+  else changeItem(id, 'Add tag', { tags: [...tags, tagId] });
 }
 
 function refreshAllChips() {
@@ -181,6 +171,27 @@ async function deleteTag(tagId) {
   }
 }
 
+// A menu's search field (with an icon), its list, and the place for "Create …".
+function lbSearch(root, ic, placeholder, maxLength) {
+  const field = el('div', 'lb-field', { innerHTML: icon(ic, 16) });
+  const input = el('input', '', { placeholder, autocomplete: 'off', spellcheck: false, maxLength });
+  field.append(input);
+  const list = el('div', 'lb-list'), create = el('div', 'lb-create');
+  root.append(field, list, create);
+  return { field, input, list, create };
+}
+
+// "Create <name>" as a new tag of that color (unless `hidden`).
+function lbCreate(create, hidden, color, name, onclick) {
+  create.replaceChildren();
+  create.hidden = hidden;
+  if (hidden) return;
+  const b = el('button', 'lb-create-btn', { type: 'button', onclick });
+  b.append(el('span', 'lb-dot lb-c-' + color), el('span', 'lb-tag-name'), el('span', 'lb-enter', '↵'));
+  b.children[1].append('Create ', el('b', '', name));
+  create.append(b);
+}
+
 function tagMenu(anchor, id) {
   lbOpen(anchor, id, 'lb-tags', (root, m) => {
     let editingId = null;     // tag whose settings are open
@@ -189,17 +200,7 @@ function tagMenu(anchor, id) {
     let colorPicked = false;
     let busy = false;
 
-    const field = el('div', 'lb-field');
-    field.innerHTML = icon('tag', 16);
-    const input = el('input');
-    input.placeholder = 'Add or find a tag';
-    input.autocomplete = 'off';
-    input.spellcheck = false;
-    input.maxLength = 60;
-    field.append(input);
-    const list = el('div', 'lb-list');
-    const create = el('div', 'lb-create');
-    root.append(field, list, create);
+    const { input, list, create } = lbSearch(root, 'tag', 'Add or find a tag', 60);
 
     const query = () => input.value.trim();
     const exact = () => boardTags().find((t) => t.name.toLowerCase() === query().toLowerCase());
@@ -217,7 +218,7 @@ function tagMenu(anchor, id) {
       try {
         const t = await createTag(name, newColor);
         const it = items.get(id);
-        if (it && !tagsOf(it).includes(t.id)) setItemTags(id, [...tagsOf(it), t.id], 'Add tag');
+        if (it && !tagsOf(it).includes(t.id)) changeItem(id, 'Add tag', { tags: [...tagsOf(it), t.id] });
         input.value = '';
         colorPicked = false;
         newColor = nextTagColor();
@@ -230,11 +231,7 @@ function tagMenu(anchor, id) {
     }
 
     function editor(t) {
-      const box = el('div', 'lb-edit');
-      const name = el('input', 'lb-name');
-      name.value = t.name;
-      name.maxLength = 60;
-      name.spellcheck = false;
+      const box = el('div', 'lb-edit'), name = el('input', 'lb-name', { value: t.name, maxLength: 60, spellcheck: false });
       const commit = async () => {
         const v = name.value.trim();
         if (!v || v === t.name) { name.value = t.name; return; }
@@ -251,8 +248,7 @@ function tagMenu(anchor, id) {
       });
       const uses = [...all.values()].filter((it) => tagsOf(it).includes(t.id) || zoneTagsOf(it).includes(t.id)).length;
       const zoned = boardZones().filter((z) => z.tag === t.id).length;
-      const del = el('button', 'lb-del' + (confirmDel === t.id ? ' confirm' : ''));
-      del.type = 'button';
+      const del = el('button', 'lb-del' + (confirmDel === t.id ? ' confirm' : ''), { type: 'button' });
       if (confirmDel === t.id) {
         del.innerHTML = icon('trash', 15) + `<span>Delete from ${uses === 1 ? '1 item' : uses + ' items'}${zoned ? ', with its zone' + (zoned > 1 ? 's' : '') : ''}?</span><small>Confirm</small>`;
       } else {
@@ -282,24 +278,15 @@ function tagMenu(anchor, id) {
       for (const t of shown) {
         const row = el('div', 'lb-row' + (on.has(t.id) ? ' on' : '') + (editingId === t.id ? ' open' : ''));
         row.dataset.tag = t.id;
-        const tog = el('button', 'lb-toggle');
-        tog.type = 'button';
-        const dot = el('span', 'lb-dot lb-c-' + t.color);
-        const chk = el('span', 'lb-check');
-        if (on.has(t.id)) chk.innerHTML = icon('check', 16);
-        tog.append(dot, el('span', 'lb-tag-name', t.name));
+        const tog = el('button', 'lb-toggle', { type: 'button', onclick: () => { toggleTag(id, t.id); input.focus({ preventScroll: true }); } });
+        tog.append(el('span', 'lb-dot lb-c-' + t.color), el('span', 'lb-tag-name', t.name));
         if (zoneTagsOf(it).includes(t.id)) tog.append(el('span', 'lb-from', 'from its zone'));
-        tog.append(chk);
-        tog.onclick = () => { toggleTag(id, t.id); input.focus({ preventScroll: true }); };
-        const more = el('button', 'lb-more');
-        more.type = 'button';
-        more.title = 'Color, name, delete';
-        more.innerHTML = icon('dots', 16);
-        more.onclick = () => {
+        tog.append(el('span', 'lb-check', { innerHTML: on.has(t.id) ? icon('check', 16) : '' }));
+        const more = el('button', 'lb-more', { type: 'button', title: 'Color, name, delete', innerHTML: icon('dots', 16), onclick: () => {
           editingId = editingId === t.id ? null : t.id;
           confirmDel = null;
           m.refresh();
-        };
+        } });
         row.append(tog, more);
         list.append(row);
         if (editingId === t.id) list.append(editor(t));
@@ -308,19 +295,9 @@ function tagMenu(anchor, id) {
       else if (!shown.length && !q) list.append(el('div', 'lb-empty', 'No tags yet.'));
       list.hidden = !list.children.length;
 
-      create.replaceChildren();
-      create.hidden = !q || !!exact();
-      if (!create.hidden) {
-        if (!colorPicked) newColor = nextTagColor();
-        const b = el('button', 'lb-create-btn');
-        b.type = 'button';
-        b.append(el('span', 'lb-dot lb-c-' + newColor), el('span', 'lb-tag-name'));
-        b.lastChild.append('Create ', el('b', '', query()));
-        const kbd = el('span', 'lb-enter', '↵');
-        b.append(kbd);
-        b.onclick = doCreate;
-        create.append(b, swatches(newColor, (c) => { newColor = c; colorPicked = true; m.refresh(); input.focus(); }));
-      }
+      if (!colorPicked && query() && !exact()) newColor = nextTagColor();
+      lbCreate(create, !q || !!exact(), newColor, query(), doCreate);
+      if (!create.hidden) create.append(swatches(newColor, (c) => { newColor = c; colorPicked = true; m.refresh(); input.focus(); }));
       lbPlace();
     };
 
@@ -370,10 +347,8 @@ hooks.itemTools.push((inner, item, node) => {
   const off = toolBtn(icon('eyeOff', 17), 'Disable', () => {
     const now = isDisabled(items.get(item.id));
     changeItem(item.id, now ? 'Enable' : 'Disable', { priority: now ? 'default' : 'disabled' });
-  });
-  off.classList.add('lb-off-btn');
-  const tag = toolBtn(icon('tag', 17), 'Tags', () => tagMenu(tag, item.id));
-  tag.classList.add('lb-tag-btn');
+  }, 'lb-off-btn');
+  const tag = toolBtn(icon('tag', 17), 'Tags', () => tagMenu(tag, item.id), 'lb-tag-btn');
   hoverMenu(tag, () => tagMenu(tag, item.id));
   inner.append(off, tag);
 });

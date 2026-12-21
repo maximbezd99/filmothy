@@ -34,7 +34,7 @@
 .gen-row-item {
   display: grid; grid-template-columns: 84px minmax(0, 1fr) auto;
   align-items: center; gap: 18px;
-  padding: 12px 12px 12px 12px;
+  padding: 12px;
   border-radius: 14px;
   outline: none;
   transition: background .15s;
@@ -83,7 +83,6 @@
 
 .gen-actions { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity .15s; }
 .gen-row-item:hover .gen-actions, .gen-row-item:focus-within .gen-actions { opacity: 1; }
-@media (hover: none) { .gen-actions { opacity: 1; } }
 @media (hover: none) { .gen-actions { opacity: 1; } }
 .gen-actions .btn.sm { background: var(--surface); box-shadow: inset 0 0 0 1px var(--hairline); }
 .gen-actions .btn.sm:hover { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent); }

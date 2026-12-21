@@ -76,10 +76,7 @@ function showProgress(d) {
   if (d.problem) {
     search.note.append(el('span', '', d.searchable ? `Only ${d.searchable} of ${d.items} items can be found: ${d.problem}.` : `Nothing can be found yet: ${d.problem}.`));
     if (/key/i.test(d.problem)) {
-      const add = el('button', 'link-btn', 'Sign in');
-      add.type = 'button';
-      add.onclick = () => { closeSearch(); signInModal(() => openSearch()); };
-      search.note.append(' ', add);
+      search.note.append(' ', el('button', 'link-btn', { textContent: 'Sign in', type: 'button', onclick: () => { closeSearch(); signInModal(() => openSearch()); } }));
     }
   } else if (d.searchable < d.items && d.to_go) {
     search.note.textContent = `Getting the board ready to search: ${d.searchable} of ${d.items} items so far.`;
@@ -164,21 +161,14 @@ function showResults(pictures = [], texts = []) {
 
 function resultRow(r, i) {
   const it = all.get(r.id);
-  const row = el('button', 'search-row');
-  row.type = 'button';
+  const row = el('button', 'search-row' + (it.kind === 'text' ? ' words' : ''), { type: 'button', onpointerenter: () => pickResult(i), onclick: () => goToResult(i) });
   const pic = el('div', 'search-pic');
   const file = r.still || (it.kind === 'image' ? it.file : it.poster);
-  if (it.kind !== 'text' && file) {
-    const img = el('img');
-    img.alt = '';
-    img.loading = 'lazy';
-    img.src = fileUrl(file) + '?w=480';
-    pic.append(img);
-  } else {
+  if (it.kind !== 'text' && file) pic.append(el('img', '', { alt: '', loading: 'lazy', src: fileUrl(file) + '?w=480' }));
+  else {
     pic.classList.add('text');
     pic.innerHTML = icon('type', 18);
   }
-  if (it.kind === 'text') row.classList.add('words');
   if (r.at != null) pic.append(el('span', 'search-at', clockTenths(r.at)));
   const words = el('div', 'search-words');
   const what = it.kind === 'text' ? (it.text || '').trim() : it.caption || it.file.split('/').pop().replace(/\.[^.]+$/, '');
@@ -188,8 +178,6 @@ function resultRow(r, i) {
   words.append(el('div', 'search-where', where.join(' · ')));
   row.append(pic, words);
   row.dataset.at = i;
-  row.onpointerenter = () => pickResult(i);
-  row.onclick = () => goToResult(i);
   return row;
 }
 

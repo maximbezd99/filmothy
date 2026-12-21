@@ -22,7 +22,6 @@
   user-select: none; -webkit-user-select: none;
 }
 .zone-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
-.zone-label small { flex: none; font-size: 11.5px; font-weight: 500; opacity: .7; font-variant-numeric: tabular-nums; }
 .zone-label:not(:hover, :focus-visible) { opacity: 0; }
 .zone-label:hover { background: color-mix(in srgb, var(--c) 30%, var(--surface)); }
 .zone.dragging .zone-label { cursor: grabbing; }

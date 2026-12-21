@@ -75,8 +75,6 @@ input { font: inherit; color: inherit; }
 .btn.dark:hover { opacity: .88; }
 .btn.ghost { color: var(--ink-2); }
 .btn.ghost:hover { background: var(--hover); color: var(--ink); }
-.btn.text { color: var(--muted); font-weight: 400; }
-.btn.text:hover { color: var(--ink); }
 .btn.lg { height: 48px; padding: 0 26px; font-size: 15px; }
 .btn.sm { height: 32px; padding: 0 14px; font-size: 13px; }
 
@@ -88,7 +86,6 @@ input { font: inherit; color: inherit; }
   transition: background .15s, color .15s;
 }
 .icon-btn:hover { background: var(--hover); color: var(--ink); }
-.icon-btn.sm { width: 30px; height: 30px; }
 
 /* ---------- home ---------- */
 
@@ -157,13 +154,6 @@ input { font: inherit; color: inherit; }
 }
 .home-empty p { color: var(--ink-2); font-size: 17px; margin: 0 0 32px; }
 
-@media (max-width: 640px) {
-  #home { padding: 20px 16px 64px; }
-  .home-title { font-size: 34px; margin-top: 48px; }
-  .home-empty h1 { font-size: 32px; }
-  #open-folder-btn { display: none; }
-}
-
 /* ---------- modals ---------- */
 
 #modal-root {
@@ -231,7 +221,6 @@ input { font: inherit; color: inherit; }
 
 .dock { left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 5px; }
 .dock-buttons { display: flex; gap: 2px; }
-.dock-btn[hidden] { display: none; }
 .dock-btn {
   display: flex; align-items: center; gap: 8px;
   height: 42px; padding: 0 18px 0 14px;
@@ -254,13 +243,6 @@ input { font: inherit; color: inherit; }
   color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums;
 }
 #zoom-label:hover { background: var(--hover); color: var(--ink); }
-
-@media (max-width: 640px) {
-  .dock-btn span { display: none; }
-  .dock-btn { padding: 0 12px; }
-  /* keep undo/redo and the zoom level (tap: fit); pinch to zoom */
-  #zoom-in, #zoom-out { display: none; }
-}
 
 #empty-hint {
   position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
@@ -419,7 +401,6 @@ input { font: inherit; color: inherit; }
   box-shadow: var(--shadow-lg);
   padding: 14px 12px 10px 16px;
 }
-.gen[hidden] { display: none; }
 #gen-prompt {
   display: block; width: 100%;
   border: 0; background: none; outline: none; resize: none;
@@ -433,7 +414,7 @@ input { font: inherit; color: inherit; }
 
 .chip {
   display: inline-flex; align-items: center; gap: 6px;
-  height: 32px; max-width: 240px; padding: 0 12px;
+  height: 32px; max-width: 300px; padding: 0 12px;
   border: 1px solid var(--hairline); border-radius: 999px;
   background: var(--bg); color: var(--ink-2);
   font-size: 13px; font-weight: 500;
@@ -466,7 +447,6 @@ input { font: inherit; color: inherit; }
   overflow: hidden;
   animation: rise .15s ease;
 }
-.menu[hidden] { display: none; }
 .menu-search {
   flex: none; display: flex; align-items: center; gap: 10px;
   height: 50px; padding: 0 18px;
@@ -583,11 +563,13 @@ input { font: inherit; color: inherit; }
 .menu-item.selected .mi-price { color: var(--ink-2); }
 .chip-price { flex: none; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .chip-price:empty { display: none; }
-.chip { max-width: 300px; }
 
 /* ---------- phones and touch screens ---------- */
 
 @media (max-width: 640px) {
+  #home { padding: 20px 16px 64px; }
+  .home-title { font-size: 34px; margin-top: 48px; }
+  .home-empty h1 { font-size: 32px; }
   .corner { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
   .topbar { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); max-width: calc(100% - 132px); }
   .dock {
@@ -624,6 +606,10 @@ input { font: inherit; color: inherit; }
   .item .handle::after { content: ""; position: absolute; inset: -12px; }   /* bigger touch area */
   .icon-btn.sm { width: 38px; height: 38px; }
   .gen-close { width: 32px; height: 32px; top: -13px; left: -13px; }
+  /* plain surfaces, and no soft shadow under each picture: redrawing dozens of blurred
+     shadows is a big part of what makes a phone stutter while the board moves */
+  .float, .gen, .tools-inner { background: var(--surface); }
+  .item.image img { box-shadow: none; }
 }
 
 /* things that only appear on hover need to be visible without one */
@@ -632,7 +618,6 @@ input { font: inherit; color: inherit; }
 }
 
 .tools.below { bottom: auto; top: 100%; padding-bottom: 0; padding-top: 14px; transform-origin: top right; }
-.item.image .tools.below { top: 100%; }
 
 /* ---------- read-only lock ---------- */
 .lock-btn.on { color: var(--accent); }
@@ -652,19 +637,12 @@ body.locked .item { cursor: inherit; }
 .no-gpu p { color: var(--ink-2); overflow-wrap: anywhere; }
 body.locked #empty-hint .keys { display: none; }
 
-/* Touch screens: frosted-glass blur behind floating bars is costly on phones
-   while the board moves underneath. Use plain surfaces instead. */
-@media (pointer: coarse) {
-  .float, .gen, .tools-inner { background: var(--surface); }
-}
-/* Landscape phones: compact, like portrait */
-@media (pointer: coarse) and (max-height: 500px) {
-  .dock-btn span { display: none; }
-  .dock-btn { padding: 0 12px; }
+/* Phones (landscape ones too): keep undo/redo and the zoom level (tap: fit); pinch to zoom */
+@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
   #zoom-in, #zoom-out { display: none; }
 }
-/* Medium windows: icons only, so the add bar doesn't run into the zoom controls */
-@media (max-width: 1210px) {
+/* Medium windows and landscape phones: icons only, so the add bar doesn't run into the zoom controls */
+@media (max-width: 1210px), (pointer: coarse) and (max-height: 500px) {
   .dock-btn span { display: none; }
   .dock-btn { padding: 0 12px; }
 }
@@ -678,6 +656,6 @@ body.locked #empty-hint .keys { display: none; }
   body:not(.locked) #toast { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 122px); }
 }
 
-/* Touch screens: no soft shadow under each picture: redrawing dozens of blurred
-   shadows is a big part of what makes a phone stutter while the board moves. */
-@media (pointer: coarse) { .item.image img { box-shadow: none; } }
+/* undo and redo (undo.js) */
+.zoom .undo-btn:disabled { opacity: .32; background: none; color: var(--ink-2); cursor: default; }
+.zoom .undo-sep { width: 1px; height: 16px; margin: 0 4px; background: var(--hairline); flex: none; }

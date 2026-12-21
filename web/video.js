@@ -64,12 +64,7 @@ function takePlayer(must) {
     if (!from) return null;
     releasePlayer(from);
   }
-  if (freePlayers.length) return freePlayers.pop();
-  const v = el('video');
-  v.loop = true;
-  v.playsInline = true;
-  v.draggable = false;
-  return v;
+  return freePlayers.pop() || el('video', '', { loop: true, playsInline: true, draggable: false });
 }
 
 function releasePlayer(box) {
@@ -115,22 +110,14 @@ function noteFile(box, url) {
 }
 
 function buildVideo(node, it) {
-  const box = el('div', 'vid');
-  const still = el('img', 'vid-still');
-  still.alt = '';
-  still.draggable = false;
-  const play = el('button', 'vid-play');
-  play.type = 'button';
+  const box = el('div', 'vid'), still = el('img', 'vid-still', { alt: '', draggable: false });
+  // (stopped: not a drag or a selection)
+  const play = el('button', 'vid-play', { type: 'button', title: 'Play', onpointerdown: stopEvent, ondblclick: stopEvent });
   const time = el('span', 'vid-time');
   // The timeline is always there, along the bottom edge; the controls only when pointed at.
-  const bar = el('div', 'vid-bar');
-  bar.tabIndex = 0;
+  const bar = el('div', 'vid-bar', { tabIndex: 0 });
   bar.setAttribute('role', 'slider');
   bar.setAttribute('aria-label', 'Position in the video');
-  const stop = (e) => e.stopPropagation();   // not a drag or a selection
-  play.title = 'Play';
-  play.onpointerdown = stop;
-  play.ondblclick = stop;
   const fill = el('i'), tip = el('span', 'vid-tip');   // (put in with the first player)
   box._equip = (must) => {
     if (box._video) return;
@@ -154,13 +141,11 @@ function buildVideo(node, it) {
 }
 
 function equipVideo(node, box, v, { play, time, bar, fill, tip }) {
-  const stop = (e) => e.stopPropagation();
+  const stop = stopEvent;
   box._video = v;
   players.push(box);
   box.onpointerenter = box.onpointermove = bar.onfocus = null;
-  const ctl = el('div', 'vid-ctl');
-  const toggle = el('button', 'vid-btn vid-toggle');
-  toggle.type = 'button';
+  const ctl = el('div', 'vid-ctl'), toggle = el('button', 'vid-btn vid-toggle', { type: 'button' });
   const now = el('span', 'vid-now'), end = el('span', 'vid-now vid-end');
   const showState = () => {
     box.classList.toggle('playing', !v.paused);
@@ -180,12 +165,7 @@ function equipVideo(node, box, v, { play, time, bar, fill, tip }) {
     e.stopPropagation();
     if (v.paused) start(); else v.pause();
   };
-  const full = el('button', 'vid-btn vid-full');
-  full.type = 'button';
-  full.title = 'Fullscreen';
-  full.innerHTML = icon('expand', 15);
-  full.onpointerdown = stop;
-  full.ondblclick = stop;
+  const full = el('button', 'vid-btn vid-full', { type: 'button', title: 'Fullscreen', innerHTML: icon('expand', 15), onpointerdown: stop, ondblclick: stop });
   full.onclick = async (e) => {
     e.stopPropagation();
     full.blur();
@@ -372,9 +352,7 @@ function makeStill(it) {
 }
 async function nextStill() {
   stillNow = true;
-  const v = el('video');
-  v.muted = true;
-  v.playsInline = true;
+  const v = el('video', '', { muted: true, playsInline: true });
   for (const [url, id] of stills) {   // (goes on with those added meanwhile)
     const it = items.get(id);
     if (!it || it.poster || imageUrl(it) !== url) { stills.delete(url); continue; }
@@ -406,14 +384,12 @@ async function nextStill() {
 
 hooks.itemTools.push((inner, item) => {
   if (item.kind === 'video') {
-    const b = toolBtn(icon(soundOn ? 'sound' : 'mute', 17), 'Sound', () => {
+    inner.append(toolBtn(icon(soundOn ? 'sound' : 'mute', 17), 'Sound', () => {
       soundOn = !soundOn;
       try { localStorage.setItem('sound', soundOn ? '1' : '0'); } catch {}
       for (const x of document.querySelectorAll('.vid-sound')) x.innerHTML = icon(soundOn ? 'sound' : 'mute', 17);
       for (const v of world.querySelectorAll('video')) v.muted = !soundOn || v !== nodes.get(item.id)?.querySelector('video');
-    });
-    b.classList.add('vid-sound');
-    inner.append(b);
+    }, 'vid-sound'));
   } else if (item.kind === 'image') {
     // What the image is for is the user's choice, every time.
     const b = toolBtn(icon('video', 17), 'Use in a video…', () => {
@@ -479,16 +455,8 @@ function fitVideoChoices(m) {
 
 const opts = $('#gen-opts');
 function optSelect(title, values, value, label, set) {
-  const s = el('select', 'chip gen-select');
-  s.title = title;
-  for (const v of values) {
-    const o = el('option', '', label(v));
-    o.value = v;
-    o.selected = v === value;
-    s.append(o);
-  }
-  s.disabled = values.length < 2;
-  s.onchange = () => { set(s.value); renderGenControls(); };
+  const s = el('select', 'chip gen-select', { title, disabled: values.length < 2, onchange: () => { set(s.value); renderGenControls(); } });
+  for (const v of values) s.append(el('option', '', { textContent: label(v), value: v, selected: v === value }));
   return s;
 }
 
@@ -505,14 +473,13 @@ hooks.genControls.push(() => {
   const m = modelInfo(gen.model);
   if (!m) { opts.replaceChildren(shapes); return; }
   fitVideoChoices(m);
-  const sound = el('button', 'chip gen-sound' + (m.audio === 'always' || (m.audio === 'optional' && gen.audio) ? ' on' : ''));
-  sound.type = 'button';
   const hasSound = m.audio === 'always' || (m.audio === 'optional' && gen.audio);
-  sound.innerHTML = icon(hasSound ? 'sound' : 'mute', 15);
+  const sound = el('button', 'chip gen-sound' + (hasSound ? ' on' : ''), {
+    type: 'button', innerHTML: icon(hasSound ? 'sound' : 'mute', 15), disabled: m.audio !== 'optional',
+    title: { optional: 'With or without sound', always: 'This model always adds sound', never: 'This model makes silent videos' }[m.audio],
+    onclick: () => { gen.audio = !gen.audio; renderGenControls(); },
+  });
   sound.append(el('span', '', hasSound ? 'Sound' : 'No sound'));
-  sound.disabled = m.audio !== 'optional';
-  sound.title = { optional: 'With or without sound', always: 'This model always adds sound', never: 'This model makes silent videos' }[m.audio];
-  sound.onclick = () => { gen.audio = !gen.audio; renderGenControls(); };
   opts.replaceChildren(
     shapes,
     optSelect(lengthsFor(m).length < 2 ? 'With references, this model only makes this length' : 'Length', lengthsFor(m), gen.duration, (d) => `${d} s`, (v) => { gen.duration = +v; }),
@@ -553,10 +520,7 @@ const starting = new Map();   // generation id -> our own placeholder, until the
 
 function generateVideo(job) {
   const w = 400, h = Math.round(w / ratio(job.aspect || '16:9'));
-  const n = job.exact ? 0 : world.querySelectorAll('.generating').length;
-  const x = Math.round(job.at.x - w / 2 + n * 28), y = Math.round(job.at.y - h / 2 + n * 28);
-  const { ph, meta } = placeholder({ x, y, w, h }, job.prompt, `Starting ${modelLabel(job.model)}`);
-  updateEmpty();
+  const { ph, x, y, failed } = jobPlaceholder(job, 'video', w, h, `Starting ${modelLabel(job.model)}`, (at) => generateVideo({ ...job, at, exact: true }));
   const images = (role) => job.refs.filter((r) => (r.role || 'ref') === role).map(refInput);
   request('POST', '/api/videos/generate', {
     prompt: job.prompt, model: job.model, aspect_ratio: job.aspect, resolution: job.resolution, duration: job.duration,
@@ -566,15 +530,7 @@ function generateVideo(job) {
     if (jobNodes.has(g.id)) return ph.remove();
     starting.set(g.id, ph);
     setTimeout(() => { starting.delete(g.id); ph.remove(); updateEmpty(); }, 3000);
-  }).catch((err) => {
-    const at = { x: x + w / 2, y: y + h / 2 };
-    failPlaceholder(ph, meta, modelLabel(job.model), err.message, {
-      retry: () => { ph.remove(); generateVideo({ ...job, at, exact: true }); },
-      edit: () => { ph.remove(); updateEmpty(); openGen({ ...job, mode: 'video', at }); },
-      dismiss: () => { ph.remove(); updateEmpty(); },
-    });
-    if (/API key/i.test(err.message)) gen.settings = null;
-  });
+  }).catch(failed);
 }
 
 // ---------- placeholders for the board's jobs ----------
