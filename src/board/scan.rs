@@ -6,7 +6,7 @@ use super::{Board, IMAGES_DIR, Item, Kind, Map, Stamp, TEXTS_DIR, VIDEOS_DIR, de
 use crate::error::Result;
 use crate::media::{mp4::video_info, sniff::{ext_of, has_ext}};
 use super::model::{IMAGE_EXTS, VIDEO_EXTS};
-use std::{collections::HashSet, fs, path::Path};
+use std::{fs, path::Path};
 
 /// What's in a board's images/, videos/ and texts/ folders: each file's
 /// stamp, and the files in order. Made without the board (it takes a while
@@ -22,21 +22,14 @@ impl Listing {
         let mut listed = vec![];
         for kind in [Kind::Image, Kind::Video, Kind::Text] {
             let Ok(entries) = fs::read_dir(root.join(kind.dir())) else { continue };
-            let mut names: Vec<(String, Stamp)> = entries.flatten()
-                .filter_map(|e| {
-                    let name = e.file_name().into_string().unwrap_or_else(|n| n.to_string_lossy().into_owned());
+            let entries: Vec<fs::DirEntry> = entries.flatten()
+                .filter(|e| {
+                    let name = e.file_name();
                     let path = Path::new(&name);
-                    if hidden(path) || !has_ext(path, kind.exts()) {
-                        return None;
-                    }
-                    // (looked up from the folder: quicker than from the whole path; a link is followed)
-                    let meta = match e.metadata() {
-                        Ok(m) if m.file_type().is_symlink() => fs::metadata(e.path()),
-                        m => m,
-                    };
-                    Some((name, Stamp::of(&meta.ok().filter(|m| m.is_file())?)))
+                    !hidden(path) && has_ext(path, kind.exts())
                 })
                 .collect();
+            let mut names = stamps(entries);
             names.sort_by(|a, b| a.0.cmp(&b.0));
             for (name, stamp) in names {
                 let rel = format!("{}/{name}", kind.dir());
@@ -46,6 +39,30 @@ impl Listing {
         }
         Listing { now, listed }
     }
+}
+
+/// Each file's name and stamp (files only), looked at on several threads: on
+/// a large board that's most of a look through the folder, and the system
+/// answers several at once.
+fn stamps(entries: Vec<fs::DirEntry>) -> Vec<(String, Stamp)> {
+    let one = |e: &fs::DirEntry| {
+        // (looked up from the folder: quicker than from the whole path; a link is followed)
+        let meta = match e.metadata() {
+            Ok(m) if m.file_type().is_symlink() => fs::metadata(e.path()),
+            m => m,
+        };
+        let stamp = Stamp::of(&meta.ok().filter(|m| m.is_file())?);
+        Some((e.file_name().into_string().unwrap_or_else(|n| n.to_string_lossy().into_owned()), stamp))
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    if entries.len() < 2000 || threads == 1 {
+        return entries.iter().filter_map(one).collect();
+    }
+    let per = entries.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = entries.chunks(per).map(|part| s.spawn(move || part.iter().filter_map(one).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+    })
 }
 
 impl Board {
@@ -96,9 +113,8 @@ impl Board {
         let listable = |i: &Item| !in_folders(&i.file) || !hidden(Path::new(&i.file)) && has_ext(Path::new(&i.file), i.kind.exts());
         let gone = self.remove_where(|i| !(now.contains_key(&i.file) || listable(i) && root.join(&i.file).is_file()));
         let mut changed = !gone.is_empty();
-        let known: HashSet<&str> = self.index.items.iter().map(|i| i.file.as_str()).collect();
         // (one moved to the trash since isn't new)
-        let found: Vec<(Kind, String)> = listed.into_iter().filter(|(_, rel)| !known.contains(rel.as_str()) && root.join(rel).is_file()).collect();
+        let found: Vec<(Kind, String)> = listed.into_iter().filter(|(_, rel)| !self.by_file.contains_key(rel) && root.join(rel).is_file()).collect();
         changed |= !found.is_empty();
         self.add_found(found);
         changed |= self.fill_video_sizes(true);

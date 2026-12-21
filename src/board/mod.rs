@@ -227,6 +227,10 @@ impl Board {
 
     /// Remove the items `gone` says, and return them.
     fn remove_where(&mut self, gone: impl Fn(&Item) -> bool) -> Vec<Item> {
+        // (mostly nothing is: then the items stay where they are)
+        if !self.index.items.iter().any(&gone) {
+            return vec![];
+        }
         let (out, keep): (Vec<Item>, Vec<Item>) = std::mem::take(&mut self.index.items).into_iter().partition(|i| gone(i));
         self.index.items = keep;
         if out.is_empty() {
