@@ -19,19 +19,9 @@ function find() {
 exports.installed = () => !!find();
 
 // With ELEMENTS=1: the board only has elements for items in use. Most tests look at items
-// through their elements, so give all items near the screen one.
-const elements = () => document.addEventListener('DOMContentLoaded', () => {
-  const was = keptDrawn;
-  window.keptDrawn = () => [...new Set([...was(), ...[...items.keys()].filter((i) => inside(boxes.get(i), drawnArea))])];
-  const lay = layZone;
-  window.layZone = (n) => { const k = zonePointed; zonePointed = n.dataset.zone; lay(n); zonePointed = k; };
-  const wait = setInterval(() => {
-    if (!scene) return;
-    clearInterval(wait);
-    const changed = scene.changed;
-    scene.changed = () => { changed(); queueDraw(); };
-  }, 5);
-});
+// through their elements, so give all items near the screen one (see `testing` in
+// web/core/state.js; window.moodboard is the page's handle for tests, web/debug.js).
+const elements = () => document.addEventListener('DOMContentLoaded', () => { moodboard.testing.allElements = true; });
 
 // Taking a picture sometimes hangs with this kind of WebGPU, though the page goes on.
 // Pictures are for people to look at: go on without.

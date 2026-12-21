@@ -1,0 +1,51 @@
+// Times, lengths and prices, written for people. Pure: nothing here touches the page.
+
+export function timeAgo(sec) {
+  const d = Date.now() / 1000 - sec;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'} ago`;
+  if (d < 60) return 'just now';
+  if (d < 3600) return plural(Math.floor(d / 60), 'minute');
+  if (d < 86400) return plural(Math.floor(d / 3600), 'hour');
+  const days = Math.floor(d / 86400);
+  if (days === 1) return 'yesterday';
+  if (days < 30) return `${days} days ago`;
+  return new Date(sec * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+export const fmtDate = (sec) => new Date(sec * 1000).toLocaleString(undefined, {
+  weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+});
+
+// 5.04 -> "0:05"
+export const clockTime = (s) => `${Math.floor(Math.round(s) / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
+
+// 5.04 -> "0:05.0": videos here are mostly a few seconds long
+export function clockTenths(s) {
+  const t = Math.max(0, Math.round(s * 10));
+  return `${Math.floor(t / 600)}:${String(Math.floor(t / 10) % 60).padStart(2, '0')}.${t % 10}`;
+}
+
+// 12400 -> "12.4 s", 65000 -> "1 min 5 s"
+export function fmtDuration(ms) {
+  if (ms == null) return '';
+  const s = ms / 1000;
+  if (s < 10) return s.toFixed(1) + ' s';
+  if (s < 60) return (Math.round(s * 10) / 10).toFixed(1) + ' s';
+  const m = Math.floor(s / 60);
+  return `${m} min ${Math.round(s - m * 60)} s`;
+}
+
+// $0.004 -> "$0.004", $0.04 -> "$0.04", $1.2 -> "$1.20"
+export function fmtUsd(v) {
+  if (v == null || !isFinite(v)) return '';
+  if (v === 0) return '$0';
+  if (v >= 1) return '$' + v.toFixed(2);
+  if (v < 0.001) return '$' + Number(v.toPrecision(2)).toString();
+  let s = v.toFixed(3).replace(/0+$/, '');
+  if (s.split('.')[1].length < 2) s = v.toFixed(2);
+  return '$' + s;
+}
+
+export const usd = (n) => '$' + (n >= 0.1 ? n.toFixed(2) : String(Number(n.toPrecision(2))));
+
+export const sentence = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);

@@ -1,0 +1,180 @@
+//! What the app answers with. These are what the REST API returns, and they
+//! also make its OpenAPI description, so the two can't drift apart.
+
+use crate::board::{Generation, Item, Page, Tag, Zone};
+use serde::Serialize;
+use serde_json::value::RawValue;
+use utoipa::ToSchema;
+
+// These structs are what the API returns, and they also generate the OpenAPI
+// spec, so the two can't drift apart.
+
+/// An item as returned by the API.
+#[derive(Serialize, ToSchema)]
+pub struct ItemOut {
+    #[serde(flatten)]
+    pub item: Item,
+    /// Displayed height in canvas px (images and videos; text height depends on rendering).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h: Option<f64>,
+    /// The text (text items only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Ids of the tags it gets from the zones it's in (besides its own, in `tags`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zone_tags: Vec<String>,
+    /// URL of the item's file, relative to the server. For images and videos it ends in
+    /// `?v=<version>`, which changes whenever the file does, so the file can
+    /// be cached for good.
+    pub url: String,
+    /// In `GET /api/board` (and `/api/open`, `/api/create`, `/api/state`),
+    /// generated items carry `generated: true` instead of the full
+    /// `generation` record, to keep the board small. Get the record from
+    /// `GET /api/items/{id}` or `GET /api/generations`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub generated: bool,
+    /// Where else on the board this same thing is. Everything but the place,
+    /// the size and the font size is shared between them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_on: Vec<Placement>,
+    /// Set if this item is a reference: where its original is now. (Once the
+    /// original is deleted, the oldest reference becomes the original.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original: Option<Placement>,
+}
+
+/// One of the places of something that's on several pages.
+#[derive(Serialize, ToSchema)]
+pub struct Placement {
+    /// Id of the page.
+    pub page: String,
+    /// Id of the item there.
+    pub id: String,
+}
+
+/// The open board.
+#[derive(Serialize, ToSchema)]
+pub struct BoardOut<'a> {
+    /// Board folder.
+    pub path: String,
+    pub name: String,
+    /// Changes whenever anything changes; compare with `/api/sync`.
+    pub rev: u64,
+    /// Every item, or with `?since=` only the new and changed ones. Generated
+    /// items carry `generated: true` instead of their `generation` record, and
+    /// videos have no `frames` (both are in `GET /api/items/{id}`).
+    #[schema(value_type = Vec<ItemOut>)]
+    pub items: Vec<&'a RawValue>,
+    /// Only in answer to `?since=`: the ids of items that are gone. Without
+    /// this, `items` is the whole board.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed: Option<Vec<&'a str>>,
+    /// Tags defined on this board.
+    #[schema(value_type = Vec<Tag>)]
+    pub tags: &'a [Tag],
+    /// Zones: rectangles that give their tag to the items in them (see `zone_tags` on those).
+    #[schema(value_type = Vec<Zone>)]
+    pub zones: &'a [Zone],
+    /// The board's pages, in order (at least one). Each item has a `page` id.
+    #[schema(value_type = Vec<Page>)]
+    pub pages: &'a [Page],
+    /// Videos being made, and failed ones not dismissed yet (each has its place in `job`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<JobOut>,
+}
+
+/// A video that's being made (or failed), shown on the board as a placeholder.
+#[derive(Serialize, ToSchema)]
+pub struct JobOut {
+    #[serde(flatten)]
+    pub generation: Generation,
+    /// How far it is, in percent (not every provider says).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u32>,
+}
+
+/// A removed item, with where its file went (to undo with `/api/items/restore`).
+#[derive(Serialize, ToSchema)]
+pub struct DeletedOut {
+    pub ok: bool,
+    pub item: ItemOut,
+    /// The file's place in the board's `.trash/` folder.
+    pub trashed: Option<String>,
+}
+
+/// The board's generated images and videos.
+#[derive(Serialize, ToSchema)]
+pub struct GenerationsOut {
+    /// Newest first.
+    pub generations: Vec<GenerationOut>,
+    /// Total cost of all generations, in US dollars.
+    pub total_cost: f64,
+    pub count: usize,
+    pub failed: usize,
+    /// Videos still being made.
+    pub running: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GenerationOut {
+    #[serde(flatten)]
+    pub generation: Generation,
+    /// Whether the result is still on the board.
+    pub on_board: bool,
+    /// URL of the file (relative to the server), if it's still on the board.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// For a video: URL of a still from it, once there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poster_url: Option<String>,
+}
+
+/// A board in the library.
+#[derive(Serialize, ToSchema)]
+pub struct BoardSummary {
+    /// Board name (also its folder's name in the library).
+    pub name: String,
+    /// Board folder.
+    pub path: String,
+    /// Number of items.
+    pub count: usize,
+    /// Up to four image files (relative paths) for a thumbnail.
+    pub previews: Vec<String>,
+    /// When it was last opened (Unix seconds; 0 if never).
+    pub opened: u64,
+    /// Whether this is the board that's open now.
+    pub open: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SyncOut {
+    /// Current revision; when it changes, reload `/api/board`.
+    pub rev: u64,
+    /// Whether a board is open.
+    pub open: bool,
+    /// Folder of the open board.
+    pub path: Option<String>,
+    /// Version of the web UI; when it changes, open pages reload themselves.
+    pub ui: String,
+    /// The board is being made searchable (see `/api/search` for how far it got).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub indexing: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct OkOut {
+    pub ok: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ErrorOut {
+    pub error: String,
+}
+
+/// Some of a board's items.
+#[derive(Serialize, ToSchema)]
+pub struct ItemsOut {
+    pub items: Vec<ItemOut>,
+    /// How many more there are with a tag that's to be skipped (see `all`).
+    pub left_out: usize,
+}

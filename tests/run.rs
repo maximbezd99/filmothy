@@ -3,6 +3,10 @@
 //! ports and a stand-in for OpenRouter: they never touch your boards, settings or key, and cost
 //! nothing. `cargo test api` or `cargo test ui` runs one of them.
 //!
+//! The Rust tests are beside this one, against the library: tests/props.rs (`cargo test props`),
+//! tests/architecture.rs, tests/bench.rs (`cargo test --release -- --ignored bench`) and
+//! tests/proofs.rs (`cargo kani --tests`).
+//!
 //! They need Node 18 or newer. What else the browser tests need is set up on their first run
 //! (tests/ui/setup.js): their Node packages, and a headless browser of about 110 MB that
 //! Playwright keeps in its own folder. By themselves: `node --test tests/api/*.test.js`; in

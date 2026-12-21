@@ -1,32 +1,9 @@
 //! App-level settings that aren't tied to a single board: when each board was
 //! last opened, the board that was open last, and image generation settings.
 //! Stored in the OS user config directory.
-//!
-//! The boards themselves live in the library (see `library`): one folder per
-//! board, in the OS's local data directory.
 
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::PathBuf, sync::OnceLock};
-
-static LIBRARY: OnceLock<PathBuf> = OnceLock::new();
-
-/// Use another library folder (from `--library` or MOODBOARD_LIBRARY). Call before `library()`.
-pub fn set_library(dir: PathBuf) {
-    let _ = LIBRARY.set(dir);
-}
-
-/// The folder holding every board, one subfolder each:
-/// macOS `~/Library/Application Support/moodboard/boards`,
-/// Linux `~/.local/share/moodboard/boards`, Windows `%LOCALAPPDATA%\moodboard\boards`.
-pub fn library() -> &'static PathBuf {
-    LIBRARY.get_or_init(|| {
-        std::env::var_os("MOODBOARD_LIBRARY")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| dirs::data_local_dir().map(|d| d.join("moodboard").join("boards")))
-            .unwrap_or_else(|| PathBuf::from("moodboard-boards"))
-    })
-}
+use std::{collections::BTreeMap, fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Config {
@@ -177,7 +154,7 @@ impl Config {
 
     /// Record that a board was opened.
     pub fn touch(&mut self, name: &str) {
-        self.opened.insert(name.to_string(), crate::board::now());
+        self.opened.insert(name.to_string(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));
         self.last = Some(name.to_string());
         self.save();
     }

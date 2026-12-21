@@ -50,8 +50,8 @@ const left = (p, sel, dy) => p.$eval(sel, (n, dy) => { const r = n.getBoundingCl
   await p.waitForSelector('#gen-opts select');
   await p.waitForTimeout(400);
   const price = () => p.textContent('#gen-model .chip-price');
-  ok('shape follows frame', await p.evaluate(() => gen.aspect) === '9:16');
-  ok('length fitted to veo', await p.evaluate(() => gen.duration) === 4, await price());
+  ok('shape follows frame', await p.evaluate(() => moodboard.gen.aspect) === '9:16');
+  ok('length fitted to veo', await p.evaluate(() => moodboard.gen.duration) === 4, await price());
   await shot(p, '2-panel');
   const p1 = await price();
   await p.click('.gen-sound');
@@ -61,8 +61,8 @@ const left = (p, sel, dy) => p.$eval(sel, (n, dy) => { const r = n.getBoundingCl
   await shot(p, '3-menu');
   await p.fill('#gen-search', 'runway');
   await p.keyboard.press('Enter');
-  ok('runway fitted', await p.evaluate(() => [gen.duration, gen.resolution, document.querySelector('.gen-sound').disabled].join()) === '4,720p,true', await price());
-  await p.evaluate((i) => addRefs([refFromItem(items.get(i))], 'end'), b.id);
+  ok('runway fitted', await p.evaluate(() => [moodboard.gen.duration, moodboard.gen.resolution, document.querySelector('.gen-sound').disabled].join()) === '4,720p,true', await price());
+  await p.evaluate((i) => moodboard.addRefs([moodboard.refFromItem(moodboard.items.get(i))], 'end'), b.id);
   ok('warns on end frame', /can't end/.test(await p.textContent('.ref-warn')));
   await p.click('#gen-model');
   await p.fill('#gen-search', 'wan');
@@ -95,7 +95,7 @@ const left = (p, sel, dy) => p.$eval(sel, (n, dy) => { const r = n.getBoundingCl
   await shot(p, '8-details');
   await p.click('.gd-modal .gd-regen');
   await p.waitForTimeout(500);
-  const again = await p.evaluate(() => [gen.mode, gen.model, gen.refs.map((r) => r.role).join('+'), gen.aspect].join());
+  const again = await p.evaluate(() => [moodboard.gen.mode, moodboard.gen.model, moodboard.gen.refs.map((r) => r.role).join('+'), moodboard.gen.aspect].join());
   ok('again keeps choices', again === 'video,alibaba/wan-3.0,start+end,9:16', again);
 
   await p.fill('#gen-prompt', 'REFUSE this');
@@ -105,7 +105,7 @@ const left = (p, sel, dy) => p.$eval(sel, (n, dy) => { const r = n.getBoundingCl
   await p.click('#add-gen');
   await p.click('#gen-mode-image');
   await p.waitForTimeout(400);
-  ok('image mode back', await p.evaluate(() => gen.model === 'google/gemini-3.1-flash-image'
+  ok('image mode back', await p.evaluate(() => moodboard.gen.model === 'google/gemini-3.1-flash-image'
     && document.querySelector('#gen-opts').hidden && !!document.querySelector('.gen-row #gen-aspects')));
   await shot(p, '9-image');
   await p.click('#gen-close');
@@ -118,16 +118,24 @@ const left = (p, sel, dy) => p.$eval(sel, (n, dy) => { const r = n.getBoundingCl
   await p.waitForFunction(() => document.querySelectorAll('.item.video').length === 4);
   ok('file put in the folder', true);
 
-  await ph.evaluate(() => setLocked(false));
+  await ph.evaluate(() => moodboard.setLocked(false));
   await ph.click('#add-gen');
   await ph.click('#gen-mode-video');
   await ph.waitForSelector('#gen-opts select');
   await ph.waitForTimeout(400);
   await shot(ph, '10-phone-panel');
-  await p.click('#back-btn');
-  await p.waitForTimeout(700);
-  await shot(p, '11-home');
   const bad = errs.filter((e) => !/status of 502/.test(e));   // (the refusal above)
   ok('no errors', !bad.length, bad.join());
+  // Back home, the board is closed: a request on its way at that moment may be
+  // refused (here or on the phone), but once home, nothing asks about it.
+  const asked = [];
+  p.on('request', (r) => /\/api\/(search|board|items)/.test(r.url()) && asked.push([Date.now(), r.url()]));
+  await p.click('#back-btn');
+  await p.waitForSelector('#home:not([hidden])');
+  const home = Date.now();
+  await p.waitForTimeout(2500);
+  await shot(p, '11-home');
+  const late = asked.filter(([t]) => t > home).map(([, u]) => u);
+  ok('nothing asks about a closed board', !late.length, late.join());
   await br.close();
 })().catch((e) => { console.log('CRASH', e.message); process.exit(1); });

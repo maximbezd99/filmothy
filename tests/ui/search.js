@@ -17,11 +17,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const br = await chromium.launch(); const c = await br.newContext({ viewport: { width: 1300, height: 800 } }); const errs = [];
   const p = await c.newPage(); p.setDefaultTimeout(6000); p.on('pageerror', (e) => errs.push(e.message));
-  await p.goto(B); await p.evaluate(() => scriptsReady); await p.waitForFunction(() => items.size === 2);
+  await p.goto(B); await p.evaluate(() => moodboard.scriptsReady); await p.waitForFunction(() => moodboard.items.size === 2);
   const rows = () => p.evaluate(() => [...document.querySelectorAll('#search-list .search-head, #search-list .search-row')].map((r) => r.classList.contains('search-head') ? '# ' + r.textContent : r.querySelector('.search-where').textContent + (r.classList.contains('picked') ? ' *' : '')));
 
   await p.keyboard.press('/');
-  ok('/ opens it, ready to type', await p.evaluate(() => !search.box.hidden && document.activeElement === search.input));
+  ok('/ opens it, ready to type', await p.evaluate(() => !moodboard.search.box.hidden && document.activeElement === moodboard.search.input));
   await p.keyboard.type('fox in the snow');
   await p.waitForSelector('.search-row');
   let r = await rows();
@@ -32,39 +32,39 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await p.screenshot({ path: process.env.OUT + '/1-results.png' });
 
   // The fox, from the Texts list: there's one here on Default, so it stays.
-  const foxAt = await p.evaluate((id) => search.results.findIndex((h) => all.get(h.id)?.text?.includes('fox')), fox.id);
+  const foxAt = await p.evaluate((id) => moodboard.search.results.findIndex((h) => moodboard.all.get(h.id)?.text?.includes('fox')), fox.id);
   for (let i = 0; i < foxAt; i++) await p.keyboard.press('ArrowDown');
-  const picked = await p.evaluate(() => [search.at, +document.querySelector('.search-row.picked')?.dataset.at]);
+  const picked = await p.evaluate(() => [moodboard.search.at, +document.querySelector('.search-row.picked')?.dataset.at]);
   ok('arrow keys pick', picked[0] === foxAt && picked[1] === foxAt, [picked, foxAt]);
   await p.keyboard.press('Enter'); await p.waitForTimeout(500);
-  const here = await p.evaluate(() => [pageName(currentPage), items.get(selectedId)?.text]);
+  const here = await p.evaluate(() => [moodboard.pageName(moodboard.currentPage), moodboard.items.get(moodboard.selectedId)?.text]);
   ok('Enter: the one on this page, no page change', here[0] === 'Default' && /fox/.test(here[1]), here);
 
   // The video: on the other page, at the moment that matched.
-  const v = await p.evaluate((id) => search.results.findIndex((h) => h.id === id), video.id);
-  const hit = await p.evaluate((i) => search.results[i], v);
+  const v = await p.evaluate((id) => moodboard.search.results.findIndex((h) => h.id === id), video.id);
+  const hit = await p.evaluate((i) => moodboard.search.results[i], v);
   await p.click(`.search-row[data-at="${v}"]`);
-  await p.waitForFunction((id) => selectedId === id, video.id);
-  await p.waitForFunction((at) => Math.abs((nodes.get(selectedId)?.querySelector('video')?.currentTime ?? -1) - at) < 0.05, hit.at);
-  ok('a video: its page, then the moment', await p.evaluate(() => pageName(currentPage)) === 'Clips', hit);
+  await p.waitForFunction((id) => moodboard.selectedId === id, video.id);
+  await p.waitForFunction((at) => Math.abs((moodboard.nodes.get(moodboard.selectedId)?.querySelector('video')?.currentTime ?? -1) - at) < 0.05, hit.at);
+  ok('a video: its page, then the moment', await p.evaluate(() => moodboard.pageName(moodboard.currentPage)) === 'Clips', hit);
   await p.waitForTimeout(400);   // (the view moves there for a moment)
-  const bx = await p.evaluate((id) => { const r = nodes.get(id).getBoundingClientRect(), s = search.box.getBoundingClientRect(); return [r.right <= s.left + 1, Math.round(r.left), Math.round(s.left)]; }, video.id);
+  const bx = await p.evaluate((id) => { const r = moodboard.nodes.get(id).getBoundingClientRect(), s = moodboard.search.box.getBoundingClientRect(); return [r.right <= s.left + 1, Math.round(r.left), Math.round(s.left)]; }, video.id);
   ok('shown beside the panel, not under it', bx[0], bx);
   await p.screenshot({ path: process.env.OUT + '/2-video.png' });
 
   await p.focus('#search-input'); await p.keyboard.press('Escape');
-  ok('Esc in the field closes it', await p.evaluate(() => search.box.hidden));
+  ok('Esc in the field closes it', await p.evaluate(() => moodboard.search.box.hidden));
   await p.keyboard.press('Control+f');
-  ok('Ctrl+F opens this search, not the browser’s', await p.evaluate(() => !search.box.hidden && document.activeElement === search.input));
+  ok('Ctrl+F opens this search, not the browser’s', await p.evaluate(() => !moodboard.search.box.hidden && document.activeElement === moodboard.search.input));
   await p.keyboard.press('Escape');
   // While new things are made searchable: a ring around the button, then none.
   await call('POST', '/api/texts', { text: 'SLOW: an owl at night', x: 0, y: 600 });
-  await p.waitForFunction(() => $('#search-btn').classList.contains('indexing'), null, { timeout: 4000 });
-  const shown = await p.evaluate(() => [getComputedStyle($('.search-ring')).opacity, $('#search-btn').title]);
+  await p.waitForFunction(() => moodboard.$('#search-btn').classList.contains('indexing'), null, { timeout: 4000 });
+  const shown = await p.evaluate(() => [getComputedStyle(moodboard.$('.search-ring')).opacity, moodboard.$('#search-btn').title]);
   ok('a ring while it gets ready', /Getting the board ready to search: 0 of 1/.test(shown[1]), shown);
   await p.screenshot({ path: process.env.OUT + '/3-ring.png', clip: { x: 1100, y: 0, width: 200, height: 80 } });
-  await p.waitForFunction(() => !$('#search-btn').classList.contains('indexing'), null, { timeout: 8000 });
-  ok('gone when it’s done', await p.evaluate(() => $('#search-btn').title) === 'Search (⌘F)');
+  await p.waitForFunction(() => !moodboard.$('#search-btn').classList.contains('indexing'), null, { timeout: 8000 });
+  ok('gone when it’s done', await p.evaluate(() => moodboard.$('#search-btn').title) === 'Search (⌘F)');
   ok('no errors', !errs.length, errs);
   await br.close();
 })().catch((e) => { console.log('CRASH', e.stack); process.exit(1); });

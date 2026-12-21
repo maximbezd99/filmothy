@@ -1,9 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc 48e6ba56fc88c0cf7b12dd4d17107b6d6c2443732929ed18a36e4368e086d8b1 # shrinks to ops = [Delete(0), AddPage("A"), AddText("aaaaaaaaaaaaaaaaaaaaaaaaaaaaacaaaacccc", 1), ShowOn(18, 38), AddText(" ", 2), AddText("l\nx\n\nj\n\nlg\n\npay\n\n", 1), ToPage(44, 52)]
-cc 6222166414e2066f0a3ac69a4702ceb38a1fbb97d3dfd5bc4938b4a3afac8cce # shrinks to n = 2, cut = 9
-cc 84e9541d48d7cb2b6845c084e762a2e183c1adcb02adf4b784f37666dda1d04f # shrinks to ops = [AddText("aaaaaaaaaaaaaaaaaaaaaaaaaaaaabcccaaaac", 2), AddZone("wz\t\t\t", 45, -265, 73, 809, 749), Undo, AddPage("\nbu\n\npm\nf\n"), AddZone("cbbbaabbbccaababbccaacbcbbaabaaabbcaccbcabcba", 41, -188, -270, 430, 132), Write(60, "\n\n\n\n\nh\nzylxelvjs\n\n\n\n\n\n\n\n"), AddText("y\n\nrl\n", 1), Look, Resize(22, 31, Some(20)), ShowOn(59, 62)]

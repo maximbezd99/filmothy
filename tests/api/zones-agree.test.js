@@ -4,16 +4,9 @@
 // agree: texts of every kind, line breaks at the end (a50a803), wide
 // characters, pictures of any shape, and items right on a zone's edge.
 const { test } = require('node:test'), { setup, assert, png } = require('./helpers');
-const fs = require('fs'), path = require('path'), vm = require('vm');
 const t = setup({ name: 'zones-agree' });
-
-// The page's own code for it, as it is in web/.
-const web = (f) => fs.readFileSync(path.join(__dirname, '../../web', f), 'utf8');
-const line = (src, start) => src.split('\n').find((l) => l.startsWith(start)) ?? assert.fail(`no ${start} in web/`);
-const fn = (src, start) => { const i = src.indexOf(start); assert.ok(i >= 0, `no ${start} in web/`); return src.slice(i, src.indexOf('\n}\n', i) + 3); };
-const app = web('app.js'), zones = web('zones.js');
-const page = vm.createContext({ items: new Map(), Math });
-vm.runInContext([line(app, 'const linesOf'), line(app, 'const roughHeight'), line(app, 'const pictureHeight'), fn(zones, 'function itemsIn(')].join('\n') + '\nthis.itemsIn = itemsIn;', page);
+// The page's own code for it, as it is in web/ (node loads it as it is).
+const geometry = import('../../web/lib/geometry.js');
 
 // (the same every run: a failure can be run again)
 let seed = 7;
@@ -24,6 +17,7 @@ const PIECES = ['word', 'a', ' ', '\n', '\n\n', 'longer words here ', '漢字', 
 const text = () => { let s = ''; for (let n = int(1, 8); n--;) s += pick(PIECES); return s.trim() ? s : 'x'; };
 
 test('the server and the page agree on what is in each zone', async () => {
+  const { itemsIn, roughHeight } = await geometry;
   for (let round = 0; round < 4; round++) {
     await t.post('/api/create', { name: 'agree ' + round });
     for (let n = 0; n < 40; n++) {
@@ -38,12 +32,11 @@ test('the server and the page agree on what is in each zone', async () => {
     }
     const items = (await t.get('/api/board')).items;
     // Zones anywhere, and zones whose edge is right on an item's middle.
-    page.items = new Map(items.map((i) => [i.id, i]));
     const want = [];
     for (let n = 0; n < 14; n++) {
       let z = { x: int(-100, 800), y: int(-100, 800), w: int(20, 700), h: int(20, 700) };
       if (n % 2) {
-        const it = pick(items), mx = it.x + it.w / 2, my = it.y + vm.runInContext('roughHeight', page)(it) / 2;
+        const it = pick(items), mx = it.x + it.w / 2, my = it.y + roughHeight(it) / 2;
         z = pick([{ x: mx, y: my, w: 200, h: 200 }, { x: mx - 200, y: my - 200, w: 200, h: 200 }, { x: mx - 100, y: my, w: 200, h: 40 }]);
       }
       want.push(await t.post('/api/zones', { tag: `zone ${round}.${n}`, ...z }));
@@ -51,7 +44,27 @@ test('the server and the page agree on what is in each zone', async () => {
     const now = new Map((await t.get('/api/board')).items.map((i) => [i.id, i]));
     for (const z of want) {
       const byServer = [...now.values()].filter((i) => (i.zone_tags ?? []).includes(z.tag)).map((i) => i.id).sort();
-      assert.deepEqual(byServer, [...page.itemsIn(z)].sort(), `zone ${JSON.stringify(z)}`);
+      assert.deepEqual(byServer, itemsIn(z, items).sort(), `zone ${JSON.stringify(z)}`);
     }
   }
+});
+
+test('items just inside and just outside a zone\'s edge', async () => {
+  const { itemsIn, roughHeight } = await geometry;
+  await t.post('/api/create', { name: 'edge' });
+  const zone = await t.post('/api/zones', { tag: 'Edge', x: 0, y: 0, w: 2000, h: 400 });
+  // Texts and pictures whose middle is 3 above or below the zone's bottom edge.
+  const texts = [['a few words', 28, 300], ['a longer text that takes several lines at this width', 28, 160], ['two\nlines', 40, 200], ['tiny', 12, 80]];
+  const pictures = [[400, 300, 240], [300, 600, 150], [500, 500, 90]];
+  let x = 0;
+  const near = (it, off) => t.patch('/api/items/' + it.id, { x: (x += 130), y: Math.round(400 - roughHeight(it) / 2 + off) });
+  for (const off of [-3, 3]) {
+    for (const [text, font, w] of texts) await near(await t.patch('/api/items/' + (await t.text(text, { x: 5000, y: 5000, w })).id, { font }), off);
+    for (const [pw, ph, w] of pictures) await near(await t.patch('/api/items/' + (await t.upload(png(pw, ph), 'name=p.png&x=5000&y=5000')).id, { w }), off);
+  }
+  const items = (await t.get('/api/board')).items;
+  const page = itemsIn(zone, items).sort();
+  const server = items.filter((i) => (i.zone_tags || []).includes(zone.tag)).map((i) => i.id).sort();
+  assert.equal(page.length, texts.length + pictures.length);   // (the ones above the edge)
+  assert.deepEqual(page, server);
 });

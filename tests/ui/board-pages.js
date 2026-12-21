@@ -12,25 +12,25 @@ const up = async (f, t, page) => (await fetch(`${B}/api/images?name=${f}&page=${
   ok('setup', a.id && v.id, a.id ? '' : a);
   const br = await chromium.launch(); const c = await br.newContext({ viewport: { width: 1200, height: 800 } });
   const p = await c.newPage(); p.setDefaultTimeout(7000); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-  await p.goto(B); await p.waitForSelector(`.item[data-id="${a.id}"]`); await p.evaluate(() => scriptsReady); await p.waitForTimeout(500);
-  const menu = async (id) => { await p.evaluate((i) => { lbClose(); select(i); document.querySelector(`.item[data-id="${i}"] .pg-move-btn`).click(); }, id); await p.waitForSelector('.pg-menu'); };
+  await p.goto(B); await p.waitForSelector(`.item[data-id="${a.id}"]`); await p.evaluate(() => moodboard.scriptsReady); await p.waitForTimeout(500);
+  const menu = async (id) => { await p.evaluate((i) => { moodboard.lbClose(); moodboard.select(i); document.querySelector(`.item[data-id="${i}"] .pg-move-btn`).click(); }, id); await p.waitForSelector('.pg-menu'); };
   const board = () => call('GET', '/api/board'); const files = () => fs.readdirSync(process.env.LIBRARY + '/six/images').length;
   const txt = await call('POST', '/api/texts', { text: 'a note about light', page: 'Default' });
-  const go = (id) => p.evaluate((x) => showPage(x), id);
-  const goneMenu = async (id) => { await menu(id); const t = (await p.textContent('.pg-menu')); await p.evaluate(() => lbClose()); return t; };
+  const go = (id) => p.evaluate((x) => moodboard.showPage(x), id);
+  const goneMenu = async (id) => { await menu(id); const t = (await p.textContent('.pg-menu')); await p.evaluate(() => moodboard.lbClose()); return t; };
   ok('move menu is only that', await goneMenu(a.id) === 'Move to pageMoodsFilm');
   await go(p2.id); await p.waitForTimeout(500); await p.click('#add-ref'); await p.waitForSelector('.ref-pick-cell'); await p.waitForTimeout(400);
   ok('offers everything', (await p.$$('.ref-pick-cell')).length === 3);
   for (let k = 0; k < 3; k++) await p.click(`.ref-pick-cell >> nth=${k}`); await p.screenshot({ path: process.env.OUT + '/40-pick.png' });
-  await p.click('.ref-foot .dark'); await p.waitForFunction(() => items.size === 3); await p.waitForTimeout(400); await p.screenshot({ path: process.env.OUT + '/41-added.png' });
+  await p.click('.ref-foot .dark'); await p.waitForFunction(() => moodboard.items.size === 3); await p.waitForTimeout(400); await p.screenshot({ path: process.env.OUT + '/41-added.png' });
   let b = await board(); const a2 = b.items.find((i) => i.page === p2.id && i.file === a.file), v2 = b.items.find((i) => i.page === p2.id && i.file === v.file);
   ok('on this page too, one file', a2 && v2 && files() === 1);
-  await p.click('.undo-btn >> nth=0'); await p.waitForFunction(() => items.size === 0); await p.click('.undo-btn >> nth=1'); await p.waitForFunction(() => items.size === 3); ok('undo and redo as one', true);
-  await p.evaluate((i) => deleteItem(i), v2.id); await p.waitForFunction(() => items.size === 2);
-  await p.evaluate((i) => deleteItem(i), b.items.find((i) => i.page === p2.id && i.kind === 'text').id); await p.waitForFunction(() => items.size === 1);
+  await p.click('.undo-btn >> nth=0'); await p.waitForFunction(() => moodboard.items.size === 0); await p.click('.undo-btn >> nth=1'); await p.waitForFunction(() => moodboard.items.size === 3); ok('undo and redo as one', true);
+  await p.evaluate((i) => moodboard.deleteItem(i), v2.id); await p.waitForFunction(() => moodboard.items.size === 2);
+  await p.evaluate((i) => moodboard.deleteItem(i), b.items.find((i) => i.page === p2.id && i.kind === 'text').id); await p.waitForFunction(() => moodboard.items.size === 1);
   await p.click('#add-ref'); await p.waitForSelector('.ref-pick-here'); ok('already here: not offered', (await p.$$('.ref-pick-cell:disabled')).length === 1); await p.keyboard.press('Escape');
   await p.setViewportSize({ width: 390, height: 780 }); await p.waitForTimeout(300); await p.screenshot({ path: process.env.OUT + '/42-phone.png' });
-  const bad = []; for (const w of [360, 390, 480, 600, 601, 700, 870, 871, 960, 1120, 1210, 1211, 1300]) { await p.setViewportSize({ width: w, height: 780 }); await p.waitForTimeout(60); if (await p.evaluate(() => { const a = $('#dock').getBoundingClientRect(), z = $('.float.zoom').getBoundingClientRect(); return a.left < 0 || a.right > innerWidth || (a.right > z.left && a.bottom > z.top && z.bottom > a.top); })) bad.push(w); }
+  const bad = []; for (const w of [360, 390, 480, 600, 601, 700, 870, 871, 960, 1120, 1210, 1211, 1300]) { await p.setViewportSize({ width: w, height: 780 }); await p.waitForTimeout(60); if (await p.evaluate(() => { const a = moodboard.$('#dock').getBoundingClientRect(), z = moodboard.$('.float.zoom').getBoundingClientRect(); return a.left < 0 || a.right > innerWidth || (a.right > z.left && a.bottom > z.top && z.bottom > a.top); })) bad.push(w); }
   ok('add bar and zoom never overlap', !bad.length, bad.join());
   await p.setViewportSize({ width: 1200, height: 800 });
   await go('default'); await p.waitForTimeout(500); ok('moves only where it is not', await goneMenu(a.id) === 'Move to pageMoodsHas a referenceFilm');
@@ -38,26 +38,26 @@ const up = async (f, t, page) => (await fetch(`${B}/api/images?name=${f}&page=${
   // shared edit, live on the open page
   const m = await mcp('update_item', { id: a2.id, caption: 'shared cap', x: 700, tags: ['t1'], priority: 'disabled' });
   ok('MCP: says where else', m.also_on?.[0]?.page === 'Default' && m.also_on[0].id === a.id, m);
-  await p.waitForSelector(`.item[data-id="${a.id}"].lb-disabled`); ok('change from the other page is seen live', await p.evaluate((i) => items.get(i).caption === 'shared cap' && items.get(i).x !== 700 && items.get(i).tags.length === 1, a.id));
-  await p.evaluate((i) => changeItem(i, 'Enable', { priority: 'default' }), a.id); await p.waitForTimeout(300); ok('and back', ((await call('GET', '/api/items/' + a2.id)).priority || 'default') === 'default');
+  await p.waitForSelector(`.item[data-id="${a.id}"].lb-disabled`); ok('change from the other page is seen live', await p.evaluate((i) => moodboard.items.get(i).caption === 'shared cap' && moodboard.items.get(i).x !== 700 && moodboard.items.get(i).tags.length === 1, a.id));
+  await p.evaluate((i) => moodboard.changeItem(i, 'Enable', { priority: 'default' }), a.id); await p.waitForTimeout(300); ok('and back', ((await call('GET', '/api/items/' + a2.id)).priority || 'default') === 'default');
   // pickers: once
-  await p.evaluate(() => openGen({ mode: 'image' })); await p.waitForFunction(() => modelInfo(gen.model)); await p.click('#gen-prompt'); await p.keyboard.type('@'); await p.waitForSelector('.at-cell'); ok('@ lists it once', (await p.$$('.at-cell')).length === 1); await p.click('.at-cell');
-  await p.evaluate((x) => addRefs([refFromItem(x)]), b.items.find((i) => i.id === a2.id)); ok('attached once', await p.evaluate(() => gen.refs.length === 1));
-  await p.evaluate(() => { gen.refs = []; $('#gen-prompt').value = ''; }); await p.click('#gen-close');
+  await p.evaluate(() => moodboard.openGen({ mode: 'image' })); await p.waitForFunction(() => moodboard.modelInfo(moodboard.gen.model)); await p.click('#gen-prompt'); await p.keyboard.type('@'); await p.waitForSelector('.at-cell'); ok('@ lists it once', (await p.$$('.at-cell')).length === 1); await p.click('.at-cell');
+  await p.evaluate((x) => moodboard.addRefs([moodboard.refFromItem(x)]), b.items.find((i) => i.id === a2.id)); ok('attached once', await p.evaluate(() => moodboard.gen.refs.length === 1));
+  await p.evaluate(() => { moodboard.gen.refs = []; moodboard.$('#gen-prompt').value = ''; }); await p.click('#gen-close');
   // go to it
   await go(p2.id); await p.waitForSelector(`.item[data-id="${a2.id}"]`);
   const tool = `.item[data-id="${a2.id}"] .pg-move-btn`;
-  await p.evaluate((i) => select(i), a2.id); ok('reference: show original', /^Show original \(on “Default”\)/.test(await p.getAttribute(tool, 'title')));
+  await p.evaluate((i) => moodboard.select(i), a2.id); ok('reference: show original', /^Show original \(on “Default”\)/.test(await p.getAttribute(tool, 'title')));
   await p.hover(tool); await p.waitForTimeout(400); ok('no move menu on a reference', !(await p.$('.pg-menu'))); await p.screenshot({ path: process.env.OUT + '/43-ref.png' });
   await mcp('update_item', { id: a.id, page: 'Film' }); await p.waitForFunction((t) => /Film/.test(document.querySelector(t).title), tool); ok('original moved: the reference follows, live', await p.evaluate((i) => { const im = document.querySelector(`.item[data-id="${i}"] img`); return im.naturalWidth > 0; }, a2.id));
-  await p.click(tool); await p.waitForFunction((i) => selectedId === i, a.id); ok('goes to it on its new page', await p.evaluate((f) => currentPage === f, p3.id));
+  await p.click(tool); await p.waitForFunction((i) => moodboard.selectedId === i, a.id); ok('goes to it on its new page', await p.evaluate((f) => moodboard.currentPage === f, p3.id));
   ok('MCP: original', (await mcp('get_item', { id: a2.id })).original?.page === 'Film'); ok('MCP: a reference is not moved', /can't be moved/.test(JSON.stringify(await mcp('update_item', { id: a2.id, page: 'Default' }))));
   await mcp('update_item', { id: a.id, page: 'Default' });
   await go(p2.id); await p.waitForSelector(`.item[data-id="${a2.id}"]`); await p.waitForTimeout(300);
   // remove there, undo
-  await p.evaluate((i) => deleteItem(i), a2.id); await p.waitForFunction(() => /Still on “Default”/.test($('#toast').textContent)); ok('removed here only', files() === 1 && (await board()).items.length === 2);
+  await p.evaluate((i) => moodboard.deleteItem(i), a2.id); await p.waitForFunction(() => /Still on “Default”/.test(moodboard.$('#toast').textContent)); ok('removed here only', files() === 1 && (await board()).items.length === 2);
   await p.click('.undo-btn >> nth=0'); await p.waitForSelector(`.item[data-id="${a2.id}"]`); ok('undo puts it back', (await board()).items.length === 3);
-  await p.evaluate(() => showPage('default')); await p.waitForSelector(`.item[data-id="${a.id}"]`);
+  await p.evaluate(() => moodboard.showPage('default')); await p.waitForSelector(`.item[data-id="${a.id}"]`);
   await p.waitForTimeout(700);
   // API
   ok('API: again on the same page', (await call('POST', `/api/items/${a.id}/show`, { page: 'Moods' })).st === 400); ok('API: unknown page', (await call('POST', `/api/items/${a.id}/show`, { page: 'x' })).st === 400);

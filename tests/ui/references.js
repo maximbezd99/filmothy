@@ -23,7 +23,7 @@ const jobs = () => fs.readFileSync(process.env.OUT + '/../mock.log', 'utf8').tri
   const pick = (n) => p.click(`.ref-pick-cell >> nth=${n}`);
 
   await p.click('#add-gen'); await p.click('#gen-mode-video'); await p.waitForSelector('.ref-slot');
-  await p.waitForFunction(() => modelInfo(gen.model));
+  await p.waitForFunction(() => moodboard.modelInfo(moodboard.gen.model));
   ok('empty slots', await slots() === 'Start,End,Reference', await slots()); await shot('20-slots');
   // frames
   await p.click('.ref-slot[data-role=end]'); await p.waitForSelector('.ref-pick-cell'); await shot('21-pick-end'); await pick(0);
@@ -31,9 +31,9 @@ const jobs = () => fs.readFileSync(process.env.OUT + '/../mock.log', 'utf8').tri
   ok('references blocked by frames', await slots() === 'Start,Reference-', await slots());
   await p.click('.ref-slot[data-role=start]'); await pick(1);
   ok('both frames', await roles() === 'Start,End');
-  const items0 = await p.evaluate(() => [withRole('start')[0].item, withRole('end')[0].item]);
+  const items0 = await p.evaluate(() => [moodboard.withRole('start')[0].item, moodboard.withRole('end')[0].item]);
   await p.click('.ref-chip .ref-role'); await p.waitForTimeout(200); await shot('22-role-menu'); await p.click('.ref-menu .ref-opt >> nth=1');
-  const items1 = await p.evaluate(() => [withRole('start')[0].item, withRole('end')[0].item]);
+  const items1 = await p.evaluate(() => [moodboard.withRole('start')[0].item, moodboard.withRole('end')[0].item]);
   ok('swap start and end', items0[0] === items1[1] && items0[1] === items1[0]);
   await p.click('.ref-chip .ref-role'); ok('cannot mix in a reference', await p.$eval('.ref-menu .ref-opt:nth-child(3)', (o) => o.disabled)); await p.keyboard.press('Escape');
   await p.fill('#gen-prompt', ''); await p.click('#gen-prompt'); await p.keyboard.type('@'); await p.waitForSelector('.at-none'); ok('@ with frames explains', /@ is for references/.test(await p.textContent('.at-none'))); await p.keyboard.press('Escape');
@@ -57,57 +57,57 @@ const jobs = () => fs.readFileSync(process.env.OUT + '/../mock.log', 'utf8').tri
   ok('grok naming, sent as references', j && j.prompt.startsWith('The man from <IMAGE_0> rides <IMAGE_1> mail x@y') && j.input_references.length === 2 && !j.frame_images, j && j.prompt);
   // renumbering
   await p.click('#add-gen'); await p.fill('#gen-prompt', ''); await model('veo 3.1 fast');
-  await p.evaluate(([x, y]) => addRefs([x, y].map((i) => refFromItem(items.get(i)))), [a.id, b.id]);
+  await p.evaluate(([x, y]) => moodboard.addRefs([x, y].map((i) => moodboard.refFromItem(moodboard.items.get(i)))), [a.id, b.id]);
   await p.fill('#gen-prompt', 'A @Image1 and @Image2 here');
-  ok('Veo: 8 s with references', await p.evaluate(() => gen.duration) === 8, await p.textContent('#gen-model .chip-price') + ' | ' + await p.getAttribute('#gen-go', 'title')); await shot('27-price');
+  ok('Veo: 8 s with references', await p.evaluate(() => moodboard.gen.duration) === 8, await p.textContent('#gen-model .chip-price') + ' | ' + await p.getAttribute('#gen-go', 'title')); await shot('27-price');
   await p.hover('.ref-chip'); await p.click('.ref-chip .ref-x'); ok('removing renumbers', await val() === 'A and @Image1 here', await val());
   await p.keyboard.press('End'); await p.keyboard.type(' @Image4 '); ok('missing one is flagged', /@Image4 isn't attached/.test(await p.textContent('.ref-warn')));
   await p.keyboard.press('Enter'); await p.waitForTimeout(200); ok('and not sent', !(await p.$eval('#gen', (g) => g.hidden)));
   await model('gen-4.5'); ok('Gen-4.5 refuses references', /doesn't take references/.test(await p.textContent('.ref-warn')) && await slots() === 'Start-', await slots());
   // image mode
-  await p.click('#gen-mode-image'); await p.waitForFunction(() => modelInfo(gen.model)); await p.fill('#gen-prompt', 'paint @Image1');
+  await p.click('#gen-mode-image'); await p.waitForFunction(() => moodboard.modelInfo(moodboard.gen.model)); await p.fill('#gen-prompt', 'paint @Image1');
   ok('image mode keeps them, with paperclip', await roles() === 'Image 1' && await p.isVisible('.gen-attach') && !(await p.$('.ref-slot')), await roles());
   await p.click('#gen-mode-video');
   // pasting a file into the description puts it on the board
-  await p.evaluate(() => { gen.refs = []; renderGenControls(); });
-  const before = await p.evaluate(() => items.size);
+  await p.evaluate(() => { moodboard.gen.refs = []; moodboard.renderGenControls(); });
+  const before = await p.evaluate(() => moodboard.items.size);
   await p.evaluate(async () => {
     const c = document.createElement('canvas'); c.width = c.height = 40; const bl = await new Promise((r) => c.toBlob(r));
     const d = new DataTransfer(); d.items.add(new File([bl], 'x.png', { type: 'image/png' }));
     document.querySelector('#gen-prompt').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
   });
-  await p.waitForFunction((n) => items.size === n + 1, before); ok('pasted image goes to the board, not attached', await roles() === '');
+  await p.waitForFunction((n) => moodboard.items.size === n + 1, before); ok('pasted image goes to the board, not attached', await roles() === '');
   ok('no upload for references', !(await p.$('#gen input[type=file]')));
   const bad = await fetch(B + '/api/videos/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'x', references: [{ url: 'https://example.com/a.png' }] }) });
   ok('server takes board items only', bad.status === 422, bad.status);
   await p.click('#gen-close');
   // generate again keeps roles
-  await p.evaluate(async () => { const g = (await request('GET', '/api/generations')).generations.find((x) => /rides/.test(x.prompt)); openGen(await remake(g)); });
+  await p.evaluate(async () => { const g = (await moodboard.request('GET', '/api/generations')).generations.find((x) => /rides/.test(x.prompt)); moodboard.openGen(await moodboard.remake(g)); });
   await p.waitForTimeout(300); ok('again: references stay references', await roles() === 'Image 1,Image 2', await roles()); await p.click('#gen-close');
   await fetch(`${B}/api/items/${a.id}`, { method: 'DELETE' });
-  await p.evaluate(async () => { const g = (await request('GET', '/api/generations')).generations.find((x) => /rides/.test(x.prompt)); openGen(await remake(g)); });
+  await p.evaluate(async () => { const g = (await moodboard.request('GET', '/api/generations')).generations.find((x) => /rides/.test(x.prompt)); moodboard.openGen(await moodboard.remake(g)); });
   await p.waitForTimeout(300); ok('again, with one image gone', await roles() === 'Image 1' && /^The man from rides @Image1 mail/.test(await val()) && /no longer on the board/.test(await p.textContent('#toast')), await val()); await p.click('#gen-close');
   // from the toolbar, as a reference, next to one that's there
-  await p.evaluate(() => { openGen({ mode: 'video', refs: [] }); }); await p.waitForTimeout(200); await model('wan');
-  await p.evaluate((i) => addRefs([refFromItem(items.get(i))]), b.id);
-  await p.evaluate((i) => { select(i); document.querySelector(`.item[data-id="${i}"] [title="Use in a video…"]`).click(); }, c.id);
+  await p.evaluate(() => { moodboard.openGen({ mode: 'video', refs: [] }); }); await p.waitForTimeout(200); await model('wan');
+  await p.evaluate((i) => moodboard.addRefs([moodboard.refFromItem(moodboard.items.get(i))]), b.id);
+  await p.evaluate((i) => { moodboard.select(i); document.querySelector(`.item[data-id="${i}"] [title="Use in a video…"]`).click(); }, c.id);
   ok('frames not offered next to references', await p.$$eval('.ref-menu .ref-opt', (o) => o.map((x) => +x.disabled).join()) === '1,1,0');
   await p.click('.ref-menu .ref-opt >> nth=2'); await p.waitForTimeout(400); ok('added separately as a reference', await roles() === 'Image 1,Image 2', await roles());
   // app updated while open: waits for the user, then reloads by itself
   let ver = 'new'; 
-  await p.evaluate(() => { for (const n of document.querySelectorAll('.generating')) if (!isJobNode(n)) n.remove(); window.old = true; document.querySelector('#gen-prompt').value = 'half written'; });
+  await p.evaluate(() => { for (const n of document.querySelectorAll('.generating')) if (!moodboard.isJobNode(n)) n.remove(); window.old = true; document.querySelector('#gen-prompt').value = 'half written'; });
   await p.route('**/api/sync*', async (r) => { try { const res = await r.fetch(); const b = await res.json(); if (ver) b.ui = ver; await r.fulfill({ response: res, json: b }); } catch {} });
   const poke = () => post('/api/texts', { text: 'poke', x: 3000, y: 3000 });
   for (let k = 0; k < 3; k++) { await poke(); await p.waitForTimeout(400); } await p.waitForFunction(() => /was updated/.test(document.querySelector('#toast').textContent)); await p.waitForTimeout(400);
   ok('update waits while the panel is in use', await p.evaluate(() => window.old && document.querySelector('#gen-prompt').value === 'half written'));
   const loaded = p.waitForEvent('load');
-  await p.evaluate(() => { gen.refs = []; document.querySelector('#gen-prompt').value = ''; });
+  await p.evaluate(() => { moodboard.gen.refs = []; document.querySelector('#gen-prompt').value = ''; });
   for (let k = 0; k < 2; k++) { await poke(); await p.waitForTimeout(300).catch(() => {}); } await loaded; ver = null; await p.waitForSelector('.item.video');
   ok('then reloads by itself', await p.evaluate(() => !window.old));
   await p.waitForTimeout(1500); ok('only once', await p.evaluate(() => performance.now() > 1500));
   // fullscreen
   const vid = `.item[data-id="${v.id}"]`;
-  await p.evaluate((i) => { setLocked(true); for (const n of document.querySelectorAll('.item.video, .generating')) if (n.dataset.id !== i) n.style.display = 'none'; }, v.id);
+  await p.evaluate((i) => { moodboard.setLocked(true); for (const n of document.querySelectorAll('.item.video, .generating')) if (n.dataset.id !== i) n.style.display = 'none'; }, v.id);
   await p.hover(vid + ' .vid'); await p.waitForTimeout(200); await shot('25-video'); await p.click(vid + ' .vid-full'); await p.waitForTimeout(900);
   ok('fullscreen, playing, with controls', await p.$eval(vid + ' video', (x) => document.fullscreenElement === x && !x.paused && x.controls && x.clientWidth === innerWidth)); await shot('26-full');
   await p.evaluate(() => document.exitFullscreen()); await p.waitForTimeout(500);

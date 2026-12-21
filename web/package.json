@@ -1,0 +1,1 @@
+{ "description": "The browser UI is ES modules: node loads lib/ for tests/api.", "type": "module" }
