@@ -75,24 +75,24 @@ const MAX_FRAMES: usize = 120;
 const SHARPEST_OF: usize = 7;
 /// Frames with less contrast than this (blank, a fade) are never chosen,
 /// unless a shot has nothing else.
-const BLANK: f32 = 4.474645;
+pub(crate) const BLANK: f32 = 4.474645;
 
 const TW: usize = 64;
 const TH: usize = 36;
 
 /// What's measured of each frame.
-struct Feat {
+pub(crate) struct Feat {
     /// Display time, seconds.
-    t: f64,
+    pub(crate) t: f64,
     /// Which sample of the file (decode order).
-    sample: u32,
-    thumb: Vec<u8>,
+    pub(crate) sample: u32,
+    pub(crate) thumb: Vec<u8>,
     /// Y, U and V histograms (16 bins each), each summing to 1.
-    hist: [f32; 48],
-    sharp: f32,
-    hash: u64,
+    pub(crate) hist: [f32; 48],
+    pub(crate) sharp: f32,
+    pub(crate) hash: u64,
     /// How much the brightness varies: near 0 for a blank frame.
-    spread: f32,
+    pub(crate) spread: f32,
 }
 
 /// 0 (the same) to 1: brightness and colour difference of two frames.
@@ -103,7 +103,7 @@ fn diff(a: &Feat, b: &Feat) -> f32 {
 }
 
 /// Which frames to keep (indexes into `f`, which is in display order).
-fn choose(f: &[Feat]) -> Vec<usize> {
+pub(crate) fn choose(f: &[Feat]) -> Vec<usize> {
     let n = f.len();
     if n == 0 {
         return vec![];
@@ -135,7 +135,8 @@ fn choose(f: &[Feat]) -> Vec<usize> {
     for _ in 0..12 {
         keep.clear();
         for &(s, e) in &shots {
-            let mut last = sharpest(s, e);
+            // (a shot that fades in starts where there's something to see)
+            let mut last = sharpest((s..e).find(|&i| !blank(i)).unwrap_or(s), e);
             let shot_start = keep.len();
             keep.push(last);
             let mut i = last + 1;
@@ -192,7 +193,7 @@ struct Yuv<'a> {
 }
 
 /// Average of the `w`×`h` plane over a `tw`×`th` grid.
-fn shrink(p: &[u8], w: usize, h: usize, tw: usize, th: usize) -> Vec<u8> {
+pub(crate) fn shrink(p: &[u8], w: usize, h: usize, tw: usize, th: usize) -> Vec<u8> {
     let mut out = vec![0u8; tw * th];
     for ty in 0..th {
         let (y0, y1) = (ty * h / th, ((ty + 1) * h / th).max(ty * h / th + 1).min(h));
@@ -437,7 +438,12 @@ static BUSY: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 /// Called once the app runs: from then on videos get their keyframes.
 pub fn start(s: &Shared) {
     let _ = APP.set(s.clone());
-    kick();
+    let s = s.clone();
+    tokio::spawn(async move {
+        if let Some(b) = s.app.lock().await.board.as_ref() {
+            kick(b);
+        }
+    });
 }
 
 /// Videos worked on at once (each on one thread).
@@ -447,7 +453,10 @@ fn workers() -> usize {
 
 /// Take keyframes from the open board's videos that have none yet, newest
 /// first, in the background. Starts workers if there's a video for them.
-pub fn kick() {
+pub fn kick(b: &crate::board::Board) {
+    if !b.wants_frames() {
+        return;
+    }
     let Some(s) = APP.get().cloned() else { return };
     let busy = BUSY.lock().unwrap().as_ref().map_or(0, HashSet::len);
     for _ in busy..workers() {

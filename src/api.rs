@@ -21,15 +21,27 @@ type ApiResult<T = Json<Value>> = Result<T, ApiError>;
 // ---------- app state & boards ----------
 
 /// Everything the web UI needs on load.
-pub async fn state(State(s): State<Shared>) -> ApiResult {
+pub async fn state(State(s): State<Shared>) -> Response {
     let app = s.app.lock().await;
-    Ok(Json(json!({
-        "board": app.board.as_ref().map(|b| ops::page_view(&s, b, None)),
+    let rest = json!({
         "boards": ops::boards_view(&app),
         "home": dirs::home_dir().map(|h| display_path(&h)),
         "library": display_path(crate::config::library()),
         "rev": board::rev(),
-    })))
+    });
+    let board = app.board.as_ref().map_or_else(|| "null".into(), |b| ops::page_view(b, None));
+    raw_json(format!(r#"{{"board":{board},{}"#, &rest.to_string()[1..]))
+}
+
+/// JSON that's written already.
+fn raw_json(json: String) -> Response {
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))], json).into_response()
+}
+
+/// The open board as the web page gets it (see `ops::page_view`).
+async fn page_view(s: &Shared, since: Option<u64>) -> Result<Response, ApiError> {
+    let app = s.app.lock().await;
+    Ok(raw_json(ops::page_view(app.board.as_ref().ok_or_else(ops::no_board)?, since)))
 }
 
 /// List boards
@@ -51,8 +63,8 @@ pub async fn boards(State(s): State<Shared>) -> ApiResult<Json<Vec<BoardSummary>
         (status = 200, description = "The open board", body = BoardOut),
         (status = 409, description = "No board is open", body = ErrorOut),
     ))]
-pub async fn current_board(State(s): State<Shared>, Query(q): Query<BoardQuery>) -> ApiResult {
-    Ok(Json(ops::current_for_page(&s, q.since).await?))
+pub async fn current_board(State(s): State<Shared>, Query(q): Query<BoardQuery>) -> Result<Response, ApiError> {
+    page_view(&s, q.since).await
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -76,8 +88,9 @@ pub struct NameBody {
         (status = 200, description = "The board, now open", body = BoardOut),
         (status = 404, description = "There's no board with that name", body = ErrorOut),
     ))]
-pub async fn open_board(State(s): State<Shared>, Json(b): Json<NameBody>) -> ApiResult {
-    Ok(Json(ops::slim_board(ops::open(&s, &b.name).await?)))
+pub async fn open_board(State(s): State<Shared>, Json(b): Json<NameBody>) -> Result<Response, ApiError> {
+    ops::open(&s, &b.name).await?;
+    page_view(&s, None).await
 }
 
 /// Create a board
@@ -88,8 +101,9 @@ pub async fn open_board(State(s): State<Shared>, Json(b): Json<NameBody>) -> Api
         (status = 200, description = "The new board, now open", body = BoardOut),
         (status = 400, description = "Invalid name, or a board with that name exists", body = ErrorOut),
     ))]
-pub async fn create_board(State(s): State<Shared>, Json(b): Json<NameBody>) -> ApiResult {
-    Ok(Json(ops::slim_board(ops::create(&s, &b.name).await?)))
+pub async fn create_board(State(s): State<Shared>, Json(b): Json<NameBody>) -> Result<Response, ApiError> {
+    ops::create(&s, &b.name).await?;
+    page_view(&s, None).await
 }
 
 /// Rename a board
@@ -181,9 +195,12 @@ pub struct ItemsOut {
         (status = 404, description = "No such page or tag", body = ErrorOut),
         (status = 409, description = "No board is open", body = ErrorOut),
     ))]
-pub async fn list_items(State(s): State<Shared>, Query(q): Query<ops::Pick>) -> ApiResult {
-    let found = ops::pick(&ops::slim_board(ops::current(&s).await?), &q)?;
-    Ok(Json(json!({ "items": found.items, "left_out": found.left_out.iter().map(|l| l.1).sum::<usize>() })))
+pub async fn list_items(State(s): State<Shared>, Query(q): Query<ops::Pick>) -> Result<Response, ApiError> {
+    let app = s.app.lock().await;
+    let b = app.board.as_ref().ok_or_else(ops::no_board)?;
+    let found = ops::pick(b, &q)?;
+    let items = crate::views::page_items(b, found.items.iter().map(|i| i.id.as_str()));
+    Ok(raw_json(format!(r#"{{"items":[{items}],"left_out":{}}}"#, found.left_out.iter().map(|l| l.1).sum::<usize>())))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -677,19 +694,28 @@ const MAX_PART: u64 = 4 * 1024 * 1024;
 /// (several ranges at once: the whole file is sent instead).
 fn parse_range(h: &str, len: u64) -> Option<Option<(u64, u64)>> {
     let (a, b) = h.strip_prefix("bytes=")?.trim().split_once('-')?;
-    let (from, to) = match (a.is_empty(), b.is_empty()) {
-        (true, true) => return None,
-        (true, false) => (len.saturating_sub(b.parse().ok()?), len.saturating_sub(1)),
-        (false, true) => (a.parse().ok()?, len.saturating_sub(1)),
-        (false, false) => (a.parse().ok()?, b.parse::<u64>().ok()?.min(len.saturating_sub(1))),
+    let num = |s: &str| if s.is_empty() { Some(None) } else { s.parse().ok().map(Some) };
+    byte_range(num(a)?, num(b)?, len)
+}
+
+/// `parse_range` once the numbers are read: `bytes=from-to`, either left out.
+pub(crate) fn byte_range(from: Option<u64>, to: Option<u64>, len: u64) -> Option<Option<(u64, u64)>> {
+    let last = len.saturating_sub(1);
+    let (from, to) = match (from, to) {
+        (None, None) => return None,
+        // (the last `n` bytes)
+        (None, Some(0)) => return Some(None),
+        (None, Some(n)) => (len.saturating_sub(n), last),
+        (Some(a), None) => (a, last),
+        (Some(a), Some(b)) => (a, b.min(last)),
     };
-    if from >= len || (a.is_empty() && b == "0") {
+    if from >= len {
         return Some(None);
     }
     if from > to {
         return None;
     }
-    Some(Some((from, to.min(from + MAX_PART - 1))))
+    Some(Some((from, to.min(from.saturating_add(MAX_PART - 1)))))
 }
 
 async fn serve_file(path: &std::path::Path, req: &axum::http::HeaderMap) -> Result<Response, ApiError> {

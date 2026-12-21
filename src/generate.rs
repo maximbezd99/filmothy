@@ -375,7 +375,7 @@ pub async fn generate(
         *it = item.clone();
     }
     b.log_generation(record)?;
-    Ok(ops::item_view(s, b, &item))
+    Ok(ops::item_view(b, &item))
 }
 
 /// Most reference images one generation can be given (OpenRouter's limit).

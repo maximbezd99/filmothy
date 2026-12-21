@@ -10,6 +10,13 @@ mod probe;
 mod search;
 mod video;
 mod thumbs;
+mod views;
+#[cfg(test)]
+mod bench;
+#[cfg(test)]
+mod props;
+#[cfg(kani)]
+mod proofs;
 mod ops;
 #[cfg(all(feature = "app", target_os = "macos"))]
 mod window;
@@ -83,11 +90,7 @@ fn ui_file(n: usize, req: &HeaderMap) -> Response {
 }
 
 fn content_tag(body: &str) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in body.bytes() {
-        h = (h ^ b as u64).wrapping_mul(0x100000001b3);
-    }
-    format!("\"{h:016x}\"")
+    format!("\"{:016x}\"", thumbs::hash_bytes(body.as_bytes()))
 }
 
 // ---------- server ----------
@@ -108,7 +111,6 @@ fn router(state: Shared) -> Router {
         .route("/api/close", post(api::close_board))
         .route("/api/boards/{name}", axum::routing::patch(api::rename_board).delete(api::delete_board))
         .route("/api/sync", post(api::sync))
-        .route("/api/debug/perf", post(debug_perf))
         // items
         .route("/api/texts", post(api::add_text))
         .route("/api/images", post(api::upload_image))
@@ -346,11 +348,4 @@ async fn run() -> Option<String> {
     eprintln!("  (Ctrl+C to stop)");
     let _ = tokio::signal::ctrl_c().await;
     None
-}
-
-/// Frame timings sent by a page opened with `?perf` (see app.js): printed so
-/// slowness on a real phone can be measured instead of guessed.
-async fn debug_perf(body: String) -> axum::http::StatusCode {
-    eprintln!("perf {}", body.chars().take(2000).collect::<String>());
-    axum::http::StatusCode::NO_CONTENT
 }

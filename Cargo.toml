@@ -16,7 +16,7 @@ mp4 = "0.14"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 rusty_h264-decoder = "0.7"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 tokio = { version = "1.54.2", features = ["full"] }
 tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-br"] }
@@ -36,3 +36,9 @@ muda = { version = "0.22", optional = true }
 opt-level = 3
 [profile.dev.package.rusty_h264-common]
 opt-level = 3
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

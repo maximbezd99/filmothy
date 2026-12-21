@@ -12,10 +12,10 @@ use crate::probe::{sniff_video, video_info};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::{LazyLock, atomic::{AtomicU64, Ordering}},
+    sync::{Arc, LazyLock, Mutex, atomic::{AtomicU64, Ordering}},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -49,6 +49,15 @@ impl Kind {
         }
     }
 
+    /// The extensions of the files it can be.
+    fn exts(self) -> &'static [&'static str] {
+        match self {
+            Kind::Image => IMAGE_EXTS,
+            Kind::Video => VIDEO_EXTS,
+            Kind::Text => TEXT_EXTS,
+        }
+    }
+
     /// How wide a new item is, unless asked otherwise.
     pub fn default_width(self) -> f64 {
         match self {
@@ -60,7 +69,7 @@ impl Kind {
 }
 
 /// Something on the board: an image, a video or a piece of text.
-#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Item {
     pub id: String,
     pub kind: Kind,
@@ -127,7 +136,7 @@ fn default_page_id() -> String {
 }
 
 /// A page of a board. Every board has at least one; new boards start with "Default".
-#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Page {
     pub id: String,
     pub name: String,
@@ -177,7 +186,7 @@ impl TagColor {
 }
 
 /// A tag defined on a board.
-#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Tag {
     pub id: String,
     pub name: String,
@@ -190,7 +199,7 @@ pub struct Tag {
 /// A rectangle on a page that gives its tag to everything in it (an item is in
 /// it when its middle is). Nothing is written on the items: which tags they get
 /// this way is worked out whenever they're looked at.
-#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Zone {
     pub id: String,
     /// Id of the page it's on.
@@ -206,7 +215,7 @@ pub struct Zone {
 }
 
 impl Zone {
-    fn has(&self, (x, y): (f64, f64)) -> bool {
+    pub fn has(&self, (x, y): (f64, f64)) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
     }
 }
@@ -258,7 +267,7 @@ impl Media {
 /// Where a video that's being made goes on the board. Kept on its generation
 /// until it arrives (or, if it failed, until that's dismissed), and shown on
 /// the board as a placeholder.
-#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Job {
     /// Where OpenRouter reports on the job.
     pub polling_url: String,
@@ -272,7 +281,7 @@ pub struct Job {
 }
 
 /// A reference image given to a generation.
-#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct GenRef {
     /// The copy that was sent, relative to the board folder (e.g. `.refs/1a2b….jpg`).
     pub file: String,
@@ -302,7 +311,7 @@ pub enum RefRole {
 
 /// One generation: kept in the board's generation log, and on the image or
 /// video it produced.
-#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Generation {
     pub id: String,
     /// `image` (left out) or `video`.
@@ -361,10 +370,19 @@ pub struct Generation {
 }
 
 impl Item {
+    /// A new item with nothing but its file, place and width.
+    fn new(kind: Kind, file: String, (x, y): (f64, f64), w: f64, z: i64, page: String) -> Item {
+        Item {
+            id: new_id(), kind, file, x, y, w, z, font: None, caption: String::new(), source: None, added: now(),
+            iw: None, ih: None, seconds: None, poster: None, frames: None, priority: Priority::Default, tags: vec![],
+            generation: None, page,
+        }
+    }
+
     /// Displayed height, when it can be known without rendering (images and videos).
     pub fn height(&self) -> Option<f64> {
         match (self.kind, self.iw, self.ih) {
-            (Kind::Image | Kind::Video, Some(iw), Some(ih)) if iw > 0 => Some(self.w * ih as f64 / iw as f64),
+            (Kind::Image | Kind::Video, Some(iw), Some(ih)) if iw > 0 && ih > 0 => Some(self.w * ih as f64 / iw as f64),
             _ => None,
         }
     }
@@ -372,19 +390,32 @@ impl Item {
     /// Its height, guessed where only a browser knows it exactly (`text`: of a
     /// text item). The page guesses the same way: see `roughHeight` in zones.js.
     pub fn rough_height(&self, text: &str) -> f64 {
-        if self.kind != Kind::Text {
-            return self.height().unwrap_or(self.w);
+        match self.kind {
+            Kind::Text => text_height(text, self.font.unwrap_or(28.0), self.w),
+            _ => self.height().unwrap_or(self.w),
         }
-        let font = self.font.unwrap_or(28.0);
-        let lines: f64 = text.split('\n').map(|l| (l.encode_utf16().count() as f64 * font * 0.5 / self.w).ceil().max(1.0)).sum();
-        lines * font * 1.2 + 4.0
     }
+}
+
+/// How high a text is about, in a font of `font` px in a box `w` wide: as
+/// `linesOf` in app.js guesses it (a last line break makes no line of its own;
+/// a line's length is counted in UTF-16 units, as JavaScript does).
+pub fn text_height(text: &str, font: f64, w: f64) -> f64 {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    let lines: f64 = text.split('\n').map(|l| (l.encode_utf16().count() as f64 * font * 0.5 / w).ceil().max(1.0)).sum();
+    lines * font * 1.2 + 4.0
 }
 
 /// The one of `others` that was there first, if that was before `item`.
 pub fn oldest<'a>(item: &Item, others: &[&'a Item]) -> Option<&'a Item> {
-    let age = |i: &Item| (i.id.len(), i.id.clone());
-    others.iter().copied().min_by_key(|i| age(i)).filter(|i| age(i) < age(item))
+    let id = oldest_id(&item.id, others.iter().map(|i| i.id.as_str()))?;
+    others.iter().copied().find(|i| i.id == id)
+}
+
+/// Of the ids `others`, the one made first, if that was before `id` (ids grow with time).
+pub fn oldest_id<'a>(id: &str, others: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let age = |i: &str| (i.len(), i.to_string());
+    others.min_by_key(|i| age(i)).filter(|i| age(i) < age(id))
 }
 
 /// Changes every time any board is modified, opened or closed, so clients can
@@ -477,6 +508,90 @@ pub struct Deleted {
 pub struct Board {
     pub root: PathBuf,
     pub index: Index,
+    /// What's known of its files (see `Files`).
+    files: Mutex<Files>,
+    /// What pages were sent last (see `views.rs`).
+    pub views: Mutex<crate::views::Views>,
+}
+
+/// A file's size and modification time: when either changes, so did the file.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Stamp {
+    len: u64,
+    mtime: u128,
+}
+
+impl Stamp {
+    fn of(meta: &fs::Metadata) -> Stamp {
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        Stamp { len: meta.len(), mtime }
+    }
+
+    /// Whether the file was written in the last few seconds.
+    fn recent(&self) -> bool {
+        let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        now.saturating_sub(self.mtime) < 3_000_000_000
+    }
+
+    /// A short tag that changes whenever the file does (for `?v=` in URLs).
+    pub fn version(&self) -> String {
+        format!("{:x}{:x}", self.len, self.mtime % (1 << 48))
+    }
+}
+
+/// What's known of the board's files, so that showing the board reads nothing
+/// from disk: each file's stamp, and what the texts say. `rescan` looks at the
+/// files again (about once a second) and notices those changed outside the app.
+#[derive(Default)]
+struct Files {
+    stamps: crate::views::Map<String, Stamp>,
+    texts: crate::views::Map<String, Arc<str>>,
+}
+
+impl Files {
+    /// An item's file's stamp, and its text if it's a text: as last seen, or
+    /// (`fresh`) as it is now.
+    fn look(&mut self, root: &Path, item: &Item, fresh: bool) -> (Option<Stamp>, Option<Arc<str>>) {
+        let Files { stamps, texts } = self;
+        let is_text = item.kind == Kind::Text;
+        let known = stamps.get(&item.file).copied();
+        if let Some(s) = known.filter(|_| !fresh) {
+            match texts.get(&item.file) {
+                Some(t) if is_text => return (Some(s), Some(t.clone())),
+                _ if !is_text => return (Some(s), None),
+                _ => {}
+            }
+        }
+        let path = root.join(&item.file);
+        let Ok(meta) = fs::metadata(&path) else { return (None, None) };
+        let stamp = Stamp::of(&meta);
+        match known {
+            Some(k) if k == stamp => {}
+            Some(_) => {
+                // (changed outside the app: pages showing it hear of it)
+                texts.remove(&item.file);
+                stamps.insert(item.file.clone(), stamp);
+                bump_rev();
+            }
+            None => { stamps.insert(item.file.clone(), stamp); }
+        }
+        if !is_text {
+            return (Some(stamp), None);
+        }
+        if let Some(t) = texts.get(&item.file) {
+            return (Some(stamp), Some(t.clone()));
+        }
+        // (looked at first: if it changes while it's read, it's read again later)
+        let Ok(bytes) = fs::read(&path) else { return (None, None) };
+        let text: Arc<str> = Arc::from(String::from_utf8_lossy(&bytes));
+        texts.insert(item.file.clone(), text.clone());
+        (Some(stamp), Some(text))
+    }
+
+    fn forget(&mut self, rel: &str) {
+        self.stamps.remove(rel);
+        self.texts.remove(rel);
+    }
 }
 
 /// Placement and options for a new item. Leave out x/y to place it to the
@@ -522,7 +637,7 @@ impl Board {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{INDEX_FILE} is not valid: {e}"))
             })?
         };
-        let mut board = Board { root, index };
+        let mut board = Board { root, index, files: Default::default(), views: Default::default() };
         let paged = board.fix_pages();
         let changed = board.rescan()?;
         let filled = board.fill_image_sizes();
@@ -620,13 +735,13 @@ impl Board {
             .unwrap_or_else(|| display_path(&self.root))
     }
 
-    pub fn save(&self) -> io::Result<()> {
+    pub fn save(&mut self) -> io::Result<()> {
         let tmp = self.root.join(".moodboard.json.tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&self.index)?)?;
         fs::rename(&tmp, self.root.join(INDEX_FILE))?;
         bump_rev();
         // (any change may have brought a video: added, found in the folder, generated, a board opened)
-        crate::frames::kick();
+        crate::frames::kick(self);
         crate::search::kick();
         Ok(())
     }
@@ -634,14 +749,82 @@ impl Board {
     /// Resolve a relative path to a file inside the board, refusing anything
     /// that escapes the board folder.
     pub fn resolve(&self, rel: &str) -> Option<PathBuf> {
-        let p = self.root.join(rel).canonicalize().ok()?;
-        (p.starts_with(&self.root) && p.is_file()).then_some(p)
+        resolve_in(&self.root, rel)
     }
 
-    pub fn read_text(&self, item: &Item) -> String {
-        fs::read(self.root.join(&item.file))
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default()
+    /// What a text item says. (Looked at again: one changed outside the app
+    /// is read again, and pages hear of it.)
+    pub fn read_text(&self, item: &Item) -> Arc<str> {
+        self.look(item, true).1.unwrap_or_else(|| Arc::from(""))
+    }
+
+    /// What a text item says, as it was when its file was last looked at
+    /// (`rescan` does about once a second, while a page is open).
+    pub fn kept_text(&self, item: &Item) -> Arc<str> {
+        self.look(item, false).1.unwrap_or_else(|| Arc::from(""))
+    }
+
+    /// What an item says if it's a text, or nothing.
+    pub fn text_of(&self, item: &Item) -> Arc<str> {
+        if item.kind == Kind::Text { self.read_text(item) } else { Arc::from("") }
+    }
+
+    /// A short tag that changes whenever an item's file does: `fresh`, looked at now.
+    pub fn file_version(&self, item: &Item, fresh: bool) -> Option<String> {
+        Some(self.stamp(item, fresh)?.version())
+    }
+
+    /// An item's file's stamp: as last seen, or (`fresh`) as it is now.
+    pub fn stamp(&self, item: &Item, fresh: bool) -> Option<Stamp> {
+        self.look(item, fresh).0
+    }
+
+    /// An item's file's stamp, and its text if it's a text: as last seen, or
+    /// (`fresh`) as it is now.
+    fn look(&self, item: &Item, fresh: bool) -> (Option<Stamp>, Option<Arc<str>>) {
+        self.files.lock().unwrap().look(&self.root, item, fresh)
+    }
+
+    /// `look` at every item (as last seen), in order.
+    pub fn kept_all(&self) -> Vec<(Option<Stamp>, Option<Arc<str>>)> {
+        let mut files = self.files.lock().unwrap();
+        self.index.items.iter().map(|i| files.look(&self.root, i, false)).collect()
+    }
+
+    /// The board wrote, moved or removed this file: what was known of it may be wrong.
+    fn forget(&self, rel: &str) {
+        self.files.lock().unwrap().forget(rel);
+    }
+
+    /// The items' files as they are now (`now`, from `rescan`): those changed
+    /// outside the app are read again when needed. -> whether any had changed.
+    fn restat(&mut self, now: HashMap<String, Stamp>) -> bool {
+        let Files { stamps, texts } = self.files.get_mut().unwrap();
+        let mut changed = false;
+        for (f, s) in now {
+            match stamps.get_mut(&f) {
+                Some(old) if *old == s => {
+                    // (some folders keep times to the second or two: a text
+                    // written again just now, as long as before, looks the same)
+                    if s.recent() {
+                        if let Some(t) = texts.get_mut(&f) {
+                            let now = fs::read(self.root.join(&f)).map(|b| String::from_utf8_lossy(&b).into_owned());
+                            if now.as_deref().is_ok_and(|now| now != &**t) {
+                                *t = Arc::from(now.unwrap());
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                Some(old) => {
+                    *old = s;
+                    texts.remove(&f);
+                    changed = true;
+                }
+                None => { stamps.insert(f, s); }
+            }
+        }
+        changed
     }
 
     pub fn next_z(&self) -> i64 {
@@ -653,11 +836,17 @@ impl Board {
     ///   images/ and videos/
     /// - files in images/, videos/ and texts/ that aren't indexed yet are added
     /// - items whose file was removed are dropped
+    /// - files changed outside the app are read again
     ///
     /// Returns whether anything changed (and saves if so).
     pub fn rescan(&mut self) -> io::Result<bool> {
-        let mut changed = false;
+        self.move_dropped()?;
+        self.apply(Listing::of(&self.root))
+    }
 
+    /// Move images and videos dropped straight into the board folder into
+    /// images/ and videos/ (then `Listing::of` finds them there).
+    pub fn move_dropped(&mut self) -> io::Result<()> {
         for entry in fs::read_dir(&self.root)?.flatten() {
             let path = entry.path();
             if !path.is_file() || hidden(&path) {
@@ -675,67 +864,39 @@ impl Board {
             let dest = unique_path(&self.root.join(dir), &stem, &ext);
             fs::rename(&path, dest)?;
         }
+        Ok(())
+    }
 
+    /// Bring the index in line with what `listing` found in the board's
+    /// folders. (It may have been made a moment ago, without the board: what
+    /// the board did since, it checks again.)
+    pub fn apply(&mut self, listing: Listing) -> io::Result<bool> {
+        let Listing { now, listed } = listing;
         let root = self.root.clone();
         let before = self.index.items.len();
-        self.index.items.retain(|i| root.join(&i.file).is_file());
-        changed |= self.index.items.len() != before;
+        // (a file somewhere else, from an older board, is looked at on its own; so is one added since)
+        let in_folders = |f: &str| [IMAGES_DIR, VIDEOS_DIR, TEXTS_DIR].iter().any(|d| f.strip_prefix(d).is_some_and(|r| r.starts_with('/') && !r[1..].contains('/')));
+        let listable = |i: &Item| !in_folders(&i.file) || !hidden(Path::new(&i.file)) && has_ext(Path::new(&i.file), i.kind.exts());
+        self.index.items.retain(|i| now.contains_key(&i.file) || listable(i) && root.join(&i.file).is_file());
+        let mut changed = self.index.items.len() != before;
 
-        let known: HashSet<String> = self.index.items.iter().map(|i| i.file.clone()).collect();
-        let mut found = vec![];
-        for (dir, kind, exts) in [(IMAGES_DIR, Kind::Image, IMAGE_EXTS), (VIDEOS_DIR, Kind::Video, VIDEO_EXTS), (TEXTS_DIR, Kind::Text, TEXT_EXTS)] {
-            let Ok(entries) = fs::read_dir(root.join(dir)) else { continue };
-            let mut names: Vec<String> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_file() && !hidden(p) && has_ext(p, exts))
-                .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-                .collect();
-            names.sort();
-            for name in names {
-                let rel = format!("{dir}/{name}");
-                if !known.contains(&rel) {
-                    found.push((kind, rel));
-                }
-            }
-        }
-
+        let known: HashSet<&str> = self.index.items.iter().map(|i| i.file.as_str()).collect();
+        // (one moved to the trash since isn't new)
+        let found: Vec<(Kind, String)> = listed.into_iter().filter(|(_, rel)| !known.contains(rel.as_str()) && root.join(rel).is_file()).collect();
         if !found.is_empty() {
             // Lay new items out in a grid to the right of existing content.
-            let start_x = self
-                .index
-                .items
-                .iter()
-                .map(|i| i.x + i.w)
-                .fold(f64::NEG_INFINITY, f64::max);
+            let start_x = self.index.items.iter().map(|i| i.x + i.w).fold(f64::NEG_INFINITY, f64::max);
             let start_x = if start_x.is_finite() { start_x + 80.0 } else { 0.0 };
             let start_y = self.index.items.iter().map(|i| i.y).fold(f64::INFINITY, f64::min);
             let start_y = if start_y.is_finite() { start_y } else { 0.0 };
             let mut z = self.next_z();
+            let page = self.index.pages.first().map(|p| p.id.clone()).unwrap_or_else(default_page_id);
             for (n, (kind, rel)) in found.into_iter().enumerate() {
                 let size = (kind == Kind::Image).then(|| imagesize::size(root.join(&rel)).ok()).flatten();
-                self.index.items.push(Item {
-                    id: new_id(),
-                    kind,
-                    file: rel,
-                    x: start_x + (n % 4) as f64 * 340.0,
-                    y: start_y + (n / 4) as f64 * 340.0,
-                    w: if kind == Kind::Text { 260.0 } else { 300.0 },
-                    z,
-                    font: None,
-                    caption: String::new(),
-                    source: None,
-                    added: now(),
-                    iw: size.as_ref().map(|s| s.width as u32),
-                    ih: size.as_ref().map(|s| s.height as u32),
-                    seconds: None,
-                    poster: None,
-                    frames: None,
-                    priority: Priority::Default,
-                    tags: vec![],
-                    generation: None,
-                    page: self.index.pages.first().map(|p| p.id.clone()).unwrap_or_else(default_page_id),
-                });
+                let at = (start_x + (n % 4) as f64 * 340.0, start_y + (n / 4) as f64 * 340.0);
+                let mut item = Item::new(kind, rel, at, if kind == Kind::Text { 260.0 } else { 300.0 }, z, page.clone());
+                (item.iw, item.ih) = (size.as_ref().map(|s| s.width as u32), size.as_ref().map(|s| s.height as u32));
+                self.index.items.push(item);
                 z += 1;
             }
             changed = true;
@@ -743,7 +904,12 @@ impl Board {
         changed |= self.fill_video_sizes(true);
 
         if changed {
+            self.restat(now);
             self.save()?;
+        } else if self.restat(now) {
+            // (only what's in some files: the index stays as it is)
+            bump_rev();
+            return Ok(true);
         }
         Ok(changed)
     }
@@ -761,6 +927,8 @@ impl Board {
         let fallback = if kind == Kind::Video { "video" } else { "image" };
         let dir = kind.dir();
         let dest = unique_path(&self.root.join(dir), &sanitize(&stem, fallback), ext);
+        let file = format!("{dir}/{}", dest.file_name().unwrap().to_string_lossy());
+        self.forget(&file);
         fs::write(&dest, bytes)?;
         let (size, seconds) = if kind == Kind::Video {
             let v = video_info(&dest);
@@ -772,29 +940,11 @@ impl Board {
         let h = size.map_or(w, |(iw, ih)| w * ih as f64 / iw.max(1) as f64);
         let place = self.settle(place, w, h).inspect_err(|_| { let _ = fs::remove_file(&dest); })?;
         let page = self.page_for(place.page.as_deref())?;
-        let (x, y) = self.place(&place, w, &page);
-        let item = Item {
-            id: new_id(),
-            kind,
-            file: format!("{dir}/{}", dest.file_name().unwrap().to_string_lossy()),
-            x,
-            y,
-            w,
-            z: self.next_z(),
-            font: None,
-            caption: place.caption.unwrap_or_default().trim().to_string(),
-            source,
-            added: now(),
-            iw: size.map(|s| s.0),
-            ih: size.map(|s| s.1),
-            seconds,
-            poster: None,
-            frames: None,
-            priority: Priority::Default,
-            tags: vec![],
-            generation: None,
-            page,
-        };
+        let at = self.place(&place, &page);
+        let mut item = Item::new(kind, file, at, w, self.next_z(), page);
+        item.caption = place.caption.unwrap_or_default().trim().to_string();
+        item.source = source;
+        (item.iw, item.ih, item.seconds) = (size.map(|s| s.0), size.map(|s| s.1), seconds);
         self.index.items.push(item.clone());
         self.save()?;
         Ok(item)
@@ -802,37 +952,18 @@ impl Board {
 
     pub fn add_text(&mut self, text: &str, place: Place) -> io::Result<Item> {
         let w = place.w.unwrap_or(Kind::Text.default_width()).max(20.0);
-        let font = place.font.filter(|f| *f > 0.0).unwrap_or(28.0);
-        let lines: f64 = text.split('\n').map(|l| (l.chars().count() as f64 * font * 0.5 / w).ceil().max(1.0)).sum();
-        let place = self.settle(place, w, lines * font * 1.2 + 4.0)?;
+        let font = place.font.filter(|f| *f > 0.0).map(|f| f.clamp(6.0, 400.0));
+        let place = self.settle(place, w, text_height(text, font.unwrap_or(28.0), w))?;
         let page = self.page_for(place.page.as_deref())?;
         let words: Vec<&str> = text.split_whitespace().take(6).collect();
         let stem = sanitize(&words.join("-").to_lowercase(), "note");
         let dest = unique_path(&self.root.join(TEXTS_DIR), &stem, "md");
+        let file = format!("{TEXTS_DIR}/{}", dest.file_name().unwrap().to_string_lossy());
+        self.forget(&file);
         fs::write(&dest, text)?;
-        let (x, y) = self.place(&place, w, &page);
-        let item = Item {
-            id: new_id(),
-            kind: Kind::Text,
-            file: format!("{TEXTS_DIR}/{}", dest.file_name().unwrap().to_string_lossy()),
-            x,
-            y,
-            w,
-            z: self.next_z(),
-            font: place.font.filter(|f| *f > 0.0).map(|f| f.clamp(6.0, 400.0)),
-            caption: String::new(),
-            source: None,
-            added: now(),
-            iw: None,
-            ih: None,
-            seconds: None,
-            poster: None,
-            frames: None,
-            priority: Priority::Default,
-            tags: vec![],
-            generation: None,
-            page,
-        };
+        let at = self.place(&place, &page);
+        let mut item = Item::new(Kind::Text, file, at, w, self.next_z(), page);
+        item.font = font;
         self.index.items.push(item.clone());
         self.save()?;
         Ok(item)
@@ -877,7 +1008,7 @@ impl Board {
         let (zx1, zy1) = (zone.x + zone.w, zone.y + zone.h);
         let items = self.index.items.iter().filter(|i| i.page == zone.page && i.x < zx1 && i.x + i.w > zone.x && i.y < zy1)
             .map(|i| {
-                let text = if i.kind == Kind::Text { self.read_text(i) } else { String::new() };
+                let text = self.text_of(i);
                 let caption = if i.caption.is_empty() { 0.0 } else { 30.0 };
                 (i.x, i.y, i.x + i.w, i.y + i.rough_height(&text) + caption)
             });
@@ -897,14 +1028,18 @@ impl Board {
             while x + w <= zx1 {
                 match row.iter().filter(|b| b.0 < x + w + GAP && b.2 + GAP > x).map(|b| b.2 + GAP).reduce(f64::max) {
                     Some(next) => x = next,
-                    None => return Some((x.round(), y.round())),
+                    // (whole numbers, unless that would leave the zone)
+                    None => {
+                        let whole = |v: f64, hi: f64| Some(v.round()).filter(|r| *r <= hi).unwrap_or(v);
+                        return Some((whole(x, zx1 - w), whole(y, zy1 - h)));
+                    }
                 }
             }
         }
         None
     }
 
-    fn place(&self, place: &Place, _w: f64, page: &str) -> (f64, f64) {
+    fn place(&self, place: &Place, page: &str) -> (f64, f64) {
         if let (Some(x), Some(y)) = (place.x, place.y) {
             return (x, y);
         }
@@ -926,7 +1061,7 @@ impl Board {
         let root = self.root.clone();
         let Some(now) = self.index.items.iter().find(|i| i.id == id) else { return Ok(None) };
         if let Some(key) = patch.zone.take() {
-            let text = if now.kind == Kind::Text { self.read_text(now) } else { String::new() };
+            let text = self.text_of(now);
             let here = self.zone_tags(now, &text);
             // (already in it: it stays where it is)
             if !self.find_tag(&key).is_some_and(|t| here.contains(&t.id)) {
@@ -956,6 +1091,7 @@ impl Board {
         if let Some(text) = patch.text {
             if item.kind == Kind::Text {
                 fs::write(root.join(&item.file), text)?;
+                self.files.get_mut().unwrap().forget(&item.file);
             }
         }
         if let Some(p) = patch.priority { item.priority = p; }
@@ -1010,13 +1146,13 @@ impl Board {
         let Some(item) = self.index.items.iter().find(|i| i.id == id).cloned() else { return Ok(None) };
         let invalid = |msg: &str| io::Error::new(io::ErrorKind::InvalidInput, msg.to_string());
         let w = place.w.unwrap_or(item.w).max(20.0);
-        let text = if item.kind == Kind::Text { self.read_text(&item) } else { String::new() };
+        let text = self.text_of(&item);
         let place = self.settle(place, w, Item { w, ..item.clone() }.rough_height(&text))?;
         let page = self.page_without(&item, place.page.as_deref().ok_or_else(|| invalid("say which page to show it on"))?)?;
         if page == item.page {
             return Err(invalid("it's already on that page"));
         }
-        let (x, y) = self.place(&place, w, &page);
+        let (x, y) = self.place(&place, &page);
         let font = place.font.filter(|f| *f > 0.0).map(|f| f.clamp(6.0, 400.0)).or(item.font);
         let new = Item { id: new_id(), page, x, y, w, z: self.next_z(), font, ..item };
         self.index.items.push(new.clone());
@@ -1050,6 +1186,7 @@ impl Board {
             let ext = ext_of(&src).unwrap_or_default();
             let dest = unique_path(&trash, &stem, &ext);
             fs::rename(&src, &dest)?;
+            self.forget(&item.file);
             trashed = Some(format!("{TRASH_DIR}/{}", dest.file_name().unwrap().to_string_lossy()));
         }
         self.save()?;
@@ -1074,8 +1211,13 @@ impl Board {
             let dest = unique_path(&self.root.join(dir), &stem, &ext);
             fs::rename(&src, &dest)?;
             item.file = format!("{dir}/{}", dest.file_name().unwrap().to_string_lossy());
+            self.forget(&item.file);
         } else if !self.root.join(dir).join(&name).is_file() {
             return Err(io::Error::new(io::ErrorKind::NotFound, "the item's file is missing"));
+        } else if item.file != format!("{dir}/{name}") {
+            // (the file that's there is the one looked at)
+            item.file = format!("{dir}/{name}");
+            return self.restore(item, None);
         } else if let Some(now) = other {
             // It stayed on another page, and may have been changed there since.
             if now.added != item.added {
@@ -1083,7 +1225,11 @@ impl Board {
             }
             item = Item { id: item.id, page: item.page, x: item.x, y: item.y, w: item.w, z: item.z, font: item.font, ..now };
         }
-        item.tags.retain(|t| self.index.tags.iter().any(|d| &d.id == t));
+        // (as everything else on the board: see `add_*` and `update`)
+        let mut seen = HashSet::new();
+        item.tags.retain(|t| self.index.tags.iter().any(|d| &d.id == t) && seen.insert(t.clone()));
+        item.w = item.w.max(20.0);
+        item.font = item.font.filter(|f| *f > 0.0).map(|f| f.clamp(6.0, 400.0));
         if !self.index.pages.iter().any(|p| p.id == item.page) {
             item.page = self.index.pages[0].id.clone();
         }
@@ -1096,16 +1242,16 @@ impl Board {
 
     /// Add a tag, or return the existing one with that name.
     pub fn add_tag(&mut self, name: &str, color: Option<TagColor>) -> io::Result<Tag> {
-        let name = name.trim();
-        if name.is_empty() {
+        let Some(name) = tag_name(name) else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "a tag needs a name"));
-        }
-        if let Some(t) = self.index.tags.iter().find(|t| t.name.eq_ignore_ascii_case(name)) {
+        };
+        // (names are compared as they're kept: one that's cut short may be there already)
+        if let Some(t) = self.index.tags.iter().find(|t| t.name.eq_ignore_ascii_case(&name)) {
             return Ok(t.clone());
         }
         // No colour given: the next one in the palette.
         let color = color.unwrap_or(TagColor::ALL[(self.index.tags.len() + 1) % TagColor::ALL.len()]);
-        let tag = Tag { id: new_id(), name: name.chars().take(40).collect(), color, skip: false };
+        let tag = Tag { id: new_id(), name, color, skip: false };
         self.index.tags.push(tag.clone());
         self.save()?;
         Ok(tag)
@@ -1118,9 +1264,15 @@ impl Board {
     }
 
     pub fn update_tag(&mut self, id: &str, name: Option<&str>, color: Option<TagColor>, skip: Option<bool>) -> io::Result<Option<Tag>> {
+        let name = name.and_then(tag_name);
+        if let Some(n) = &name {
+            if self.index.tags.iter().any(|t| t.id != id && t.name.eq_ignore_ascii_case(n)) {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("there's a tag called \"{n}\" already")));
+            }
+        }
         let Some(tag) = self.index.tags.iter_mut().find(|t| t.id == id) else { return Ok(None) };
-        if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
-            tag.name = n.chars().take(40).collect();
+        if let Some(n) = name {
+            tag.name = n;
         }
         if let Some(c) = color {
             tag.color = c;
@@ -1149,7 +1301,7 @@ impl Board {
     // ---------- zones ----------
 
     /// Where an item counts as being (`text`: of a text item).
-    fn middle(item: &Item, text: &str) -> (f64, f64) {
+    pub fn middle(item: &Item, text: &str) -> (f64, f64) {
         (item.x + item.w / 2.0, item.y + item.rough_height(text) / 2.0)
     }
 
@@ -1167,7 +1319,7 @@ impl Board {
 
     fn items_in(&self, zone: &Zone) -> Vec<String> {
         self.index.items.iter().filter(|i| i.page == zone.page)
-            .filter(|i| zone.has(Board::middle(i, &if i.kind == Kind::Text { self.read_text(i) } else { String::new() })))
+            .filter(|i| zone.has(Board::middle(i, &self.text_of(i))))
             .map(|i| i.id.clone()).collect()
     }
 
@@ -1231,6 +1383,7 @@ impl Board {
 
     fn page_name(&self, name: &str, except: Option<&str>) -> io::Result<String> {
         let name: String = name.trim().chars().take(60).collect();
+        let name = name.trim_end().to_string();
         if name.is_empty() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "a page needs a name"));
         }
@@ -1285,12 +1438,17 @@ impl Board {
     pub fn reserve(&self, place: &Place, w: f64, h: f64) -> io::Result<(String, f64, f64)> {
         let place = &self.settle(place.clone(), w, h)?;
         let page = self.page_for(place.page.as_deref())?;
-        let (x, y) = self.place(place, w, &page);
+        let (x, y) = self.place(place, &page);
         Ok((page, x, y))
     }
 
     /// A video that has no keyframes yet (the newest first): its file.
     /// (Other than those in `busy`.)
+    /// Whether a video has no keyframes yet (`needs_frames` finds which).
+    pub fn wants_frames(&self) -> bool {
+        self.index.items.iter().any(|i| i.kind == Kind::Video && i.frames.is_none())
+    }
+
     pub fn needs_frames(&self, busy: &std::collections::HashSet<String>) -> Option<String> {
         self.index.items.iter()
             .filter(|i| i.kind == Kind::Video && i.frames.is_none() && !busy.contains(&i.file) && self.root.join(&i.file).is_file())
@@ -1432,13 +1590,74 @@ pub fn display_path(p: &Path) -> String {
     s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or_else(|| s.into_owned())
 }
 
+/// What's in a board's images/, videos/ and texts/ folders: each file's
+/// stamp, and the files in order. Made without the board (it takes a while
+/// on a large one), then given to `Board::apply`.
+pub struct Listing {
+    now: HashMap<String, Stamp>,
+    listed: Vec<(Kind, String)>,
+}
+
+impl Listing {
+    pub fn of(root: &Path) -> Listing {
+        let mut now: HashMap<String, Stamp> = HashMap::new();
+        let mut listed = vec![];
+        for kind in [Kind::Image, Kind::Video, Kind::Text] {
+            let Ok(entries) = fs::read_dir(root.join(kind.dir())) else { continue };
+            let mut names: Vec<(String, Stamp)> = entries.flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().unwrap_or_else(|n| n.to_string_lossy().into_owned());
+                    let path = Path::new(&name);
+                    if hidden(path) || !has_ext(path, kind.exts()) {
+                        return None;
+                    }
+                    // (looked up from the folder: quicker than from the whole path; a link is followed)
+                    let meta = match e.metadata() {
+                        Ok(m) if m.file_type().is_symlink() => fs::metadata(e.path()),
+                        m => m,
+                    };
+                    Some((name, Stamp::of(&meta.ok().filter(|m| m.is_file())?)))
+                })
+                .collect();
+            names.sort_by(|a, b| a.0.cmp(&b.0));
+            for (name, stamp) in names {
+                let rel = format!("{}/{name}", kind.dir());
+                now.insert(rel.clone(), stamp);
+                listed.push((kind, rel));
+            }
+        }
+        Listing { now, listed }
+    }
+}
+
+/// A tag's name as it's kept: trimmed, at most 40 characters (none if empty).
+pub fn tag_name(name: &str) -> Option<String> {
+    let name: String = name.trim().chars().take(40).collect();
+    Some(name.trim_end().to_string()).filter(|n| !n.is_empty())
+}
+
 /// Summary of a board for the home screen, read without opening it.
+#[derive(Clone)]
 pub struct Peek {
     pub count: usize,
     pub previews: Vec<String>,
 }
 
 pub fn peek(dir: &Path) -> Option<Peek> {
+    // (read again only when its index file changes: the home screen asks often)
+    static KEPT: Mutex<Option<HashMap<PathBuf, (Stamp, Peek)>>> = Mutex::new(None);
+    let stamp = Stamp::of(&fs::metadata(dir.join(INDEX_FILE)).ok()?);
+    if let Some((s, p)) = KEPT.lock().unwrap().get_or_insert_with(HashMap::new).get(dir) {
+        if *s == stamp {
+            return Some(p.clone());
+        }
+    }
+    let peek = read_peek(dir)?;
+    KEPT.lock().unwrap().get_or_insert_with(HashMap::new).insert(dir.to_path_buf(), (stamp, peek.clone()));
+    Some(peek)
+}
+
+fn read_peek(dir: &Path) -> Option<Peek> {
     let index: Index = serde_json::from_str(&fs::read_to_string(dir.join(INDEX_FILE)).ok()?).ok()?;
     // A picture for each image and video (a video's still).
     // (something on several pages counts once)

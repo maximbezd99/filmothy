@@ -29,7 +29,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -54,24 +54,26 @@ const MAX_EDGE: u32 = 1024;
 
 /// The vectors of one board, all in memory (768 half-precision numbers each:
 /// 1.5 KB, so 100,000 of them take 150 MB).
-struct Store {
+pub(crate) struct Store {
     root: PathBuf,
-    at: HashMap<String, usize>,
+    pub(crate) at: HashMap<String, usize>,
     vecs: Vec<f16>,
 }
 
 impl Store {
-    fn path(root: &Path) -> PathBuf {
+    pub(crate) fn path(root: &Path) -> PathBuf {
         root.join(DIR).join(STORE)
     }
 
     /// Read the board's vectors (none yet: an empty store). A record cut short
     /// (the app stopped while writing it) is left out.
-    fn load(root: &Path) -> Store {
+    pub(crate) fn load(root: &Path) -> Store {
         let mut s = Store { root: root.to_path_buf(), at: HashMap::new(), vecs: vec![] };
         let Ok(bytes) = fs::read(Self::path(root)) else { return s };
         if bytes.len() < MAGIC.len() + 2 || &bytes[..MAGIC.len()] != MAGIC || u16::from_le_bytes([bytes[6], bytes[7]]) as usize != DIMS {
             eprintln!("Search: {} isn't a store of {DIMS}-number vectors; starting over", Self::path(root).display());
+            // (else what's added would follow what can't be read)
+            let _ = fs::remove_file(Self::path(root));
             return s;
         }
         let mut p = MAGIC.len() + 2;
@@ -85,6 +87,11 @@ impl Store {
             let v = bytes[p + 2 + n..end].chunks_exact(2).map(|b| f16::from_le_bytes([b[0], b[1]]));
             s.put(key, v);
             p = end;
+        }
+        if p < bytes.len() {
+            // A vector cut short (the app stopped while writing it): what's
+            // added goes where it began, or nothing after it could be read.
+            let _ = fs::OpenOptions::new().write(true).open(Self::path(root)).and_then(|f| f.set_len(p as u64));
         }
         s
     }
@@ -100,7 +107,7 @@ impl Store {
     }
 
     /// Keep a vector, on disk too.
-    fn add(&mut self, key: &str, v: &[f32]) -> io::Result<()> {
+    pub(crate) fn add(&mut self, key: &str, v: &[f32]) -> io::Result<()> {
         let path = Self::path(&self.root);
         // (only inside the board's folder: one deleted meanwhile isn't made again)
         match fs::create_dir(path.parent().unwrap()) {
@@ -154,61 +161,89 @@ fn text_key(text: &str) -> String {
 /// What's turned into vectors for an item: pictures (by file) or a text.
 enum Source {
     Picture(String),
-    Text(String),
+    Text(Arc<str>),
 }
 
 /// An item's pictures, with the time in the video of each keyframe.
-fn pictures(it: &Item) -> Vec<(String, Option<f64>)> {
-    match it.kind {
-        Kind::Image => vec![(it.file.clone(), None)],
-        Kind::Video => match &it.frames {
-            Some(f) if !f.is_empty() => f.iter().map(|k| (k.file.clone(), Some(k.t))).collect(),
-            // (one the server can't read: the still a browser made)
-            Some(_) => it.poster.iter().map(|p| (p.clone(), None)).collect(),
-            // (its keyframes are coming)
-            None => vec![],
-        },
-        Kind::Text => vec![],
+fn pictures(it: &Item) -> impl Iterator<Item = (&str, Option<f64>)> {
+    let (frames, poster): (&[crate::frames::Keyframe], Option<&String>) = match (it.kind, &it.frames) {
+        (Kind::Image, _) => (&[], Some(&it.file)),
+        (Kind::Video, Some(f)) if !f.is_empty() => (f, None),
+        // (one the server can't read: the still a browser made)
+        (Kind::Video, Some(_)) => (&[], it.poster.as_ref()),
+        // (its keyframes are coming; texts have none)
+        _ => (&[], None),
+    };
+    frames.iter().map(|k| (k.file.as_str(), Some(k.t))).chain(poster.map(|p| (p.as_str(), None)))
+}
+
+/// A picture's key, in `buf`.
+fn picture_key<'a>(buf: &'a mut String, file: &str) -> &'a str {
+    buf.clear();
+    buf.push_str("f:");
+    buf.push_str(file);
+    buf
+}
+
+/// Keys of the texts on the board, by file, with the text each is the key of:
+/// kept, so that neither looking for what's new nor a search hashes every text.
+#[derive(Default)]
+struct TextKeys {
+    root: PathBuf,
+    keys: HashMap<String, (Arc<str>, String)>,
+}
+static TEXT_KEYS: Mutex<Option<TextKeys>> = Mutex::new(None);
+
+/// `f` with the keys of the board's texts, by file (empty texts have none).
+fn with_text_keys<T>(b: &Board, f: impl FnOnce(&HashMap<String, (Arc<str>, String)>) -> T) -> T {
+    let mut kept = TEXT_KEYS.lock().unwrap();
+    let k = kept.get_or_insert_with(TextKeys::default);
+    if k.root != b.root {
+        *k = TextKeys { root: b.root.clone(), keys: HashMap::new() };
     }
+    let mut texts = 0;
+    for it in b.index.items.iter().filter(|i| i.kind == Kind::Text) {
+        let text = b.kept_text(it);
+        if text.trim().is_empty() {
+            k.keys.remove(&it.file);
+            continue;
+        }
+        texts += 1;
+        match k.keys.get_mut(&it.file) {
+            Some((t, _)) if Arc::ptr_eq(t, &text) => {}
+            Some(e) => *e = (text.clone(), text_key(&text)),
+            None => { k.keys.insert(it.file.clone(), (text.clone(), text_key(&text))); }
+        }
+    }
+    // (texts that are gone: a file may have several items, so count files)
+    if k.keys.len() > texts {
+        let on: HashSet<&str> = b.index.items.iter().filter(|i| i.kind == Kind::Text).map(|i| i.file.as_str()).collect();
+        k.keys.retain(|f, _| on.contains(f.as_str()));
+    }
+    f(&k.keys)
 }
 
-/// Keys of the texts on the board, by file: kept from the last time they were
-/// read, so a search doesn't read every text.
-static TEXT_KEYS: Mutex<Option<(PathBuf, HashMap<String, String>)>> = Mutex::new(None);
-
-/// The keys of the board's texts, by file (read now, and kept).
-fn text_keys(b: &Board) -> HashMap<String, String> {
-    let texts: HashMap<String, String> = b.index.items.iter().filter(|i| i.kind == Kind::Text)
-        .map(|i| (i.file.clone(), text_key(&b.read_text(i)))).collect();
-    *TEXT_KEYS.lock().unwrap() = Some((b.root.clone(), texts.clone()));
-    texts
-}
-
-/// Everything on the board that's searched by, with its key.
-fn wanted(b: &Board) -> Vec<(String, Source)> {
+/// What's on the board that isn't searchable yet (nor failed), with its key.
+fn wanted(b: &Board, st: &Store, failed: &HashSet<String>) -> Vec<(String, Source)> {
+    let new = |k: &str| !st.at.contains_key(k) && !failed.contains(k);
     let mut out = vec![];
-    let mut texts = HashMap::new();
     let mut seen = HashSet::new();
-    for it in &b.index.items {
-        if it.kind == Kind::Text {
-            let text = b.read_text(it);
-            if text.trim().is_empty() {
-                continue;
+    let mut buf = String::new();
+    with_text_keys(b, |texts| {
+        for it in &b.index.items {
+            if let Some((text, key)) = texts.get(&it.file).filter(|_| it.kind == Kind::Text) {
+                if new(key) && seen.insert(key.clone()) {
+                    out.push((key.clone(), Source::Text(text.clone())));
+                }
             }
-            let key = text_key(&text);
-            texts.insert(it.file.clone(), key.clone());
-            if seen.insert(key.clone()) {
-                out.push((key, Source::Text(text)));
-            }
-        }
-        for (file, _) in pictures(it) {
-            let key = format!("f:{file}");
-            if seen.insert(key.clone()) {
-                out.push((key, Source::Picture(file)));
+            for (file, _) in pictures(it) {
+                let key = picture_key(&mut buf, file);
+                if new(key) && seen.insert(key.to_string()) {
+                    out.push((key.to_string(), Source::Picture(file.to_string())));
+                }
             }
         }
-    }
-    *TEXT_KEYS.lock().unwrap() = Some((b.root.clone(), texts));
+    });
     out
 }
 
@@ -298,7 +333,7 @@ async fn embed_batch(http: reqwest::Client, key: String, root: PathBuf, batch: V
     let mut ready = vec![];
     for (k, src) in batch {
         let input = match src {
-            Source::Text(t) => Ok(Value::String(t)),
+            Source::Text(t) => Ok(Value::String(t.to_string())),
             Source::Picture(f) => {
                 let path = root.join(f);
                 tokio::task::spawn_blocking(move || picture_input(&path)).await
@@ -402,9 +437,8 @@ async fn work(s: &Shared) {
                 return;
             }
         };
-        let want = wanted(b);
         let failed = progress(|p| { p.problem = None; p.failed.clone() });
-        let todo: Vec<(String, Source)> = with_store(&b.root, |st| want.into_iter().filter(|(k, _)| !st.at.contains_key(k) && !failed.contains(k)).collect());
+        let todo = with_store(&b.root, |st| wanted(b, st, &failed));
         (b.root.clone(), key, todo, rev)
     };
     if todo.is_empty() {
@@ -538,10 +572,8 @@ pub async fn search(s: &Shared, query: &str, limit: usize, page: Option<&str>) -
         Some(p) => Some(b.find_page(p).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("there's no page called \"{p}\"")))?.id.clone()),
         None => None,
     };
-    let known = TEXT_KEYS.lock().unwrap().as_ref().filter(|(r, _)| *r == b.root).map(|(_, t)| t.clone());
-    let texts = known.unwrap_or_else(|| text_keys(b));
     let (mut results, mut searchable, mut items) = (vec![], 0, 0);
-    with_store(&b.root, |st| {
+    with_text_keys(b, |texts| with_store(&b.root, |st| {
         for it in &b.index.items {
             if it.priority == Priority::Disabled || page.as_ref().is_some_and(|p| *p != it.page) {
                 continue;
@@ -549,8 +581,8 @@ pub async fn search(s: &Shared, query: &str, limit: usize, page: Option<&str>) -
             items += 1;
             // (its keys, and for a video's keyframes their times)
             let keys: Vec<(String, Option<f64>)> = match it.kind {
-                Kind::Text => texts.get(&it.file).map(|k| (k.clone(), None)).into_iter().collect(),
-                _ => pictures(it).into_iter().map(|(f, t)| (format!("f:{f}"), t)).collect(),
+                Kind::Text => texts.get(&it.file).map(|k| (k.1.clone(), None)).into_iter().collect(),
+                _ => pictures(it).map(|(f, t)| (format!("f:{f}"), t)).collect(),
             };
             if !keys.iter().any(|(k, _)| st.at.contains_key(k)) {
                 continue;
@@ -563,7 +595,7 @@ pub async fn search(s: &Shared, query: &str, limit: usize, page: Option<&str>) -
                 results.push(Hit { id: it.id.clone(), kind: it.kind, page: it.page.clone(), score: (score as f64 * 1000.0).round() / 1000.0, at, still });
             }
         }
-    });
+    }));
     results.sort_by(|a, b| b.score.total_cmp(&a.score));
     let limit = limit.clamp(1, 200);
     let (texts, pictures): (Vec<Hit>, Vec<Hit>) = results.into_iter().partition(|h| h.kind == Kind::Text);

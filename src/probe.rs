@@ -48,7 +48,7 @@ fn be(b: &[u8]) -> u64 {
 // ---------- MP4 / MOV ----------
 
 /// The boxes directly inside `b`: (type, contents).
-fn boxes(mut b: &[u8]) -> Vec<([u8; 4], &[u8])> {
+pub(crate) fn boxes(mut b: &[u8]) -> Vec<([u8; 4], &[u8])> {
     let mut out = vec![];
     while b.len() >= 8 {
         let kind = [b[4], b[5], b[6], b[7]];
@@ -122,7 +122,7 @@ fn mp4(f: &mut File, len: u64) -> Option<VideoInfo> {
 }
 
 /// The displayed size of a track, if it's a video track.
-fn video_track(trak: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn video_track(trak: &[u8]) -> Option<(u32, u32)> {
     let find = |b: &[u8], k: &[u8; 4]| boxes(b).into_iter().find(|(t, _)| t == k).map(|(_, c)| c.to_vec());
     let hdlr = find(&find(trak, b"mdia")?, b"hdlr")?;
     if hdlr.get(8..12)? != b"vide" {

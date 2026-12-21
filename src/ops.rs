@@ -11,12 +11,11 @@ use axum::{
 };
 use serde::Serialize;
 use utoipa::ToSchema;
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use std::{
-    collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::Arc,
 };
 use tokio::sync::Mutex;
 
@@ -51,6 +50,7 @@ impl From<std::io::Error> for ApiError {
         let code = match e.kind() {
             std::io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
             std::io::ErrorKind::InvalidData => StatusCode::UNPROCESSABLE_ENTITY,
+            std::io::ErrorKind::InvalidInput => StatusCode::BAD_REQUEST,
             std::io::ErrorKind::PermissionDenied => StatusCode::FORBIDDEN,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -122,24 +122,30 @@ pub struct Placement {
 
 /// The open board.
 #[derive(Serialize, ToSchema)]
-pub struct BoardOut {
+pub struct BoardOut<'a> {
     /// Board folder.
     pub path: String,
     pub name: String,
     /// Changes whenever anything changes; compare with `/api/sync`.
     pub rev: u64,
-    /// Every item, or with `?since=` only the new and changed ones.
-    pub items: Vec<ItemOut>,
+    /// Every item, or with `?since=` only the new and changed ones. Generated
+    /// items carry `generated: true` instead of their `generation` record, and
+    /// videos have no `frames` (both are in `GET /api/items/{id}`).
+    #[schema(value_type = Vec<ItemOut>)]
+    pub items: Vec<&'a RawValue>,
     /// Only in answer to `?since=`: the ids of items that are gone. Without
     /// this, `items` is the whole board.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub removed: Option<Vec<String>>,
+    pub removed: Option<Vec<&'a str>>,
     /// Tags defined on this board.
-    pub tags: Vec<Tag>,
+    #[schema(value_type = Vec<Tag>)]
+    pub tags: &'a [Tag],
     /// Zones: rectangles that give their tag to the items in them (see `zone_tags` on those).
-    pub zones: Vec<Zone>,
+    #[schema(value_type = Vec<Zone>)]
+    pub zones: &'a [Zone],
     /// The board's pages, in order (at least one). Each item has a `page` id.
-    pub pages: Vec<Page>,
+    #[schema(value_type = Vec<Page>)]
+    pub pages: &'a [Page],
     /// Videos being made, and failed ones not dismissed yet (each has its place in `job`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<JobOut>,
@@ -233,141 +239,45 @@ pub struct ErrorOut {
     pub error: String,
 }
 
-pub fn item_out(s: &AppState, b: &Board, item: &Item) -> ItemOut {
-    item_among(s, b, item, b.others(item).collect())
+pub fn item_out(b: &Board, item: &Item) -> ItemOut {
+    item_among(b, item, b.others(item).collect())
 }
 
 /// `others`: the same thing's other places, if the caller already knows them.
-fn item_among(s: &AppState, b: &Board, item: &Item, others: Vec<&Item>) -> ItemOut {
+fn item_among(b: &Board, item: &Item, others: Vec<&Item>) -> ItemOut {
     let text = (item.kind == Kind::Text).then(|| b.read_text(item));
-    let _ = s;
-    // Relative, so it works however the app is reached (localhost, Tailscale, …).
-    let mut url = format!("/files/{}", encode_path(&item.file));
-    if item.kind != Kind::Text {
-        if let Some(v) = file_version(&b.root.join(&item.file)) {
-            url.push_str("?v=");
-            url.push_str(&v);
-        }
-    }
+    let version = if item.kind == Kind::Text { None } else { b.file_version(item, true) };
     let placement = |i: &Item| Placement { page: i.page.clone(), id: i.id.clone() };
     let original = board::oldest(item, &others).map(placement);
     let also_on = others.into_iter().map(placement).collect();
     let zone_tags = b.zone_tags(item, text.as_deref().unwrap_or_default());
-    ItemOut { item: item.clone(), h: item.height(), text, zone_tags, url, generated: false, also_on, original }
+    let url = file_url(item, version.as_deref());
+    ItemOut { item: item.clone(), h: item.height(), text: text.map(|t| t.to_string()), zone_tags, url, generated: false, also_on, original }
 }
 
-/// A short tag that changes whenever the file does (size + modification time).
-pub fn file_version(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-    Some(format!("{:x}{:x}", meta.len(), mtime % (1 << 48)))
-}
-
-/// The board as the web page gets it: each generated image's full record is
-/// replaced by `generated: true` (the page loads it when it's needed). This is
-/// sent again after every change, so it pays to keep it small.
-pub fn slim_board(mut v: Value) -> Value {
-    for it in v["items"].as_array_mut().into_iter().flatten() {
-        if let Some(m) = it.as_object_mut() {
-            if m.remove("generation").is_some_and(|g| !g.is_null()) {
-                m.insert("generated".into(), Value::Bool(true));
-            }
-        }
-    }
-    v
-}
-
-/// What's known about when each item of the open board last changed, so that
-/// pages showing it can be sent just the changes. Filled in by comparing the
-/// items with how they were, so it notices every change, wherever it came from.
-#[derive(Default)]
-struct Changes {
-    path: String,
-    /// Changes before this revision aren't known.
-    from: u64,
-    /// Item id -> (hash of what's sent, the revision it was noticed at).
-    items: HashMap<String, (u64, u64)>,
-    /// Items that are gone, and since which revision.
-    removed: Vec<(String, u64)>,
-}
-
-static CHANGES: LazyLock<std::sync::Mutex<Changes>> = LazyLock::new(Default::default);
-
-impl Changes {
-    fn note(&mut self, board: &Value) {
-        let (path, rev) = (board["path"].as_str().unwrap_or_default(), board["rev"].as_u64().unwrap_or(0));
-        if self.path != path {
-            *self = Changes { path: path.into(), from: rev, ..Default::default() };
-        }
-        let mut before = std::mem::take(&mut self.items);
-        for it in board["items"].as_array().into_iter().flatten() {
-            let id = it["id"].as_str().unwrap_or_default();
-            let hash = crate::thumbs::hash_bytes(it.to_string().as_bytes());
-            let seen = match before.remove(id) {
-                Some((h, at)) if h == hash => at,
-                _ => rev,
-            };
-            self.items.insert(id.into(), (hash, seen));
-        }
-        self.removed.retain(|(id, _)| !self.items.contains_key(id));
-        self.removed.extend(before.into_keys().map(|id| (id, rev)));
-        if self.removed.len() > 5000 {
-            (self.from, self.removed) = (rev, vec![]);
-        }
-    }
-
-    /// Leave only what changed after revision `since`, if that's known.
-    fn trim(&self, board: &mut Value, since: u64) {
-        if since < self.from || since > board["rev"].as_u64().unwrap_or(0) {
-            return;
-        }
-        if let Some(items) = board["items"].as_array_mut() {
-            items.retain(|i| i["id"].as_str().and_then(|id| self.items.get(id)).is_none_or(|(_, at)| *at > since));
-        }
-        board["removed"] = json!(self.removed.iter().filter(|(_, at)| *at > since).map(|(id, _)| id).collect::<Vec<_>>());
+/// URL of an item's file, relative to the server (so it works however the app is
+/// reached: localhost, Tailscale, …). `version`: see `Board::file_version`.
+pub fn file_url(item: &Item, version: Option<&str>) -> String {
+    let url = format!("/files/{}", encode_path(&item.file));
+    match version {
+        Some(v) if item.kind != Kind::Text => format!("{url}?v={v}"),
+        _ => url,
     }
 }
 
-/// The board for the web page: slim, and only what changed after `since` if
+/// The board as the web page gets it (see `views.rs`): only what changed after `since` if
 /// that's given (and known; otherwise all of it).
-pub fn page_view(s: &AppState, b: &Board, since: Option<u64>) -> Value {
-    let mut v = slim_board(board_view(s, b));
-    let mut changes = CHANGES.lock().unwrap();
-    changes.note(&v);
-    if let Some(since) = since {
-        changes.trim(&mut v, since);
-    }
-    v
+pub fn page_view(b: &Board, since: Option<u64>) -> String {
+    crate::views::page_view(b, since)
 }
 
-pub fn item_view(s: &AppState, b: &Board, item: &Item) -> Value {
-    serde_json::to_value(item_out(s, b, item)).unwrap()
+/// Videos being made, and failed ones not dismissed yet.
+pub fn jobs(b: &Board) -> Vec<JobOut> {
+    b.index.generations.iter().filter(|g| g.job.is_some()).map(|g| JobOut { generation: g.clone(), progress: crate::video::progress(&g.id) }).collect()
 }
 
-pub fn board_view(s: &AppState, b: &Board) -> Value {
-    // The places of each thing, looked up once: asking the board for every item would take items² steps.
-    let mut places: HashMap<&str, Vec<&Item>> = HashMap::new();
-    for i in &b.index.items {
-        places.entry(&i.file).or_default().push(i);
-    }
-    let others = |item: &Item| places[item.file.as_str()].iter().copied().filter(|i| i.id != item.id).collect();
-    let out = BoardOut {
-        path: display_path(&b.root),
-        name: b.name(),
-        rev: board::rev(),
-        items: b.index.items.iter().map(|i| {
-            let mut out = item_among(s, b, i, others(i));
-            // (a fifth of the board; `GET /api/items/{id}` has them)
-            out.item.frames = out.item.frames.filter(Vec::is_empty);
-            out
-        }).collect(),
-        removed: None,
-        tags: b.index.tags.clone(),
-        zones: b.index.zones.clone(),
-        pages: b.index.pages.clone(),
-        jobs: b.index.generations.iter().filter(|g| g.job.is_some()).map(|g| JobOut { generation: g.clone(), progress: crate::video::progress(&g.id) }).collect(),
-    };
-    serde_json::to_value(out).unwrap()
+pub fn item_view(b: &Board, item: &Item) -> Value {
+    serde_json::to_value(item_out(b, item)).unwrap()
 }
 
 fn encode_path(p: &str) -> String {
@@ -465,35 +375,29 @@ pub async fn boards(s: &AppState) -> Vec<BoardSummary> {
     boards_view(&app)
 }
 
-pub async fn current(s: &AppState) -> OpResult {
+/// Something worked out from the open board.
+pub async fn with_board<T>(s: &AppState, f: impl FnOnce(&Board) -> OpResult<T>) -> OpResult<T> {
     let app = s.app.lock().await;
-    let b = app.board.as_ref().ok_or_else(no_board)?;
-    Ok(board_view(s, b))
-}
-
-pub async fn current_for_page(s: &AppState, since: Option<u64>) -> OpResult {
-    let app = s.app.lock().await;
-    Ok(page_view(s, app.board.as_ref().ok_or_else(no_board)?, since))
+    f(app.board.as_ref().ok_or_else(no_board)?)
 }
 
 /// Open the board called `name`.
-pub async fn open(s: &Shared, name: &str) -> OpResult {
+pub async fn open(s: &Shared, name: &str) -> OpResult<()> {
     let dir = board_dir(name)?;
     let board = Board::open(&dir).map_err(|e| bad(format!("could not open the board: {e}")))?;
     let mut app = s.app.lock().await;
     app.config.touch(&name_of(&board.root));
     crate::video::resume(s, &board);
     board::bump_rev();
-    let view = board_view(s, &board);
-    app.board = Some(board);
     // (its videos' keyframes, and what's not searchable yet)
-    crate::frames::kick();
+    crate::frames::kick(&board);
+    app.board = Some(board);
     crate::search::poke();
-    Ok(view)
+    Ok(())
 }
 
 /// Create a new, empty board in the library and open it.
-pub async fn create(s: &Shared, name: &str) -> OpResult {
+pub async fn create(s: &Shared, name: &str) -> OpResult<()> {
     let name = board_name(name)?;
     let lib = crate::config::library();
     fs::create_dir_all(lib).map_err(|e| bad(format!("couldn't create the library folder {}: {e}", display_path(lib))))?;
@@ -580,14 +484,23 @@ pub async fn sync_wait(s: &AppState, since: u64) -> Value {
 
 /// Pick up files changed on disk and report the current revision.
 pub async fn sync(s: &AppState) -> Value {
+    // Every open page, phone and assistant asks about once a second;
+    // looking through the folder once a second is enough for all of them.
+    // (Its folders are listed without holding the board: that's what takes a while.)
+    let root = match s.app.lock().await.board.as_mut() {
+        Some(b) if rescan_due() => b.move_dropped().ok().map(|_| b.root.clone()),
+        _ => None,
+    };
+    let listing = match root {
+        Some(root) => tokio::task::spawn_blocking(move || (board::Listing::of(&root), root)).await.ok(),
+        None => None,
+    };
     let mut app = s.app.lock().await;
     let path = match app.board.as_mut() {
         Some(b) => {
-            // Every open page, phone and assistant asks about once a second;
-            // looking through the folder once a second is enough for all of them.
-            if rescan_due() {
-                let _ = b.rescan();
-                crate::frames::kick();
+            if let Some((listing, _)) = listing.filter(|l| l.1 == b.root) {
+                let _ = b.apply(listing);
+                crate::frames::kick(b);
                 crate::search::kick();
             }
             Some(display_path(&b.root))
@@ -603,7 +516,7 @@ pub async fn item(s: &AppState, id: &str) -> OpResult {
     let app = s.app.lock().await;
     let b = app.board.as_ref().ok_or_else(no_board)?;
     let item = b.index.items.iter().find(|i| i.id == id).ok_or_else(|| not_found("no such item"))?;
-    Ok(item_view(s, b, item))
+    Ok(item_view(b, item))
 }
 
 pub async fn add_text(s: &AppState, text: &str, place: Place) -> OpResult {
@@ -613,7 +526,7 @@ pub async fn add_text(s: &AppState, text: &str, place: Place) -> OpResult {
     let mut app = s.app.lock().await;
     let b = app.board.as_mut().ok_or_else(no_board)?;
     let item = b.add_text(text, place).map_err(input_err)?;
-    Ok(item_view(s, b, &item))
+    Ok(item_view(b, &item))
 }
 
 /// Add an image or a video, from its bytes.
@@ -621,7 +534,7 @@ pub async fn add_media(s: &AppState, bytes: &[u8], name: &str, place: Place, sou
     let mut app = s.app.lock().await;
     let b = app.board.as_mut().ok_or_else(no_board)?;
     let item = b.add_media(bytes, name, place, source).map_err(input_err)?;
-    Ok(item_view(s, b, &item))
+    Ok(item_view(b, &item))
 }
 
 /// Download an image or video from a URL into the board. If the URL is a web page,
@@ -653,7 +566,7 @@ pub async fn set_poster(s: &AppState, id: &str, jpeg: &[u8]) -> OpResult {
     let mut app = s.app.lock().await;
     let b = app.board.as_mut().ok_or_else(no_board)?;
     let item = b.set_poster(id, jpeg).map_err(input_err)?.ok_or_else(|| not_found("no such item"))?;
-    Ok(item_view(s, b, &item))
+    Ok(item_view(b, &item))
 }
 
 pub async fn update(s: &AppState, id: &str, mut patch: ItemPatch, to_front: bool) -> OpResult {
@@ -663,7 +576,7 @@ pub async fn update(s: &AppState, id: &str, mut patch: ItemPatch, to_front: bool
         patch.z = Some(b.next_z());
     }
     let item = b.update(id, patch).map_err(input_err)?.ok_or_else(|| not_found("no such item"))?;
-    Ok(item_view(s, b, &item))
+    Ok(item_view(b, &item))
 }
 
 /// Show an item on one more page.
@@ -671,14 +584,14 @@ pub async fn show_on_page(s: &AppState, id: &str, place: Place) -> OpResult {
     let mut app = s.app.lock().await;
     let b = app.board.as_mut().ok_or_else(no_board)?;
     let item = b.show_on_page(id, place).map_err(input_err)?.ok_or_else(|| not_found("no such item"))?;
-    Ok(item_view(s, b, &item))
+    Ok(item_view(b, &item))
 }
 
 pub async fn delete(s: &AppState, id: &str) -> OpResult<DeletedOut> {
     let mut app = s.app.lock().await;
     let b = app.board.as_mut().ok_or_else(no_board)?;
     let d = b.delete(id)?.ok_or_else(|| not_found("no such item"))?;
-    let item = item_out(s, b, &d.item);
+    let item = item_out(b, &d.item);
     Ok(DeletedOut { ok: true, item, trashed: d.trashed })
 }
 
@@ -691,7 +604,7 @@ pub async fn restore(s: &AppState, item: Item, trashed: Option<&str>) -> OpResul
         std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::InvalidInput => bad(e.to_string()),
         _ => e.into(),
     })?;
-    Ok(item_view(s, b, &item))
+    Ok(item_view(b, &item))
 }
 
 /// Turn "bad input" io errors (e.g. an unknown page) into 400s.
@@ -793,52 +706,47 @@ pub struct Pick {
     pub all: bool,
 }
 
-/// The items chosen from a board (as `board_view` gives it).
-pub struct Picked {
+/// The items chosen from a board.
+pub struct Picked<'a> {
     pub page: Option<Page>,
     pub tag: Option<Tag>,
-    pub items: Vec<Value>,
+    pub items: Vec<&'a Item>,
     /// How many were left out because of a tag marked `skip`, by tag.
     pub left_out: Vec<(Tag, usize)>,
 }
 
-/// An item's tag ids: its own, and those from zones.
-pub fn tag_ids(item: &Value) -> impl Iterator<Item = &str> {
-    ["tags", "zone_tags"].into_iter().flat_map(|k| item[k].as_array().into_iter().flatten()).filter_map(Value::as_str)
-}
-
-pub fn pick(board: &Value, q: &Pick) -> OpResult<Picked> {
-    let tags: Vec<Tag> = serde_json::from_value(board["tags"].clone()).unwrap_or_default();
-    let pages: Vec<Page> = serde_json::from_value(board["pages"].clone()).unwrap_or_default();
+pub fn pick<'a>(b: &'a Board, q: &Pick) -> OpResult<Picked<'a>> {
     let asked = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
-    let page = asked(&q.page).map(|key| {
-        pages.iter().find(|p| p.id == key).or_else(|| pages.iter().find(|p| p.name.eq_ignore_ascii_case(&key))).cloned().ok_or_else(|| {
-            not_found(format!("there's no page called \"{key}\" (pages: {})", pages.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")))
-        })
-    }).transpose()?;
-    let tag = asked(&q.tag).map(|key| {
-        tags.iter().find(|t| t.id == key).or_else(|| tags.iter().find(|t| t.name.eq_ignore_ascii_case(&key))).cloned().ok_or_else(|| {
-            not_found(format!("there's no tag called \"{key}\" (tags: {})", tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ")))
-        })
-    }).transpose()?;
+    let names = |n: &mut dyn Iterator<Item = &str>| n.collect::<Vec<_>>().join(", ");
+    let page = asked(&q.page).map(|key| b.find_page(&key).cloned().ok_or_else(|| {
+        not_found(format!("there's no page called \"{key}\" (pages: {})", names(&mut b.index.pages.iter().map(|p| p.name.as_str()))))
+    })).transpose()?;
+    let tag = asked(&q.tag).map(|key| b.find_tag(&key).cloned().ok_or_else(|| {
+        not_found(format!("there's no tag called \"{key}\" (tags: {})", names(&mut b.index.tags.iter().map(|t| t.name.as_str()))))
+    })).transpose()?;
     if tag.is_some() && q.untagged {
         return Err(bad("ask for a tag or for untagged items, not both"));
     }
-    let skipped: Vec<&Tag> = tags.iter().filter(|t| t.skip && !q.all && tag.as_ref().is_none_or(|a| a.id != t.id)).collect();
+    let skipped: Vec<&Tag> = b.index.tags.iter().filter(|t| t.skip && !q.all && tag.as_ref().is_none_or(|a| a.id != t.id)).collect();
     let mut left_out: Vec<(Tag, usize)> = vec![];
-    let items = board["items"].as_array().into_iter().flatten()
-        .filter(|i| page.as_ref().is_none_or(|p| i["page"] == p.id.as_str()))
-        .filter(|i| tag.as_ref().is_none_or(|t| tag_ids(i).any(|id| id == t.id)))
-        .filter(|i| !q.untagged || tag_ids(i).next().is_none())
-        .filter(|i| {
-            let Some(t) = skipped.iter().find(|t| tag_ids(i).any(|id| id == t.id)) else { return true };
+    let mut items = vec![];
+    for i in b.index.items.iter().filter(|i| page.as_ref().is_none_or(|p| i.page == p.id)) {
+        // Its tags: its own, and those from zones.
+        let mut ids: Vec<String> = i.tags.clone();
+        ids.extend(b.zone_tags(i, &b.text_of(i)));
+        let has = |t: &Tag| ids.contains(&t.id);
+        if tag.as_ref().is_some_and(|t| !has(t)) || (q.untagged && !ids.is_empty()) {
+            continue;
+        }
+        if let Some(t) = skipped.iter().find(|t| has(t)) {
             match left_out.iter_mut().find(|(l, _)| l.id == t.id) {
                 Some((_, n)) => *n += 1,
                 None => left_out.push(((*t).clone(), 1)),
             }
-            false
-        })
-        .cloned().collect();
+            continue;
+        }
+        items.push(i);
+    }
     Ok(Picked { page, tag, items, left_out })
 }
 
@@ -879,7 +787,7 @@ pub async fn generations(s: &AppState) -> OpResult<GenerationsOut> {
             GenerationOut {
                 generation: g.clone(),
                 on_board: item.is_some(),
-                url: item.map(|i| item_out(s, b, i).url),
+                url: item.map(|i| item_out(b, i).url),
                 poster_url: item.and_then(|i| i.poster.as_ref()).map(|p| format!("/files/{}", encode_path(p))),
             }
         })
@@ -925,13 +833,13 @@ pub async fn keyframe_files(s: &AppState, item: &Item, max: usize) -> Vec<(f64, 
 
 /// Ids of what can be looked at among the chosen items, top to bottom.
 pub async fn image_ids(s: &AppState, q: &Pick) -> OpResult<Vec<String>> {
-    let picked = pick(&current(s).await?, q)?;
+    let app = s.app.lock().await;
+    let picked = pick(app.board.as_ref().ok_or_else(no_board)?, q)?;
     let mut seen = std::collections::HashSet::new();   // (something on several pages: once)
-    let mut imgs: Vec<&Value> = picked.items.iter()
-        .filter(|i| (i["kind"] == "image" || i["poster"].is_string()) && seen.insert(i["file"].as_str())).collect();
-    let at = |i: &Value, k: &str| i[k].as_f64().unwrap_or(0.0) as i64;
-    imgs.sort_by_key(|i| (at(i, "y"), at(i, "x")));
-    Ok(imgs.iter().filter_map(|i| i["id"].as_str().map(str::to_string)).collect())
+    let mut imgs: Vec<&Item> = picked.items.into_iter()
+        .filter(|i| (i.kind == Kind::Image || i.poster.is_some()) && seen.insert(&i.file)).collect();
+    imgs.sort_by_key(|i| (i.y as i64, i.x as i64));
+    Ok(imgs.iter().map(|i| i.id.clone()).collect())
 }
 
 // ---------- downloading ----------
@@ -949,8 +857,9 @@ pub async fn fetch(http: &reqwest::Client, url: reqwest::Url) -> Result<(Bytes, 
 }
 
 /// Find `<meta property="og:image" content="...">` (or twitter:image) in HTML.
-fn find_preview_image(html: &str) -> Option<String> {
-    let lower = html.to_lowercase();
+pub fn find_preview_image(html: &str) -> Option<String> {
+    // (ASCII only: the same length, so the places found in it are places in `html`)
+    let lower = html.to_ascii_lowercase();
     for key in ["og:image:secure_url", "og:image", "twitter:image"] {
         let mut from = 0;
         while let Some(pos) = lower[from..].find(key).map(|p| p + from) {
@@ -968,7 +877,7 @@ fn find_preview_image(html: &str) -> Option<String> {
             }
             if let Some(c) = tag_lower.find("content=") {
                 let rest = &tag[c + 8..];
-                let quote = rest.chars().next()?;
+                let Some(quote) = rest.chars().next() else { continue };
                 let value = if quote == '"' || quote == '\'' {
                     rest[1..].split(quote).next()
                 } else {

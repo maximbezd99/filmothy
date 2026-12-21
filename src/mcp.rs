@@ -4,7 +4,7 @@
 //! - Streamable HTTP at `POST /mcp` on the running app (stateless, JSON responses)
 //! - stdio via `moodboard mcp`, which forwards to a running app or starts one
 
-use crate::board::{GenerationStatus, ItemPatch, Kind, Media, Page, Place, Tag, Zone, ZonePatch};
+use crate::board::{Board, GenerationStatus, Item, ItemPatch, Kind, Media, Page, Place, Tag, Zone, ZonePatch};
 use crate::ops::{self, ApiError, Pick, Shared};
 use axum::{
     Json,
@@ -538,21 +538,18 @@ async fn item_result(s: &Shared, v: &Value) -> Value {
 
 /// The board for an AI assistant: an overview without items (get_page lists a
 /// page's items), so its size doesn't grow with the board.
-fn present_board(v: &Value) -> Value {
-    let tags: Vec<Tag> = serde_json::from_value(v["tags"].clone()).unwrap_or_default();
-    let pages: Vec<Page> = serde_json::from_value(v["pages"].clone()).unwrap_or_default();
-    let items = v["items"].as_array().cloned().unwrap_or_default();
-    let zones: Vec<Zone> = serde_json::from_value(v["zones"].clone()).unwrap_or_default();
-    let count = |page: &str, kind: &str| items.iter().filter(|i| i["page"] == page && i["kind"] == kind).count();
+fn present_board(b: &Board) -> Value {
+    let (tags, zones) = (&b.index.tags, &b.index.zones);
+    let count = |page: &str, kind: Kind| b.index.items.iter().filter(|i| i.page == page && i.kind == kind).count();
     let mut out = json!({
-        "name": v["name"],
-        "path": v["path"],
-        "pages": pages.iter().map(|p| {
+        "name": b.name(),
+        "path": crate::board::display_path(&b.root),
+        "pages": b.index.pages.iter().map(|p| {
             let mut o = json!({
                 "name": p.name,
-                "images": count(&p.id, "image"),
-                "videos": count(&p.id, "video"),
-                "texts": count(&p.id, "text"),
+                "images": count(&p.id, Kind::Image),
+                "videos": count(&p.id, Kind::Video),
+                "texts": count(&p.id, Kind::Text),
             });
             let mut names: Vec<&str> = vec![];
             for t in zones.iter().filter(|z| z.page == p.id).filter_map(|z| tags.iter().find(|t| t.id == z.tag)) {
@@ -577,16 +574,14 @@ const OVERVIEW_FROM: usize = 100;
 
 /// One page's items for an AI assistant (the first page if none is named), or
 /// what's on it, if that's a lot and it has zones to choose from.
-fn present_page(v: &Value, mut q: Pick, full_text: bool) -> Result<Value, ApiError> {
-    let tags: Vec<Tag> = serde_json::from_value(v["tags"].clone()).unwrap_or_default();
-    let pages: Vec<Page> = serde_json::from_value(v["pages"].clone()).unwrap_or_default();
-    let zones: Vec<Zone> = serde_json::from_value(v["zones"].clone()).unwrap_or_default();
+fn present_page(b: &Board, mut q: Pick, full_text: bool) -> Result<Value, ApiError> {
+    let (tags, pages) = (&b.index.tags, &b.index.pages);
     if q.page.as_deref().is_none_or(|p| p.trim().is_empty()) {
         q.page = Some(pages.first().ok_or_else(|| ops::not_found("the board has no pages"))?.id.clone());
     }
-    let found = ops::pick(v, &q)?;
+    let found = ops::pick(b, &q)?;
     let page = found.page.as_ref().unwrap();
-    let zones: Vec<&Zone> = zones.iter().filter(|z| z.page == page.id && found.tag.as_ref().is_none_or(|t| t.id == z.tag)).collect();
+    let zones: Vec<&Zone> = b.index.zones.iter().filter(|z| z.page == page.id && found.tag.as_ref().is_none_or(|t| t.id == z.tag)).collect();
     let tag_name = |id: &str| tags.iter().find(|t| t.id == id).map_or("", |t| t.name.as_str());
     let zone = |z: &Zone, named: bool| {
         let mut o = json!({ "id": z.id, "x": px(&json!(z.x)), "y": px(&json!(z.y)), "width": px(&json!(z.w)), "height": px(&json!(z.h)) });
@@ -600,16 +595,16 @@ fn present_page(v: &Value, mut q: Pick, full_text: bool) -> Result<Value, ApiErr
         out["tag"] = json!(t.name);
     }
     if !zones.is_empty() && found.tag.is_none() && !q.untagged && !q.all && found.items.len() > OVERVIEW_FROM {
-        let count = |items: &[Value]| {
-            let of = |kind: &str| items.iter().filter(|i| i["kind"] == kind).count();
-            json!({ "items": items.len(), "images": of("image"), "videos": of("video"), "texts": of("text") })
+        let count = |items: &[&Item]| {
+            let of = |kind: Kind| items.iter().filter(|i| i.kind == kind).count();
+            json!({ "items": items.len(), "images": of(Kind::Image), "videos": of(Kind::Video), "texts": of(Kind::Text) })
         };
         let only = |tag: Option<&Tag>| {
             let q = Pick { page: Some(page.id.clone()), tag: tag.map(|t| t.id.clone()), untagged: tag.is_none(), all: false };
-            ops::pick(v, &q).map(|p| p.items)
+            ops::pick(b, &q).map(|p| p.items)
         };
         let mut rows = vec![];
-        for t in &tags {
+        for t in tags {
             let items = only(Some(t))?;
             let own: Vec<Value> = zones.iter().filter(|z| z.tag == t.id).map(|z| zone(z, false)).collect();
             if items.is_empty() && own.is_empty() {
@@ -635,12 +630,12 @@ fn present_page(v: &Value, mut q: Pick, full_text: bool) -> Result<Value, ApiErr
         }
         let detail = Detail::Brief { text_chars: (!full_text).then_some(BRIEF_TEXT) };
         out["items"] = json!(found.items.iter().map(|i| {
-            let mut i = i.clone();
+            let mut i = ops::item_view(b, i);
             // (the tag they were chosen by is said once, at the top)
             if let (Some(t), Some(ids)) = (&found.tag, i["zone_tags"].as_array_mut()) {
                 ids.retain(|id| *id != t.id);
             }
-            present_item(&i, &tags, &pages, detail, false)
+            present_item(&i, tags, pages, detail, false)
         }).collect::<Vec<_>>());
     }
     if !found.left_out.is_empty() {
@@ -652,16 +647,18 @@ fn present_page(v: &Value, mut q: Pick, full_text: bool) -> Result<Value, ApiErr
 /// A zone as the zone tools answer with it.
 async fn zone_result(s: &Shared, z: &Zone) -> Result<Value, ApiError> {
     let q = Pick { page: Some(z.page.clone()), tag: Some(z.tag.clone()), ..Default::default() };
-    let found = ops::pick(&ops::current(s).await?, &q)?;
-    let mut out = json!({
-        "id": z.id, "page": found.page.map(|p| p.name), "tag": found.tag.as_ref().map(|t| &t.name),
-        "x": px(&json!(z.x)), "y": px(&json!(z.y)), "width": px(&json!(z.w)), "height": px(&json!(z.h)),
-        "items_with_tag": found.items.len(),
-    });
-    if found.tag.is_some_and(|t| t.skip) {
-        out["skip"] = json!(true);
-    }
-    Ok(text_result(&out))
+    ops::with_board(s, |b| {
+        let found = ops::pick(b, &q)?;
+        let mut out = json!({
+            "id": z.id, "page": found.page.map(|p| p.name), "tag": found.tag.as_ref().map(|t| &t.name),
+            "x": px(&json!(z.x)), "y": px(&json!(z.y)), "width": px(&json!(z.w)), "height": px(&json!(z.h)),
+            "items_with_tag": found.items.len(),
+        });
+        if found.tag.is_some_and(|t| t.skip) {
+            out["skip"] = json!(true);
+        }
+        Ok(text_result(&out))
+    }).await
 }
 
 /// Which items a tool's arguments ask for.
@@ -801,8 +798,14 @@ async fn call_tool(s: &Shared, name: &str, args: &Value) -> Result<Value, ApiErr
             }
             o
         }).collect::<Vec<_>>())),
-        "open_board" => text_result(&present_board(&ops::open(s, str_arg(args, "name")?).await?)),
-        "create_board" => text_result(&present_board(&ops::create(s, str_arg(args, "name")?).await?)),
+        "open_board" => {
+            ops::open(s, str_arg(args, "name")?).await?;
+            text_result(&ops::with_board(s, |b| Ok(present_board(b))).await?)
+        }
+        "create_board" => {
+            ops::create(s, str_arg(args, "name")?).await?;
+            text_result(&ops::with_board(s, |b| Ok(present_board(b))).await?)
+        }
         "rename_board" => {
             let b = ops::rename_board(s, str_arg(args, "board")?, str_arg(args, "name")?).await?;
             text_result(&json!({ "board": b.name }))
@@ -812,12 +815,11 @@ async fn call_tool(s: &Shared, name: &str, args: &Value) -> Result<Value, ApiErr
             ops::delete_board(s, name).await?;
             text_result(&json!({ "deleted": name }))
         }
-        "get_board" => text_result(&present_board(&ops::current(s).await?)),
-        "get_page" => text_result(&present_page(
-            &ops::current(s).await?,
-            pick_arg(args),
-            args["full_text"].as_bool().unwrap_or(false),
-        )?),
+        "get_board" => text_result(&ops::with_board(s, |b| Ok(present_board(b))).await?),
+        "get_page" => {
+            let full_text = args["full_text"].as_bool().unwrap_or(false);
+            text_result(&ops::with_board(s, |b| present_page(b, pick_arg(args), full_text)).await?)
+        }
         "get_item" => {
             let v = ops::item(s, str_arg(args, "id")?).await?;
             text_result(&present_item(&v, &ops::tags(s).await, &ops::pages(s).await, Detail::Full, true))
@@ -1023,7 +1025,7 @@ async fn search(s: &Shared, args: &Value) -> Result<Value, ApiError> {
                 o["at"] = json!(at);
             }
             if let Some(it) = b.index.items.iter().find(|i| i.id == h.id) {
-                let said = if it.kind == Kind::Text { b.read_text(it) } else { it.caption.clone() };
+                let said = if it.kind == Kind::Text { b.read_text(it).to_string() } else { it.caption.clone() };
                 let (said, _) = cut(said.trim(), 80);
                 if !said.is_empty() {
                     o[if it.kind == Kind::Text { "text" } else { "caption" }] = json!(said);
