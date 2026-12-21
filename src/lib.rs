@@ -2,7 +2,7 @@
 //! browser, and open to assistants over MCP.
 //!
 //! The modules are in layers; each uses only those below it
-//! (`tests/architecture.rs` checks this):
+//! (`evals/architecture.rs` checks this):
 //!
 //! 0. `error`, `media`: what can go wrong; reading images and videos
 //! 1. `board`, `config`, `openrouter`: a board on disk; the app's settings; OpenRouter's API

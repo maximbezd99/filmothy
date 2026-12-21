@@ -4,7 +4,8 @@
 //! nothing. `cargo test api` or `cargo test ui` runs one of them.
 //!
 //! The Rust tests are beside this one, against the library: tests/props.rs (`cargo test props`),
-//! tests/architecture.rs and tests/proofs.rs (`cargo kani --tests`).
+//! and tests/proofs.rs (`cargo kani --tests`). The code's structure is measured by
+//! evals/architecture.rs (`cargo test --test architecture -- --nocapture`).
 //!
 //! They need Node 18 or newer. What else the browser tests need is set up on their first run
 //! (tests/ui/setup.js): their Node packages, and a headless browser of about 110 MB that

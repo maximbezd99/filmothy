@@ -38,6 +38,11 @@ opt-level = 3
 [profile.dev.package.rusty_h264-common]
 opt-level = 3
 
+# The code's structure, measured against its targets (evals/): run by `cargo test` too.
+[[test]]
+name = "architecture"
+path = "evals/architecture.rs"
+
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
 
