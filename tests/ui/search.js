@@ -18,7 +18,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const br = await chromium.launch(); const c = await br.newContext({ viewport: { width: 1300, height: 800 } }); const errs = [];
   const p = await c.newPage(); p.setDefaultTimeout(6000); p.on('pageerror', (e) => errs.push(e.message));
   await p.goto(B); await p.evaluate(() => scriptsReady); await p.waitForFunction(() => items.size === 2);
-  const rows = () => p.evaluate(() => [...document.querySelectorAll('#search-list > *')].map((r) => r.classList.contains('search-head') ? '# ' + r.textContent : r.querySelector('.search-where').textContent + (r.classList.contains('picked') ? ' *' : '')));
+  const rows = () => p.evaluate(() => [...document.querySelectorAll('#search-list .search-head, #search-list .search-row')].map((r) => r.classList.contains('search-head') ? '# ' + r.textContent : r.querySelector('.search-where').textContent + (r.classList.contains('picked') ? ' *' : '')));
 
   await p.keyboard.press('/');
   ok('/ opens it, ready to type', await p.evaluate(() => !search.box.hidden && document.activeElement === search.input));
@@ -26,6 +26,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await p.waitForSelector('.search-row');
   let r = await rows();
   ok('pictures and texts, each under its own heading', r[0] === '# Images and videos' && r.includes('# Texts'), r);
+  const cols = await p.evaluate(() => [...document.querySelectorAll('.search-col')].map((c) => Math.round(c.getBoundingClientRect().left)));
+  ok('side by side: pictures left, texts right', cols.length === 2 && cols[1] > cols[0] + 300, cols);
   ok('a thing on two pages is one row, with both', r.filter((x) => /^Text/.test(x)).length === 2 && r.some((x) => /^Text · (Default, Clips|Clips, Default)/.test(x)), r);
   await p.screenshot({ path: process.env.OUT + '/1-results.png' });
 
@@ -55,6 +57,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await p.keyboard.press('Control+f');
   ok('Ctrl+F opens this search, not the browser’s', await p.evaluate(() => !search.box.hidden && document.activeElement === search.input));
   await p.keyboard.press('Escape');
+  // While new things are made searchable: a ring around the button, then none.
+  await call('POST', '/api/texts', { text: 'SLOW: an owl at night', x: 0, y: 600 });
+  await p.waitForFunction(() => $('#search-btn').classList.contains('indexing'), null, { timeout: 4000 });
+  const shown = await p.evaluate(() => [getComputedStyle($('.search-ring')).opacity, $('#search-btn').title]);
+  ok('a ring while it gets ready', /Getting the board ready to search: 0 of 1/.test(shown[1]), shown);
+  await p.screenshot({ path: process.env.OUT + '/3-ring.png', clip: { x: 1100, y: 0, width: 200, height: 80 } });
+  await p.waitForFunction(() => !$('#search-btn').classList.contains('indexing'), null, { timeout: 8000 });
+  ok('gone when it’s done', await p.evaluate(() => $('#search-btn').title) === 'Search (⌘F)');
   ok('no errors', !errs.length, errs);
   await br.close();
 })().catch((e) => { console.log('CRASH', e.stack); process.exit(1); });

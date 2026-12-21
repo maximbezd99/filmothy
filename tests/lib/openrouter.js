@@ -51,6 +51,8 @@ exports.start = async ({ models = [], elsewhere, log } = {}) => {
     const r = raw ? JSON.parse(raw) : {};
     if (at === '/embeddings') {
       if (!allowed) return error(401, 'no key');
+      // (a text that says SLOW takes a while: to see what's shown meanwhile)
+      if (r.input.some((x) => typeof x === 'string' && x.includes('SLOW'))) await new Promise((ok) => setTimeout(ok, 2500));
       const data = r.input.map((x, index) => {
         if (typeof x === 'string') { embedded.push({ text: x }); return { index, embedding: vector(x) }; }
         const url = x.content[0].image_url.url, bytes = url.slice(url.indexOf(',') + 1);

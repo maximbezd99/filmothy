@@ -346,8 +346,10 @@ struct Progress {
     problem: Option<String>,
     /// Keys that couldn't be had this time (tried again when the app starts).
     failed: HashSet<String>,
-    /// Sending now: how many are still to go.
+    /// Sending now: how many are still to go…
     to_go: usize,
+    /// …and how many of this round are done.
+    sent: usize,
 }
 static PROGRESS: Mutex<Option<Progress>> = Mutex::new(None);
 
@@ -410,7 +412,7 @@ async fn work(s: &Shared) {
         return;
     }
     eprintln!("Search: making {} pictures and texts searchable", todo.len());
-    progress(|p| p.to_go = todo.len());
+    progress(|p| { p.to_go = todo.len(); p.sent = 0; });
     let mut todo = todo.into_iter().peekable();
     let mut running = tokio::task::JoinSet::new();
     let mut stop = None;
@@ -421,7 +423,7 @@ async fn work(s: &Shared) {
         }
         let Some(done) = running.join_next().await else { break };
         let Ok(done) = done else { continue };
-        progress(|p| p.to_go = p.to_go.saturating_sub(done.len()));
+        progress(|p| { p.to_go = p.to_go.saturating_sub(done.len()); p.sent += done.len(); });
         for (k, v) in done {
             match v {
                 Ok(v) => match with_store(&root, |st| st.add(&k, &v)) {
@@ -447,6 +449,7 @@ async fn work(s: &Shared) {
     }
     progress(|p| {
         p.to_go = 0;
+        p.sent = 0;
         p.problem = stop.clone().filter(|m| !m.is_empty());
     });
     match stop {
@@ -492,11 +495,18 @@ pub struct SearchOut {
     pub searchable: usize,
     /// …of these.
     pub items: usize,
-    /// Pictures and texts still being sent to the model.
+    /// Pictures and texts still being sent to the model…
     pub to_go: usize,
+    /// …and those of them sent so far.
+    pub sent: usize,
     /// What keeps items from becoming searchable, if anything (no key, no credit).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+}
+
+/// Whether pictures or texts are being made searchable now.
+pub fn indexing() -> bool {
+    progress(|p| p.to_go > 0)
 }
 
 /// Recent searches' vectors (the same words again cost nothing).
@@ -558,6 +568,6 @@ pub async fn search(s: &Shared, query: &str, limit: usize, page: Option<&str>) -
     let limit = limit.clamp(1, 200);
     let (texts, pictures): (Vec<Hit>, Vec<Hit>) = results.into_iter().partition(|h| h.kind == Kind::Text);
     let (pictures, texts) = (pictures.into_iter().take(limit).collect(), texts.into_iter().take(limit).collect());
-    let (to_go, problem) = progress(|p| (p.to_go, p.problem.clone()));
-    Ok(SearchOut { pictures, texts, searchable, items, to_go, problem })
+    let (to_go, sent, problem) = progress(|p| (p.to_go, p.sent, p.problem.clone()));
+    Ok(SearchOut { pictures, texts, searchable, items, to_go, sent, problem })
 }

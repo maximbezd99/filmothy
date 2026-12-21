@@ -7,7 +7,7 @@
   position: absolute; z-index: 30;
   top: calc(max(18px, env(safe-area-inset-top)) + 54px);
   right: max(18px, env(safe-area-inset-right));
-  width: min(440px, calc(100vw - 36px));
+  width: min(880px, calc(100vw - 36px));
   max-height: calc(100% - 160px);
   display: flex; flex-direction: column;
   background: var(--float);
@@ -37,11 +37,19 @@
 }
 .search-note .link-btn { font-size: 13px; }
 
+/* Images and videos | texts */
 .search-list {
-  overflow-y: auto; overscroll-behavior: contain;
+  display: grid; grid-template-columns: 1fr 1fr;
+  min-height: 0; flex: 1;
   border-top: 1px solid var(--hairline);
+}
+.search-list[hidden] { display: none; }
+.search-col {
+  min-width: 0; overflow-y: auto; overscroll-behavior: contain;
   padding: 4px 6px 8px;
 }
+.search-col + .search-col { border-left: 1px solid var(--hairline); }
+.search-none { padding: 6px 10px; font-size: 13px; color: var(--muted); }
 .search-head {
   padding: 10px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--muted);
@@ -61,6 +69,10 @@
 }
 .search-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .search-pic.text { display: flex; align-items: center; justify-content: center; color: var(--muted); }
+/* Texts: the words are what's shown, no picture */
+.search-row.words .search-pic { display: none; }
+.search-row.words { padding: 8px 10px; }
+.search-row.words .search-what { -webkit-line-clamp: 3; }
 .search-at {
   position: absolute; right: 4px; bottom: 4px;
   padding: 1px 5px; border-radius: 6px;
@@ -76,6 +88,14 @@
 }
 .search-where { margin-top: 2px; font-size: 12px; color: var(--muted); }
 
+/* Not room for two: one under the other, scrolling together. */
+@media (max-width: 1000px) {
+  .search-panel { width: min(440px, calc(100vw - 36px)); }
+  .search-list { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .search-col { overflow: visible; }
+  .search-col + .search-col { border-left: 0; }
+}
+
 @media (max-width: 640px) {
   .search-panel {
     top: calc(max(12px, env(safe-area-inset-top)) + 54px);
@@ -85,3 +105,15 @@
   }
   .search-field input { font-size: 16px; }   /* (smaller makes iPhones zoom in) */
 }
+
+/* How far getting the board ready to search has come: a ring around the button. */
+#search-btn { position: relative; }
+.search-ring {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  transform: rotate(-90deg); pointer-events: none;
+  opacity: 0; transition: opacity .3s;
+}
+.search-ring circle { fill: none; stroke-width: 2; }
+.search-ring .track { stroke: var(--accent); opacity: 0.18; }
+.search-ring .arc { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 0 100; transition: stroke-dasharray .6s ease; }
+#search-btn.indexing .search-ring { opacity: 1; }

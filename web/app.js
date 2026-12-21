@@ -67,6 +67,7 @@ const hooks = {
   busy: [],         // (): ids of items that updates from outside must leave alone for now
   locked: [],       // (locked): the board was locked or unlocked
   genControls: [],  // (): the generate panel's controls were redrawn (model changed, opened…)
+  synced: [],       // (reply): the server said how things are (POST /api/sync)
 };
 // Undo. app.js reports each change it makes as { label, undo, redo } (async
 // functions); undo.js replaces `record` and keeps the stack.
@@ -2389,6 +2390,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const wait = lastRev !== null && !document.hidden;
       const r = await request('POST', '/api/sync' + (wait ? '?wait=' + lastRev : ''));
       await applySync(r);
+      for (const f of hooks.synced) f(r);
       checkVersion(r.ui);
       if (!wait) await sleep(document.hidden ? 3000 : 300);
     } catch {

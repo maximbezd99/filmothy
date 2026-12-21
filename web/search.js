@@ -126,7 +126,6 @@ async function runSearch(q) {
 
 
 // Pictures and texts apart: their scores can't be compared (see search.rs).
-const TEXTS_SHOWN = 8;
 
 // The same thing shown on several pages: one row, with all of its pages.
 function once(hits) {
@@ -143,18 +142,23 @@ function once(hits) {
 
 function showResults(pictures = [], texts = []) {
   pictures = once(pictures);
-  texts = once(texts).slice(0, TEXTS_SHOWN);
+  texts = once(texts);
   search.results = [...pictures, ...texts];
   search.at = 0;
   search.list.replaceChildren();
   search.list.hidden = !search.results.length;
-  const section = (title, list, from) => {
-    if (!list.length) return;
-    search.list.append(el('div', 'search-head', title));
-    list.forEach((r, k) => search.list.append(resultRow(r, from + k)));
+  // Two columns side by side (one under the other on a narrow screen), each scrolling on its own.
+  const column = (title, list, from) => {
+    const col = el('div', 'search-col');
+    col.append(el('div', 'search-head', title));
+    if (!list.length) col.append(el('div', 'search-none', 'Nothing found'));
+    list.forEach((r, k) => col.append(resultRow(r, from + k)));
+    search.list.append(col);
   };
-  section('Images and videos', pictures, 0);
-  section('Texts', texts, pictures.length);
+  if (search.results.length) {
+    column('Images and videos', pictures, 0);
+    column('Texts', texts, pictures.length);
+  }
   if (search.results.length) pickResult(0);
 }
 
@@ -174,6 +178,7 @@ function resultRow(r, i) {
     pic.classList.add('text');
     pic.innerHTML = icon('type', 18);
   }
+  if (it.kind === 'text') row.classList.add('words');
   if (r.at != null) pic.append(el('span', 'search-at', clockTenths(r.at)));
   const words = el('div', 'search-words');
   const what = it.kind === 'text' ? (it.text || '').trim() : it.caption || it.file.split('/').pop().replace(/\.[^.]+$/, '');
@@ -216,6 +221,50 @@ async function goToResult(i) {
     box._seekTo?.(r.at);
   });
 }
+
+// ---------- getting the board ready to search ----------
+// A ring around the search button fills while pictures and texts are being
+// made searchable (asked about once a second, only while that goes on).
+
+const ring = (() => {
+  const btn = $('#search-btn');
+  btn.insertAdjacentHTML('beforeend', '<svg class="search-ring" viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="16.5"/><circle class="arc" cx="18" cy="18" r="16.5" pathLength="100"/></svg>');
+  return { btn, arc: btn.querySelector('.search-ring .arc'), timer: 0 };
+})();
+
+function showIndexing(d) {
+  const on = d.to_go > 0;
+  ring.btn.classList.toggle('indexing', on);
+  const done = on ? d.sent / (d.sent + d.to_go) : 1;
+  ring.arc.style.strokeDasharray = `${Math.max(2, done * 100)} 100`;
+  ring.btn.title = on ? `Getting the board ready to search: ${d.sent} of ${d.sent + d.to_go} pictures and texts (⌘F)` : 'Search (⌘F)';
+  return on;
+}
+
+// (`grace`: after a change, how long to look for it to start: the board says it
+// changed a moment before what's new is counted)
+async function followIndexing(grace = 0) {
+  if (ring.timer) return;
+  ring.timer = 1;
+  const until = Date.now() + grace;
+  try {
+    for (;;) {
+      const d = await api('GET', '/api/search');
+      if (!showIndexing(d) && Date.now() >= until) break;
+      if (!search.box.hidden && !search.input.value.trim()) showProgress(d);
+      await sleep(1000);
+    }
+  } catch {}
+  ring.timer = 0;
+}
+
+let seenRev = null;
+hooks.synced.push((r) => {
+  if (!board) return;
+  const changed = seenRev !== null && r.rev !== seenRev;
+  seenRev = r.rev;
+  if (r.indexing || changed) followIndexing(changed ? 2000 : 0);
+});
 
 // Another board: start afresh.
 hooks.boardShown.push(() => {

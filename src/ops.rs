@@ -218,6 +218,9 @@ pub struct SyncOut {
     pub path: Option<String>,
     /// Version of the web UI; when it changes, open pages reload themselves.
     pub ui: &'static str,
+    /// The board is being made searchable (see `/api/search` for how far it got).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub indexing: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -591,7 +594,7 @@ pub async fn sync(s: &AppState) -> Value {
         }
         None => None,
     };
-    serde_json::to_value(SyncOut { rev: board::rev(), open: path.is_some(), path, ui: crate::UI_VERSION.as_str() }).unwrap()
+    serde_json::to_value(SyncOut { rev: board::rev(), open: path.is_some(), path, ui: crate::UI_VERSION.as_str(), indexing: crate::search::indexing() }).unwrap()
 }
 
 // ---------- items ----------
