@@ -6,12 +6,13 @@ const t = setup({ name: 'frames' });
 const looked = t.looked;
 
 // shots.mp4: H.264 High with B-frames, 3 s: black (0.5 s), a moving test card, colour bars from 2 s.
+// (After a cut the sharpest of the next few frames is taken: here the card at 0.75 s.)
 let shots;
 test('an H.264 video: its keyframes, and the first that isn’t black as its poster', async () => {
   const added = await t.upload(file('shots.mp4'), 'name=shots.mp4&x=0&y=0&caption=Shots');
   assert.deepEqual([added.kind, added.iw, added.ih], ['video', 320, 180]);
   shots = await looked(added.id);
-  assert.deepEqual(shots.frames.map((f) => f.t), [0, 0.5, 2]);
+  assert.deepEqual(shots.frames.map((f) => f.t), [0, 0.75, 2]);
   assert.equal(shots.poster, shots.frames[1].file);
   for (const f of shots.frames) {
     const r = await t.call('GET', '/files/' + f.file);
@@ -49,10 +50,10 @@ test('a still a browser sends doesn’t replace the server’s', async () => {
 
 test('MCP: get_item says when the picture changes, view_images shows those stills', async () => {
   const it = await t.mcp('get_item', { id: shots.id });
-  assert.deepEqual(it.keyframes, [0, 0.5, 2]);
+  assert.deepEqual(it.keyframes, [0, 0.75, 2]);
   const seen = (await t.tool('view_images', { ids: [shots.id] })).content;
   assert.match(seen[0].text, /^Video .* 3\.0s, caption: "Shots": its 3 keyframes$/);
-  assert.deepEqual(seen.filter((c) => c.type === 'text').slice(1).map((c) => c.text), ['0.00', '0.50', '2.00'].map((s) => `${shots.id} at ${s}s`));
+  assert.deepEqual(seen.filter((c) => c.type === 'text').slice(1).map((c) => c.text), ['0.00', '0.75', '2.00'].map((s) => `${shots.id} at ${s}s`));
   assert.equal(seen.filter((c) => c.type === 'image').length, 3);
   const two = (await t.tool('view_images', { ids: [shots.id], limit: 2 })).content;
   assert.match(two[0].text, /2 of its 3 keyframes/);

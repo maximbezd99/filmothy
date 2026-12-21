@@ -43,30 +43,39 @@ pub struct Keyframe {
 
 // ---------- the choice ----------
 
+// Tuned on a real board's 251 videos (36 min) to keep as much of what they
+// show as before with a quarter fewer frames: a judge model (CLIP) checked how
+// close every 3rd frame is to its nearest keyframe.
+
+/// What these settings choose: boards with keyframes from older ones take them again.
+pub const VERSION: u32 = 2;
 /// Shots shorter than this aren't cut again (flashes, dissolves).
 const MIN_SHOT: f64 = 0.25;
 /// A cut is a difference this many times the ones around it…
-const CUT_RATIO: f32 = 3.0;
+const CUT_RATIO: f32 = 5.436092;
 /// …and at least this big.
-const CUT_MIN: f32 = 0.08;
+const CUT_MIN: f32 = 0.118826;
 /// Frames on each side of a frame whose differences it's compared with.
-const CUT_WINDOW: usize = 4;
-/// How different from the last frame kept a frame must be to be kept.
-const NOVELTY: f32 = 0.10;
+const CUT_WINDOW: usize = 5;
+/// How different from every frame kept in its shot a frame must be to be kept.
+const NOVELTY: f32 = 0.193591;
 /// Kept frames are at least this far apart (seconds): at most ~6 a second.
 const MIN_GAP: f64 = 0.15;
 /// Something that changes slowly still gets a frame this often (seconds)…
-const MAX_GAP: f64 = 3.0;
+const MAX_GAP: f64 = 1.839359;
 /// …if it changed at least this much.
-const MAX_GAP_CHANGE: f32 = 0.03;
+const MAX_GAP_CHANGE: f32 = 0.005;
 /// Fingerprints this close (bits of 64) are the same picture.
-const SAME_PICTURE: u32 = 5;
+const SAME_PICTURE: u32 = 11;
 /// At most this many frames per second of video, on average…
-const PER_SECOND: f64 = 2.0;
+const PER_SECOND: f64 = 3.540542;
 /// …and this many in all.
 const MAX_FRAMES: usize = 120;
 /// How many frames after a chosen one may be taken instead, if sharper.
-const SHARPEST_OF: usize = 3;
+const SHARPEST_OF: usize = 7;
+/// Frames with less contrast than this (blank, a fade) are never chosen,
+/// unless a shot has nothing else.
+const BLANK: f32 = 4.474645;
 
 const TW: usize = 64;
 const TH: usize = 36;
@@ -110,8 +119,14 @@ fn choose(f: &[Feat]) -> Vec<usize> {
         }
     }
     let shots: Vec<(usize, usize)> = starts.iter().enumerate().map(|(k, &s)| (s, starts.get(k + 1).copied().unwrap_or(n))).collect();
-    // (the earliest of equally sharp ones)
-    let sharpest = |from: usize, end: usize| (from..(from + SHARPEST_OF).min(end)).min_by(|&a, &b| f[b].sharp.total_cmp(&f[a].sharp)).unwrap_or(from);
+    let blank = |i: usize| f[i].spread < BLANK;
+    // The sharpest of a few frames from `from` that isn't blank (the earliest
+    // of equally sharp ones); `from` if all are.
+    let sharpest = |from: usize, end: usize| {
+        (from..(from + SHARPEST_OF).min(end)).filter(|&i| !blank(i))
+            .fold(None, |best: Option<usize>, i| match best { Some(b) if f[b].sharp >= f[i].sharp => Some(b), _ => Some(i) })
+            .unwrap_or(from)
+    };
 
     let length = f[n - 1].t - f[0].t;
     let cap = ((length * PER_SECOND).ceil() as usize).clamp(1, MAX_FRAMES);
@@ -121,16 +136,23 @@ fn choose(f: &[Feat]) -> Vec<usize> {
         keep.clear();
         for &(s, e) in &shots {
             let mut last = sharpest(s, e);
+            let shot_start = keep.len();
             keep.push(last);
-            for i in last + 1..e {
+            let mut i = last + 1;
+            while i < e {
                 let gap = f[i].t - f[last].t;
-                if gap < MIN_GAP {
+                if gap < MIN_GAP || blank(i) {
+                    i += 1;
                     continue;
                 }
-                let d = diff(&f[i], &f[last]);
+                // (how new it is: its difference from the closest kept in this shot)
+                let d = keep[shot_start..].iter().map(|&k| diff(&f[i], &f[k])).fold(f32::INFINITY, f32::min);
                 if d >= bar || (gap >= MAX_GAP && d >= MAX_GAP_CHANGE) {
                     last = sharpest(i, e);
                     keep.push(last);
+                    i = last + 1;
+                } else {
+                    i += 1;
                 }
             }
         }
@@ -353,6 +375,10 @@ pub fn take(video: &Path, dir: &Path) -> Result<(Vec<(f64, PathBuf)>, usize), St
 
     // Second pass: only the frames kept, as pictures.
     let wanted: std::collections::HashMap<u32, f64> = keep.iter().map(|&i| (feats[i].sample, feats[i].t - t0)).collect();
+    // (into a new folder that then takes the place of the old one, so the
+    // stills shown until now stay until the new ones are there)
+    let done = dir;
+    let dir = &done.with_file_name(format!("{}.new", done.file_name().unwrap_or_default().to_string_lossy()));
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut src = open(video)?;
@@ -372,14 +398,19 @@ pub fn take(video: &Path, dir: &Path) -> Result<(Vec<(f64, PathBuf)>, usize), St
         failed.is_none() && out.len() < wanted.len()
     });
     if let Some(e) = failed {
+        let _ = fs::remove_dir_all(dir);
         return Err(e);
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     let poster_t = feats[keep[poster]].t - t0;
     let poster = out.iter().position(|(t, _)| (t - poster_t).abs() < 1e-6).unwrap_or(0);
     if out.is_empty() {
+        let _ = fs::remove_dir_all(dir);
         return Err("no frame could be decoded".into());
     }
+    let _ = fs::remove_dir_all(done);
+    fs::rename(dir, done).map_err(|e| e.to_string())?;
+    let out = out.into_iter().map(|(t, p)| (t, done.join(p.file_name().unwrap()))).collect();
     Ok((out, poster))
 }
 

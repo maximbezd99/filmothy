@@ -431,6 +431,10 @@ pub struct Index {
     /// The board's pages, in order. Never empty.
     #[serde(default)]
     pub pages: Vec<Page>,
+    /// Which way of choosing keyframes its videos' keyframes come from
+    /// (`frames::VERSION`): older ones are taken again.
+    #[serde(default)]
+    pub frames_version: u32,
 }
 
 fn one() -> u32 {
@@ -512,7 +516,7 @@ impl Board {
         let index_path = root.join(INDEX_FILE);
         let is_new = !index_path.exists();
         let index = if is_new {
-            Index { version: 1, items: vec![], tags: vec![], zones: vec![], generations: vec![], pages: vec![] }
+            Index { version: 1, items: vec![], tags: vec![], zones: vec![], generations: vec![], pages: vec![], frames_version: crate::frames::VERSION }
         } else {
             serde_json::from_str(&fs::read_to_string(&index_path)?).map_err(|e| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{INDEX_FILE} is not valid: {e}"))
@@ -522,10 +526,26 @@ impl Board {
         let paged = board.fix_pages();
         let changed = board.rescan()?;
         let filled = board.fill_image_sizes();
-        if (is_new && !changed) || filled || paged {
+        let redo = board.redo_old_frames();
+        if (is_new && !changed) || filled || paged || redo {
             board.save()?;
         }
         Ok(board)
+    }
+
+    /// Keyframes chosen in an older way are taken again (in the background;
+    /// the posters stay until then). Videos that couldn't be read stay so.
+    fn redo_old_frames(&mut self) -> bool {
+        if self.index.frames_version >= crate::frames::VERSION {
+            return false;
+        }
+        for item in &mut self.index.items {
+            if item.frames.as_ref().is_some_and(|f| !f.is_empty()) {
+                item.frames = None;
+            }
+        }
+        self.index.frames_version = crate::frames::VERSION;
+        true
     }
 
     /// Make sure there's at least one page and every item is on a page that exists.
