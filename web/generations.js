@@ -63,18 +63,20 @@ async function copyText(text) {
 
 // ---------- moving the view to an item ----------
 
-function focusItem(id) {
+// `covered`: px on the right that a panel covers; the item goes in the middle of the rest.
+function focusItem(id, covered = 0) {
   if (!items.has(id)) return false;
   select(id);
   // (drawn now, if it wasn't: its real height is known)
   const { x0, y0, x1 } = boxes.get(id), b = { x0, y0, x1, y1: y0 + Math.max(nodes.get(id).offsetHeight, 1) };
-  const W = viewport.clientWidth, H = viewport.clientHeight;
+  const W = viewport.clientWidth - covered, H = viewport.clientHeight;
   // Show the whole image with room around it, never closer than 100%.
   const fitS = Math.min((W * 0.6) / (b.x1 - b.x0 || 1), (H * 0.6) / (b.y1 - b.y0 || 1));
   let s = Math.min(fitS, ZOOM_DEFAULT);
   // If the current zoom already shows it comfortably, keep it.
   if (view.s <= fitS && view.s >= s * 0.6) s = view.s;
-  animateTo(viewFor(clamp(s, ZOOM_MIN, ZOOM_MAX), b));
+  const to = viewFor(clamp(s, ZOOM_MIN, ZOOM_MAX), b);
+  animateTo({ ...to, x: to.x - covered / 2 });
   return true;
 }
 

@@ -294,6 +294,7 @@ function equipVideo(node, box, v, { play, time, bar, fill, tip }) {
   v.onloadedmetadata = () => { if (v.duration && isFinite(v.duration)) time.textContent = clockTime(v.duration); showTime(); };
   v.onloadeddata = seek;
   box._showTime = showTime;
+  box._seekTo = seekTo;   // (search: the moment that matched)
   v.onerror = () => box.classList.add('broken');
   showState();
   ctl.append(toggle, now, end, full);

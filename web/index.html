@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/pages.css">
 <link rel="stylesheet" href="/video.css">
 <link rel="stylesheet" href="/zones.css">
+<link rel="stylesheet" href="/search.css">
 <link rel="icon" href="data:,">
 </head>
 <body>
@@ -54,8 +55,19 @@
   </div>
 
   <div class="float corner">
+    <button class="icon-btn" id="search-btn" title="Search (⌘F)" data-icon="search"></button>
     <button class="icon-btn" id="gens-btn" title="Generated images and videos" data-icon="history"></button>
     <button class="icon-btn info-btn" title="Connect an AI assistant or script" data-icon="info"></button>
+  </div>
+
+  <div class="search-panel" id="search" hidden>
+    <label class="search-field">
+      <span data-icon="search" data-size="18"></span>
+      <input id="search-input" placeholder="Search images, videos and texts" autocomplete="off" spellcheck="false" enterkeyhint="search">
+      <button type="button" class="icon-btn sm" id="search-close" title="Close (Esc)" data-icon="x" data-size="16"></button>
+    </label>
+    <div class="search-note" id="search-note" hidden></div>
+    <div class="search-list" id="search-list" hidden></div>
   </div>
 
   <div class="float dock" id="dock">
@@ -126,5 +138,6 @@
 <script src="/render.js"></script>
 <script src="/scene.js"></script>
 <script src="/connect.js"></script>
+<script src="/search.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 // Stands in for OpenRouter, so that tests cost nothing: model lists, images, videos that
-// progress and then arrive, fail or are refused, checking a key, and signing in.
+// progress and then arrive, fail or are refused, checking a key, signing in, and embeddings.
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const FILES = path.join(__dirname, '../files/');
 
@@ -11,6 +11,8 @@ const PLAIN_MODEL = { id: 'google/gemini-3.1-flash-image', name: 'Google: Nano',
 /// server's address, which answers then point to. `log`: a file to note each request for a picture or video in.
 exports.start = async ({ models = [], elsewhere, log } = {}) => {
   const jobs = new Map(), codes = new Map(), asked = [], signIns = [];
+  // Embeddings: what a picture shows, by its bytes (base64) -> words; everything sent to be embedded.
+  const pictures = new Map(), embedded = [];
   const note = (r) => { asked.push(r); if (log) fs.appendFileSync(log, JSON.stringify(r) + '\n'); };
   if (log) fs.writeFileSync(log, '');
   const server = http.createServer(async (req, res) => {
@@ -47,6 +49,16 @@ exports.start = async ({ models = [], elsewhere, log } = {}) => {
     }
 
     const r = raw ? JSON.parse(raw) : {};
+    if (at === '/embeddings') {
+      if (!allowed) return error(401, 'no key');
+      const data = r.input.map((x, index) => {
+        if (typeof x === 'string') { embedded.push({ text: x }); return { index, embedding: vector(x) }; }
+        const url = x.content[0].image_url.url, bytes = url.slice(url.indexOf(',') + 1);
+        embedded.push({ picture: url.slice(0, 30) });
+        return { index, embedding: pictures.has(bytes) ? vector(pictures.get(bytes)) : vector('', bytes) };
+      });
+      return out({ data, usage: { cost: 0.0001 * data.length } });
+    }
     if (at === '/auth/keys') {
       const c = codes.get(r.code); codes.delete(r.code);
       const proof = crypto.createHash('sha256').update(String(r.code_verifier)).digest('base64url');
@@ -67,7 +79,20 @@ exports.start = async ({ models = [], elsewhere, log } = {}) => {
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + server.address().port;
-  return { base, asked, signIns, close: () => { server.closeAllConnections?.(); server.close(); } };
+  return { base, asked, signIns, pictures, embedded, close: () => { server.closeAllConnections?.(); server.close(); } };
 };
+/// A stand-in for an embedding: a vector of 3,072 numbers that has a share for every word
+/// (so things that share words are close), or, for `noise`, numbers that come from it.
+function vector(words, noise) {
+  const v = new Array(3072).fill(0);
+  if (noise) {
+    const h = crypto.createHash('sha256').update(noise).digest();
+    for (let i = 0; i < 768; i++) v[i] = h[i % 32] / 255 - 0.5 + Math.sin(i * h[(i * 7) % 32]) * 0.1;
+  }
+  for (const w of words.toLowerCase().match(/[a-z]{3,}/g) || []) v[crypto.createHash('md5').update(w).digest().readUInt16BE(0) % 768] += 1;
+  if (!v.some((x) => x)) v[0] = 1;
+  return v;
+}
+
 exports.KEY = KEY;
 exports.SIGNED_IN_KEY = SIGNED_IN_KEY;

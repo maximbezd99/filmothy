@@ -7,7 +7,7 @@ const OUT = path.join(__dirname, 'out');
 const LARGE = { large: true }, ELEMENTS = { env: { ELEMENTS: '1' } };
 const SUITES = {
   'generate-video': ELEMENTS, 'two-pages': ELEMENTS, references: ELEMENTS, 'board-pages': ELEMENTS, 'sign-in': ELEMENTS,
-  timeline: ELEMENTS, fullscreen: ELEMENTS, 'drawn-nearby': ELEMENTS, players: ELEMENTS, zones: ELEMENTS,
+  timeline: ELEMENTS, fullscreen: ELEMENTS, 'drawn-nearby': ELEMENTS, players: ELEMENTS, zones: ELEMENTS, search: ELEMENTS,
   'webgpu-mouse': { ...LARGE, file: 'webgpu', arg: 'mouse' }, 'webgpu-look': { ...LARGE, file: 'webgpu', arg: 'look' },
   'webgpu-touch': { ...LARGE, file: 'webgpu', arg: 'touch' }, 'webgpu-zones': { ...LARGE, file: 'webgpu', arg: 'zones' },
   'webgpu-http': { file: 'webgpu', arg: 'http' },

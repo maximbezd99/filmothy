@@ -29,7 +29,8 @@ x/y is its top-left corner. Images default to 300px wide (their height follows t
 reported as `height`), videos to 400px; text items default to 320px wide with a 28px font. Leave x/y out to place a \
 new item to the right of existing content. Higher z is drawn on top.\n\
 Use get_board for an overview (pages, tags), get_page to read a page's layout and texts, and \
-view_images to actually look at the pictures (for a video: a still from it).\n\
+view_images to actually look at the pictures (for a video: a still from it). To find something by what it shows \
+or says, use search: it's much quicker than looking through pages.\n\
 Items whose priority is `disabled` are kept on the board but should be ignored. Items can also carry tags \
 (user-defined labels with a colour), listed on the board and on each item.\n\
 A zone is a rectangle on a page that gives its tag to every item in it (an item is in it when its middle is). \
@@ -145,6 +146,17 @@ fn tools() -> Value {
                 "tag": { "type": "string", "description": "Without ids: only with this tag (their own, or from a zone they're in)." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Max images to return (default 6). Also the most keyframes shown of a video." }
             } },
+            "annotations": read_only,
+        },
+        {
+            "name": "search",
+            "title": "Search the board",
+            "description": "Find items on the open board by what they show or say, described in words: an image by what's in it, a video by any moment in it (with the time of the moment that matches), a text by what it's about. Works on descriptions, not only exact words (\"a rider falling into wheat at sunset\"). Returns two lists, each best first: `pictures` (images and videos) and `texts`, with item ids, their page and a score (pictures: about 0.2 unrelated to 0.5 very close; texts score higher, so don't compare the two). Look at the top pictures with view_images to be sure: the first isn't always the right one.",
+            "inputSchema": { "type": "object", "properties": {
+                "query": { "type": "string", "description": "What to look for." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "How many of each, pictures and texts (default 10)." },
+                "page": { "type": "string", "description": "Only items on this page (name or id)." }
+            }, "required": ["query"] },
             "annotations": read_only,
         },
         {
@@ -823,6 +835,7 @@ async fn call_tool(s: &Shared, name: &str, args: &Value) -> Result<Value, ApiErr
             text_result(&json!({ "deleted": true, "removed_items": n }))
         }
         "view_images" => view_images(s, args).await?,
+        "search" => search(s, args).await?,
         "add_text" => item_result(s, &ops::add_text(s, str_arg(args, "text")?, place(args)).await?).await,
         "generate_image" => {
             let item = crate::generate::generate(
@@ -996,6 +1009,37 @@ async fn call_tool(s: &Shared, name: &str, args: &Value) -> Result<Value, ApiErr
         }
         _ => return Err(ops::bad(format!("unknown tool `{name}`"))),
     })
+}
+
+async fn search(s: &Shared, args: &Value) -> Result<Value, ApiError> {
+    let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 50) as usize;
+    let found = crate::search::search(s, str_arg(args, "query")?, limit, args["page"].as_str()).await?;
+    let app = s.app.lock().await;
+    let b = app.board.as_ref().ok_or_else(|| ApiError(StatusCode::CONFLICT, "no board is open".into()))?;
+    let list = |hits: &[crate::search::Hit]| -> Vec<Value> {
+        hits.iter().map(|h| {
+            let mut o = json!({ "id": h.id, "kind": h.kind, "page": page_name(&b.index.pages, &h.page), "score": h.score });
+            if let Some(at) = h.at {
+                o["at"] = json!(at);
+            }
+            if let Some(it) = b.index.items.iter().find(|i| i.id == h.id) {
+                let said = if it.kind == Kind::Text { b.read_text(it) } else { it.caption.clone() };
+                let (said, _) = cut(said.trim(), 80);
+                if !said.is_empty() {
+                    o[if it.kind == Kind::Text { "text" } else { "caption" }] = json!(said);
+                }
+            }
+            o
+        }).collect()
+    };
+    let mut out = json!({ "pictures": list(&found.pictures), "texts": list(&found.texts) });
+    if found.searchable < found.items {
+        out["note"] = json!(match &found.problem {
+            Some(p) => format!("only {} of {} items can be searched: {p}", found.searchable, found.items),
+            None => format!("{} of {} items can be searched so far (the rest are still being made searchable)", found.searchable, found.items),
+        });
+    }
+    Ok(text_result(&out))
 }
 
 async fn view_images(s: &Shared, args: &Value) -> Result<Value, ApiError> {

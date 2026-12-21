@@ -1,0 +1,226 @@
+'use strict';
+// Search: find things on the board by what they show or say, in words. Images
+// by what's in them, videos by any moment in them, texts by what they're about
+// (the server keeps a vector of each, see search.rs). Opened with the search
+// button, ⌘F, ⌘K or `/`; a result shows that item (on its page), and for a video
+// the moment that matched.
+
+const search = {
+  box: $('#search'),
+  input: $('#search-input'),
+  list: $('#search-list'),
+  note: $('#search-note'),
+  results: [],
+  at: 0,          // the result picked with the arrow keys
+  asked: '',      // the words the results are for
+  timer: 0,
+  seq: 0,         // (answers to older searches are dropped)
+};
+
+function openSearch() {
+  if (!board) return;
+  search.box.hidden = false;
+  $('#search-btn').classList.add('on');
+  search.input.focus();
+  search.input.select();
+  if (!search.input.value.trim()) searchStatus();
+}
+
+function closeSearch() {
+  search.box.hidden = true;
+  $('#search-btn').classList.remove('on');
+  if (document.activeElement === search.input) search.input.blur();
+}
+
+$('#search-btn').onclick = () => (search.box.hidden ? openSearch() : closeSearch());
+$('#search-close').onclick = closeSearch;
+
+// ⌘F / Ctrl+F and ⌘K / Ctrl+K: this search, not the browser's (also from the
+// search field, or while writing on the board); `/` when not typing.
+document.addEventListener('keydown', (e) => {
+  if (!board || $('#board').hidden || !$('#modal-root').hidden) return;
+  const key = e.key.toLowerCase(), mod = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
+  if ((mod && (key === 'f' || key === 'k')) || (e.key === '/' && !isTyping(e) && !editing)) {
+    e.preventDefault();
+    e.stopPropagation();
+    openSearch();
+  }
+}, true);
+
+search.input.addEventListener('input', () => {
+  clearTimeout(search.timer);
+  const q = search.input.value.trim();
+  if (!q) { search.asked = ''; showResults([]); return searchStatus(); }
+  search.timer = setTimeout(() => runSearch(q), 300);
+});
+
+search.input.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.preventDefault(); return closeSearch(); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!search.results.length) return;
+    pickResult(clamp(search.at + (e.key === 'ArrowDown' ? 1 : -1), 0, search.results.length - 1), true);
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    const q = search.input.value.trim();
+    // (words not searched for yet: search now, then show the first)
+    if (q && q !== search.asked) { clearTimeout(search.timer); runSearch(q).then(() => search.results.length && goToResult(0)); }
+    else if (search.results.length) goToResult(search.at);
+  }
+});
+
+// How much of the board can be searched, and what's in the way (no key…).
+function showProgress(d) {
+  search.note.replaceChildren();
+  search.note.hidden = false;
+  if (d.problem) {
+    search.note.append(el('span', '', d.searchable ? `Only ${d.searchable} of ${d.items} items can be found: ${d.problem}.` : `Search needs ${d.problem.replace(/ first$/, '')}.`));
+    if (/key/i.test(d.problem)) {
+      const add = el('button', 'link-btn', 'Add key');
+      add.type = 'button';
+      add.onclick = () => { closeSearch(); keyModal(() => openSearch()); };
+      search.note.append(' ', add);
+    }
+  } else if (d.searchable < d.items && d.to_go) {
+    search.note.textContent = `Getting the board ready to search: ${d.searchable} of ${d.items} items so far.`;
+  } else if (!search.asked) {
+    search.note.textContent = 'Find images, videos and texts by what they show or say: “a rider falling in the snow”, “red and gold”, “the ballroom”.';
+  } else {
+    search.note.hidden = true;
+  }
+}
+
+async function searchStatus() {
+  try {
+    const d = await api('GET', '/api/search');
+    if (!search.input.value.trim()) showProgress(d);
+    // (while it's getting ready, say how far it got)
+    if (d.to_go && !search.box.hidden) setTimeout(() => !search.box.hidden && !search.input.value.trim() && searchStatus(), 3000);
+  } catch (err) {
+    search.note.hidden = false;
+    search.note.textContent = err.message;
+  }
+}
+
+async function runSearch(q) {
+  const n = ++search.seq;
+  search.box.classList.add('busy');
+  try {
+    const d = await api('GET', '/api/search?' + new URLSearchParams({ q, limit: 30 }));
+    if (n !== search.seq) return;
+    search.asked = q;
+    showProgress(d);
+    showResults(d.pictures, d.texts);
+    if (!search.results.length && !d.problem) {
+      search.note.hidden = false;
+      search.note.textContent = d.searchable ? 'Nothing found.' : 'Nothing can be found yet: the board is still getting ready to search.';
+    }
+  } catch (err) {
+    if (n !== search.seq) return;
+    search.note.hidden = false;
+    search.note.textContent = err.message;
+  } finally {
+    if (n === search.seq) search.box.classList.remove('busy');
+  }
+}
+
+
+// Pictures and texts apart: their scores can't be compared (see search.rs).
+const TEXTS_SHOWN = 8;
+
+// The same thing shown on several pages: one row, with all of its pages.
+function once(hits) {
+  const byFile = new Map();
+  for (const r of hits) {
+    const it = all.get(r.id);
+    if (!it) continue;
+    const first = byFile.get(it.file);
+    if (first) { if (!first.pages.includes(it.page)) first.pages.push(it.page); }
+    else byFile.set(it.file, { ...r, pages: [it.page] });
+  }
+  return [...byFile.values()];
+}
+
+function showResults(pictures = [], texts = []) {
+  pictures = once(pictures);
+  texts = once(texts).slice(0, TEXTS_SHOWN);
+  search.results = [...pictures, ...texts];
+  search.at = 0;
+  search.list.replaceChildren();
+  search.list.hidden = !search.results.length;
+  const section = (title, list, from) => {
+    if (!list.length) return;
+    search.list.append(el('div', 'search-head', title));
+    list.forEach((r, k) => search.list.append(resultRow(r, from + k)));
+  };
+  section('Images and videos', pictures, 0);
+  section('Texts', texts, pictures.length);
+  if (search.results.length) pickResult(0);
+}
+
+function resultRow(r, i) {
+  const it = all.get(r.id);
+  const row = el('button', 'search-row');
+  row.type = 'button';
+  const pic = el('div', 'search-pic');
+  const file = r.still || (it.kind === 'image' ? it.file : it.poster);
+  if (it.kind !== 'text' && file) {
+    const img = el('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.src = fileUrl(file) + '?w=480';
+    pic.append(img);
+  } else {
+    pic.classList.add('text');
+    pic.innerHTML = icon('type', 18);
+  }
+  if (r.at != null) pic.append(el('span', 'search-at', clockTenths(r.at)));
+  const words = el('div', 'search-words');
+  const what = it.kind === 'text' ? (it.text || '').trim() : it.caption || it.file.split('/').pop().replace(/\.[^.]+$/, '');
+  words.append(el('div', 'search-what', what));
+  const where = [it.kind === 'video' ? (r.at != null ? `Video, at ${clockTenths(r.at)}` : 'Video') : it.kind === 'image' ? 'Image' : 'Text'];
+  if (board.pages.length > 1) where.push(r.pages.map(pageName).join(', '));
+  words.append(el('div', 'search-where', where.join(' · ')));
+  row.append(pic, words);
+  row.dataset.at = i;
+  row.onpointerenter = () => pickResult(i);
+  row.onclick = () => goToResult(i);
+  return row;
+}
+
+function pickResult(i, scroll) {
+  search.at = i;
+  for (const row of search.list.querySelectorAll('.search-row')) row.classList.toggle('picked', +row.dataset.at === i);
+  if (scroll) search.list.querySelector(`.search-row[data-at="${i}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
+// Show a result on the board: its page, the item, and for a video the moment.
+async function goToResult(i) {
+  pickResult(i);
+  let r = search.results[i];
+  let it = r && all.get(r.id);
+  if (!it) return;
+  // (shown on this page too: that one, no need to leave it)
+  const here = [...all.values()].find((o) => o.file === it.file && o.page === currentPage);
+  if (here) { it = here; r = { ...r, id: here.id }; }
+  else await showPage(it.page);
+  // (once the page is laid out)
+  requestAnimationFrame(() => {
+    // (in the middle of what the panel leaves free, not under it)
+    const covered = !search.box.hidden && innerWidth > 640 ? search.box.offsetWidth + 18 : 0;
+    if (!focusItem(r.id, covered)) return;
+    if (r.at == null) return;
+    const box = nodes.get(r.id)?.querySelector('.vid');
+    if (!box) return;
+    box._equip?.(true);
+    box._seekTo?.(r.at);
+  });
+}
+
+// Another board: start afresh.
+hooks.boardShown.push(() => {
+  closeSearch();
+  search.input.value = '';
+  search.asked = '';
+  showResults([]);
+});

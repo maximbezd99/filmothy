@@ -7,6 +7,7 @@ mod generate;
 mod mcp;
 mod openapi;
 mod probe;
+mod search;
 mod video;
 mod thumbs;
 mod ops;
@@ -61,6 +62,8 @@ const UI: &[(&str, &str, &str)] = &[
     ("/cards.js", JS, include_str!("../web/cards.js")),
     ("/zones.css", CSS, include_str!("../web/zones.css")),
     ("/video.css", CSS, include_str!("../web/video.css")),
+    ("/search.js", JS, include_str!("../web/search.js")),
+    ("/search.css", CSS, include_str!("../web/search.css")),
 ];
 
 /// A tag for each file that changes with its content, so a browser that has it
@@ -112,6 +115,7 @@ fn router(state: Shared) -> Router {
         .route("/api/images/url", post(api::image_from_url))
         .route("/api/items/restore", post(api::restore_item))
         .route("/api/items", get(api::list_items))
+        .route("/api/search", get(api::search))
         .route("/api/tags", post(api::create_tag))
         .route("/api/zones", post(api::create_zone))
         .route("/api/zones/{id}", axum::routing::patch(api::update_zone).delete(api::delete_zone))
@@ -185,6 +189,7 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool) -> Share
         video::resume(&state, b);
     }
     frames::start(&state);
+    search::start(&state);
     let r = router(state.clone());
     tokio::spawn(async move { axum::serve(listener, r).await.unwrap() });
 

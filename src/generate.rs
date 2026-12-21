@@ -645,6 +645,7 @@ async fn store_key(s: &AppState, key: &str, file: Option<std::path::PathBuf>) ->
         let _ = std::fs::remove_file(old.unwrap());
     }
     app.config.save();
+    crate::search::poke();
     Ok(())
 }
 

@@ -150,7 +150,8 @@ test('generate', async () => {
   await t.mcpRefused(/no generation nope/, 'check_generation', { id: 'nope' });
 });
 
-test('every tool was used here', () => assert.deepEqual(tools.map((x) => x.name).filter((n) => !t.called.has(n)), []));
+// (search has a file of its own: search.test.js)
+test('every tool was used here', () => assert.deepEqual(tools.map((x) => x.name).filter((n) => !t.called.has(n) && n !== 'search'), []));
 
 // ---------- over stdin and stdout ----------
 

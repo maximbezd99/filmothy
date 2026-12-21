@@ -186,6 +186,36 @@ pub async fn list_items(State(s): State<Shared>, Query(q): Query<ops::Pick>) -> 
     Ok(Json(json!({ "items": found.items, "left_out": found.left_out.iter().map(|l| l.1).sum::<usize>() })))
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct SearchQuery {
+    /// What to look for, in words: what a picture shows, what happens in a
+    /// video, what a text is about. Leave it out to see how much of the board
+    /// can be searched yet.
+    q: Option<String>,
+    /// How many of each, pictures and texts (default 20, at most 200).
+    limit: Option<usize>,
+    /// Only items on this page (name or id).
+    page: Option<String>,
+}
+
+/// Search the open board
+///
+/// Items closest to what's asked, best first: images by what they show,
+/// videos by their keyframes (with the moment that matches), texts by what
+/// they say. Pictures (images and videos) and texts come as two lists, each
+/// ranked on its own: their scores can't be compared. Needs an OpenRouter key: the board's pictures and texts are made
+/// searchable in the background with Gemini Embedding 2 (about $0.12 per
+/// thousand pictures, once).
+#[utoipa::path(get, path = "/api/search", tag = "items", params(SearchQuery),
+    responses(
+        (status = 200, description = "The items found", body = crate::search::SearchOut),
+        (status = 409, description = "No board is open", body = ErrorOut),
+        (status = 428, description = "No OpenRouter key yet", body = ErrorOut),
+    ))]
+pub async fn search(State(s): State<Shared>, Query(q): Query<SearchQuery>) -> ApiResult<Json<crate::search::SearchOut>> {
+    Ok(Json(crate::search::search(&s, q.q.as_deref().unwrap_or(""), q.limit.unwrap_or(20), q.page.as_deref()).await?))
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct TextBody {
     /// The text: a word, phrase or note. Saved as a .md file.

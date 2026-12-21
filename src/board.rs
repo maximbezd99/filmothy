@@ -627,6 +627,7 @@ impl Board {
         bump_rev();
         // (any change may have brought a video: added, found in the folder, generated, a board opened)
         crate::frames::kick();
+        crate::search::kick();
         Ok(())
     }
 

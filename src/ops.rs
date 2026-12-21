@@ -483,6 +483,9 @@ pub async fn open(s: &Shared, name: &str) -> OpResult {
     board::bump_rev();
     let view = board_view(s, &board);
     app.board = Some(board);
+    // (its videos' keyframes, and what's not searchable yet)
+    crate::frames::kick();
+    crate::search::poke();
     Ok(view)
 }
 
@@ -582,6 +585,7 @@ pub async fn sync(s: &AppState) -> Value {
             if rescan_due() {
                 let _ = b.rescan();
                 crate::frames::kick();
+                crate::search::kick();
             }
             Some(display_path(&b.root))
         }

@@ -9,6 +9,7 @@ base64 = "0.23.1"
 clap = { version = "4", features = ["derive", "env"] }
 dirs = "7.0.0"
 getrandom = "0.4"
+half = "2"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 imagesize = "0.15.0"
 mp4 = "0.14"
