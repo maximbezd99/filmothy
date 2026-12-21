@@ -120,13 +120,11 @@ impl Wanted<'_> {
     /// An item's pictures, or its text (with its key), if they're new.
     fn add(&mut self, it: &Item, text: impl FnOnce() -> Option<(Arc<str>, String)>) {
         let new = |k: &str| !self.st.at.contains_key(k) && !self.failed.contains(k);
-        if it.kind == Kind::Text {
-            if let Some((text, key)) = text() {
-                if new(&key) && self.seen.insert(key.clone()) {
+        if it.kind == Kind::Text
+            && let Some((text, key)) = text()
+                && new(&key) && self.seen.insert(key.clone()) {
                     self.out.push((key, Source::Text(text)));
                 }
-            }
-        }
         for (file, _) in pictures(it) {
             let key = picture_key(&mut self.buf, file);
             if new(key) && self.seen.insert(key.to_string()) {

@@ -135,16 +135,15 @@ impl Board {
         let start_x = if start_x.is_finite() { start_x + 80.0 } else { 0.0 };
         let start_y = items.iter().map(|i| i.y).fold(f64::INFINITY, f64::min);
         let start_y = if start_y.is_finite() { start_y } else { 0.0 };
-        let mut z = self.next_z();
+        let z = self.next_z();
         let page = self.index.pages.first().map(|p| p.id.clone()).unwrap_or_else(default_page_id);
         for (n, (kind, rel)) in found.into_iter().enumerate() {
             let size = (kind == Kind::Image).then(|| imagesize::size(self.root.join(&rel)).ok()).flatten();
             let at = (start_x + (n % 4) as f64 * 340.0, start_y + (n / 4) as f64 * 340.0);
             let id = self.new_id();
-            let mut item = Item::new(id, kind, rel, at, if kind == Kind::Text { 260.0 } else { 300.0 }, z, page.clone());
+            let mut item = Item::new(id, kind, rel, at, if kind == Kind::Text { 260.0 } else { 300.0 }, z + n as i64, page.clone());
             (item.iw, item.ih) = (size.as_ref().map(|s| s.width as u32), size.as_ref().map(|s| s.height as u32));
             self.push(item);
-            z += 1;
         }
     }
 

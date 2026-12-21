@@ -98,15 +98,14 @@ impl Files {
                 Some(old) if *old == s => {
                     // (some folders keep times to the second or two: a text
                     // written again just now, as long as before, looks the same)
-                    if s.recent() {
-                        if let Some(t) = self.texts.get_mut(&f) {
+                    if s.recent()
+                        && let Some(t) = self.texts.get_mut(&f) {
                             let now = fs::read(root.join(&f)).map(|b| String::from_utf8_lossy(&b).into_owned());
                             if now.as_deref().is_ok_and(|now| now != &**t) {
                                 *t = Arc::from(now.unwrap());
                                 changed.push(f);
                             }
                         }
-                    }
                 }
                 Some(old) => {
                     *old = s;

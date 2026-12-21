@@ -22,11 +22,10 @@ impl AppState {
     /// The API key and where it came from: the key file named in the config, or
     /// the environment.
     fn api_key(&self, config: &Config) -> Option<(String, &'static str)> {
-        if let Some(path) = &config.generate.openrouter_key_file {
-            if let Ok(k) = read_key_file(path) {
+        if let Some(path) = &config.generate.openrouter_key_file
+            && let Ok(k) = read_key_file(path) {
                 return Some((k, "file"));
             }
-        }
         self.settings.env_key.clone().map(|k| (k, "env"))
     }
 
@@ -99,8 +98,8 @@ impl AppState {
         };
         let old = app.config.generate.openrouter_key_file.replace(path.clone());
         // Switching to the user's own file: drop the copy the app had made.
-        if old.is_some() && old != Some(path) && old == Config::default_key_file() {
-            let _ = std::fs::remove_file(old.unwrap());
+        if let Some(old) = old.filter(|o| *o != path && Some(o) == Config::default_key_file().as_ref()) {
+            let _ = std::fs::remove_file(old);
         }
         app.config.save();
         self.search.wake();
@@ -111,11 +110,10 @@ impl AppState {
     /// user's own key file is left alone.
     pub async fn remove_key(&self) -> Value {
         let mut app = self.app.lock().await;
-        if let Some(path) = app.config.generate.openrouter_key_file.take() {
-            if Some(&path) == Config::default_key_file().as_ref() {
+        if let Some(path) = app.config.generate.openrouter_key_file.take()
+            && Some(&path) == Config::default_key_file().as_ref() {
                 let _ = std::fs::remove_file(&path);
             }
-        }
         app.config.save();
         self.settings_view(&app.config)
     }

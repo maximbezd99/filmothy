@@ -47,7 +47,7 @@ impl Store {
                 break;
             }
             let key = String::from_utf8_lossy(&bytes[p + 2..p + 2 + n]).into_owned();
-            let v = bytes[p + 2 + n..end].chunks_exact(2).map(|b| f16::from_le_bytes([b[0], b[1]]));
+            let v = bytes[p + 2 + n..end].as_chunks::<2>().0.iter().map(|b| f16::from_le_bytes(*b));
             s.put(key, v);
             p = end;
         }

@@ -35,11 +35,10 @@ impl Board {
     pub fn update_tag(&mut self, key: &str, name: Option<&str>, color: Option<TagColor>, skip: Option<bool>) -> Result<Tag> {
         let id = self.find_tag(key).ok_or_else(|| Error::not_found("no such tag"))?.id.clone();
         let name = name.and_then(tag_name);
-        if let Some(n) = &name {
-            if self.index.tags.iter().any(|t| t.id != id && t.name.eq_ignore_ascii_case(n)) {
+        if let Some(n) = &name
+            && self.index.tags.iter().any(|t| t.id != id && t.name.eq_ignore_ascii_case(n)) {
                 return Err(Error::invalid(format!("there's a tag called \"{n}\" already")));
             }
-        }
         let tag = self.index.tags.iter_mut().find(|t| t.id == id).unwrap();
         if let Some(n) = name {
             tag.name = n;

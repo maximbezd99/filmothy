@@ -22,11 +22,10 @@ impl Library {
     /// A board's summary, without opening it.
     pub fn peek(&self, dir: &Path) -> Option<Peek> {
         let stamp = Stamp::of(&fs::metadata(dir.join(crate::board::INDEX_FILE)).ok()?);
-        if let Some((s, p)) = self.peeks.lock().unwrap().get(dir) {
-            if *s == stamp {
+        if let Some((s, p)) = self.peeks.lock().unwrap().get(dir)
+            && *s == stamp {
                 return Some(p.clone());
             }
-        }
         let peek = peek::read(dir)?;
         self.peeks.lock().unwrap().insert(dir.to_path_buf(), (stamp, peek.clone()));
         Some(peek)

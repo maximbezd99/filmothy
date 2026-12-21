@@ -130,7 +130,7 @@ async fn serve_file(path: &Path, req: &HeaderMap, log: bool) -> ApiResult<Respon
     }
     // Videos are asked for in parts (Safari plays them no other way).
     let range = req.get(header::RANGE).and_then(|v| v.to_str().ok())
-        .filter(|_| req.get(header::IF_RANGE).is_none_or(|v| v == &etag_value))
+        .filter(|_| req.get(header::IF_RANGE).is_none_or(|v| v == etag_value))
         .and_then(|r| parse_range(r, meta.len()));
     if let Some(None) = range {
         let all = format!("bytes */{}", meta.len());

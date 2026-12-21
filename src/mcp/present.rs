@@ -79,11 +79,10 @@ pub fn present_item(v: &Value, tags: &[Tag], pages: &[Page], detail: Detail, sho
 
 /// Which page it's on (if `show_page`), and where else it is.
 fn places(v: &Value, pages: &[Page], show_page: bool, out: &mut Map<String, Value>) {
-    if show_page {
-        if let Some(p) = v["page"].as_str() {
+    if show_page
+        && let Some(p) = v["page"].as_str() {
             out.insert("page".into(), json!(page_name(pages, p)));
         }
-    }
     if let Some(also) = v["also_on"].as_array().filter(|a| !a.is_empty()) {
         out.insert("also_on".into(), json!(also.iter().map(|p| json!({
             "page": page_name(pages, p["page"].as_str().unwrap_or_default()), "id": p["id"],

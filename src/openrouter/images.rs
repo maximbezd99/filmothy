@@ -117,7 +117,7 @@ impl Client {
             .filter(|m| m["architecture"]["input_modalities"].as_array().is_none_or(|a| a.iter().any(|v| v == "text")))
             .filter_map(read_model)
             .collect();
-        list.sort_by(|a, b| b.created.cmp(&a.created));
+        list.sort_by_key(|m| std::cmp::Reverse(m.created));
         self.fill_prices(&mut list).await;
         Ok(list)
     }

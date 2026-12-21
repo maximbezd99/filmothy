@@ -124,14 +124,13 @@ impl Config {
         // A key stored in the config itself goes out to its own file.
         if let Some(key) = self.legacy_openrouter_key.take() {
             moved = true;
-            if g.openrouter_key_file.is_none() {
-                if let Some(path) = Self::default_key_file() {
+            if g.openrouter_key_file.is_none()
+                && let Some(path) = Self::default_key_file() {
                     match write_private(&path, &key) {
                         Ok(()) => g.openrouter_key_file = Some(path),
                         Err(e) => eprintln!("warning: could not move the OpenRouter key to {}: {e}", path.display()),
                     }
                 }
-            }
         }
         moved
     }

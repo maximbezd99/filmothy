@@ -30,11 +30,10 @@ pub struct Models {
 
 /// A list kept in `kept` while it's fresh, or else `fetch`ed (and kept).
 async fn cached<T: Clone>(kept: &Mutex<Option<(Instant, Vec<T>)>>, fetch: impl Future<Output = Result<Vec<T>>>) -> Result<Vec<T>> {
-    if let Some((at, list)) = kept.lock().unwrap().as_ref() {
-        if at.elapsed() < MODELS_TTL {
+    if let Some((at, list)) = kept.lock().unwrap().as_ref()
+        && at.elapsed() < MODELS_TTL {
             return Ok(list.clone());
         }
-    }
     let list = fetch.await?;
     *kept.lock().unwrap() = Some((Instant::now(), list.clone()));
     Ok(list)
