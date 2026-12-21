@@ -15,7 +15,7 @@
 //!   4  lib, main, run,     the crate's root; the command; starting it all;
 //!      window              the macOS app's window
 //!
-//! And no test code in src/: tests, property tests, benches and proofs are
+//! And no test code in src/: tests, property tests and proofs are
 //! all in tests/, against the library.
 
 use std::{
