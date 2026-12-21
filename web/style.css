@@ -681,8 +681,3 @@ body.locked #empty-hint .keys { display: none; }
 /* Touch screens: no soft shadow under each picture: redrawing dozens of blurred
    shadows is a big part of what makes a phone stutter while the board moves. */
 @media (pointer: coarse) { .item.image img { box-shadow: none; } }
-
-/* ---------- the macOS app: no title bar; the bars sit below its three buttons ---------- */
-
-.mac-app .topbar, .mac-app .corner { top: 36px; }
-.mac-app .search-panel { top: 90px; }
