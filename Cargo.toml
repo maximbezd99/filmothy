@@ -49,6 +49,17 @@ path = "evals/architecture.rs"
 name = "timeline"
 path = "evals/timeline.rs"
 
+# Timelines as assistants edit them over MCP (evals/): everyday tasks done right, in few calls,
+# and wrong edits refused saying what would work.
+[[test]]
+name = "agent_timeline"
+path = "evals/agent_timeline.rs"
+
+# The preview's cost, measured against its targets (evals/): CPU, memory, how soon it shows.
+[[test]]
+name = "preview"
+path = "evals/preview.rs"
+
 [build-dependencies]
 # (fetching ffmpeg for the app: see build/ffmpeg.rs)
 sha2 = "0.11.3"

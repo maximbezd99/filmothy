@@ -135,9 +135,12 @@ impl Timeline {
         (t * self.fps as f64).round().max(0.0) as u64
     }
 
+    /// A track by its id, its name, or its place (0 is the top).
     pub fn track(&self, key: &str) -> Option<usize> {
         let key = key.trim();
-        self.tracks.iter().position(|t| t.id == key).or_else(|| self.tracks.iter().position(|t| t.name.eq_ignore_ascii_case(key)))
+        self.tracks.iter().position(|t| t.id == key)
+            .or_else(|| self.tracks.iter().position(|t| t.name.eq_ignore_ascii_case(key)))
+            .or_else(|| key.parse::<usize>().ok().filter(|&i| i < self.tracks.len()))
     }
 
     /// Where a clip is: (track, place on it).
@@ -147,12 +150,12 @@ impl Timeline {
 
     /// A new id: `prefix` and a number not used yet.
     pub fn new_id(&self, prefix: char) -> String {
-        self.new_id_besides(prefix, "")
+        self.new_id_besides(prefix, &[])
     }
 
-    /// The same, not `also` either (an id that's being placed, so not on a track now).
-    pub fn new_id_besides(&self, prefix: char, also: &str) -> String {
-        let used = self.tracks.iter().map(|t| t.id.as_str()).chain(self.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str()))).chain([also]);
+    /// The same, none of `also` either (ids being placed, so not on a track now).
+    pub fn new_id_besides(&self, prefix: char, also: &[&str]) -> String {
+        let used = self.tracks.iter().map(|t| t.id.as_str()).chain(self.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str()))).chain(also.iter().copied());
         let n = used.filter_map(|id| id.strip_prefix(prefix)?.parse::<u64>().ok()).max().unwrap_or(0);
         format!("{prefix}{}", n + 1)
     }

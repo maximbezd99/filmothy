@@ -43,7 +43,13 @@ function clear() {
   refresh();
 }
 
-export const undoLog = { record, clear };
+// Take back an entry recorded before its change was made, when it wasn't (a refused edit).
+function forget(entry) {
+  const at = done.lastIndexOf(entry);
+  if (at >= 0) { done.splice(at, 1); refresh(); }
+}
+
+export const undoLog = { record, clear, forget };
 
 function press(kind) {
   if (queue.length < QUEUE_MAX) queue.push(kind);

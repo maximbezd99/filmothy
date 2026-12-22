@@ -17,14 +17,18 @@ mod audio;
 mod color;
 mod compose;
 mod export;
+mod kept;
 mod live;
+mod pace;
+mod pic;
 mod reader;
 mod sources;
 
-pub use audio::{Levels, RATE, levels, mix};
-pub use compose::{Canvas, frame_at};
+pub use audio::{Levels, Limiter, RATE, levels, mix};
+pub use compose::{Canvas, frame_at, frame_jpeg};
 pub use export::{Progress, export};
-pub use live::{AUDIO_LEAD, AUDIO_TYPE, live_audio, live_video, video_type};
+pub use live::{AUDIO_LEAD, AUDIO_TYPE, Take, live_audio, live_audio_paced, live_video, live_video_paced, sound_start, video_type, Quality};
+pub use pace::Pace;
 pub use sources::{Info, Sources, still_of_image, text_card};
 
 use std::path::PathBuf;

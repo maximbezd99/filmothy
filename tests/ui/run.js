@@ -7,15 +7,15 @@ const OUT = path.join(__dirname, 'out');
 const LARGE = { large: true }, ELEMENTS = { env: { ELEMENTS: '1' } };
 const SUITES = {
   'generate-video': ELEMENTS, 'two-pages': ELEMENTS, references: ELEMENTS, 'board-pages': ELEMENTS, 'sign-in': ELEMENTS,
-  timeline: ELEMENTS, 'video-edit': ELEMENTS, 'timeline-tracks': ELEMENTS, 'timeline-play': ELEMENTS, fullscreen: ELEMENTS, 'drawn-nearby': ELEMENTS, players: ELEMENTS, zones: ELEMENTS, search: ELEMENTS,
+  timeline: ELEMENTS, 'video-edit': ELEMENTS, 'timeline-tracks': ELEMENTS, 'timeline-select': ELEMENTS, 'timeline-play': ELEMENTS, 'timeline-live': ELEMENTS, 'timeline-net': ELEMENTS, 'timeline-sync': { ...ELEMENTS, limit: 240e3 }, fullscreen: ELEMENTS, 'drawn-nearby': ELEMENTS, players: ELEMENTS, zones: ELEMENTS, search: ELEMENTS,
   'webgpu-mouse': { ...LARGE, file: 'webgpu', arg: 'mouse' }, 'webgpu-look': { ...LARGE, file: 'webgpu', arg: 'look' },
   'webgpu-touch': { ...LARGE, file: 'webgpu', arg: 'touch' }, 'webgpu-zones': { ...LARGE, file: 'webgpu', arg: 'zones' },
   'webgpu-http': { file: 'webgpu', arg: 'http' },
   phone: { ...LARGE, ...ELEMENTS }, 'phone-memory': LARGE,
 };
 // These measure how it moves: a few at a time, after the others.
-const TIMED = ['webgpu-mouse', 'webgpu-look', 'webgpu-touch', 'webgpu-zones', 'phone', 'phone-memory', 'timeline-play'];
-const LIMIT = 90e3;
+const TIMED = ['webgpu-mouse', 'webgpu-look', 'webgpu-touch', 'webgpu-zones', 'phone', 'phone-memory', 'timeline-play', 'timeline-live', 'timeline-net', 'timeline-sync'];
+const LIMIT = 90e3;   // ms a test may take (unless it says otherwise: `limit`)
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const running = new Set();
@@ -57,11 +57,11 @@ function start(cmd, args, o) { const p = spawn(cmd, args, o); running.add(p); p.
     const env = { ...process.env, BASE: s.base, PORT: s.port, AUTH: or.base, LIBRARY: library, CONFIG: s.config, OUT: out, LAN: `http://${lan}:${s.port}`, ...t.env };
     const at = Date.now(), p = start(process.execPath, [path.join(__dirname, (t.file || name) + '.js'), ...(t.arg ? [t.arg] : [])], { env });
     let said = '', late = false; for (const o of [p.stdout, p.stderr]) o.on('data', (d) => { said += d; });
-    const timer = setTimeout(() => { late = true; p.kill('SIGKILL'); }, LIMIT);
+    const timer = setTimeout(() => { late = true; p.kill('SIGKILL'); }, t.limit || LIMIT);
     const code = await new Promise((r) => p.on('close', r)); clearTimeout(timer); s.stop();
     fs.writeFileSync(path.join(OUT, name + '.txt'), said);
     const lines = said.split('\n'), good = lines.filter((l) => l.startsWith('ok ')).length, bad = lines.filter((l) => /^(FAIL|CRASH)/.test(l));
-    if (late) bad.push(`took longer than ${LIMIT / 1000} s`); else if (code && !bad.length) bad.push('ended with ' + code + ': ' + said.slice(-600)); else if (!good) bad.push('checked nothing');
+    if (late) bad.push(`took longer than ${(t.limit || LIMIT) / 1000} s`); else if (code && !bad.length) bad.push('ended with ' + code + ': ' + said.slice(-600)); else if (!good) bad.push('checked nothing');
     passed += good; failed += bad.length;
     console.log(`${bad.length ? '✗' : '✓'} ${name}: ${good} ok, ${Math.round((Date.now() - at) / 1000)} s`);
     for (const b of bad) console.log('    ' + b.slice(0, 600));

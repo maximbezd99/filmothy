@@ -9,8 +9,8 @@ import { onPage } from '../board/open.js';
 import { el } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { edit } from './edit.js';
-import { clipAt, fits, lengthOf, placing } from './model.js';
-import { label, renderPanel, scale } from './panel.js';
+import { fits, lengthOf, placing } from './model.js';
+import { label, scale } from './panel.js';
 
 const KINDS = ['video', 'image', 'text', 'audio'];
 let open = null, ghost = null;
@@ -97,18 +97,13 @@ function row(it, on, choose) {
 
 const fmt = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : `${+s.toFixed(1)} s`);
 
-// Item `it` on a track at the playhead: the selected clip's track if it can go there, else the
-// first of its kind, else a new one.
+// Item `it` on a track at the playhead; then the playhead at its end (so the next one picked goes
+// after it). It isn't selected: nothing is, unless clicked.
 async function put(ctl, it, track) {
   closePicker();
   const tl = ctl.it.timeline, plan = placing(tl, track, it, ctl.player.t);
   const did = await edit(ctl.id, [plan.op], 'Add clip');
   if (!did) return;
-  // (the new clip selected, and the playhead at its end)
-  const now = ctl.it.timeline, on = now.tracks.find((k) => k.id === track.id);
-  const c = on && clipAt(on, plan.start + 0.5 / now.fps);
-  if (c) ctl.sel = c.id;
   ctl.player.seek(plan.start + plan.duration);
-  renderPanel(ctl);
   ctl.panel.focus({ preventScroll: true });
 }

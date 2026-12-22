@@ -2,6 +2,7 @@
 //! for it (as video editors do: refuse, overwrite what's there, or insert).
 
 use super::model::{Clip, ClipFit, Timeline, TrackKind};
+use super::keys::secs;
 use super::ops::{level, locked_track, no_clip, unlocked};
 use crate::board::Kind;
 use crate::error::{Error, Result};
@@ -40,7 +41,7 @@ pub fn fits(kind: Kind, track: TrackKind) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 pub fn add_clip(tl: &mut Timeline, find: &dyn Fn(&str, &str) -> Option<Source>, item: &str, track: Option<&str>, [start, duration, from]: [Option<f64>; 3], volume: Option<f64>, fit: Option<ClipFit>, mode: Option<Mode>) -> Result<String> {
-    let src = find(item.trim(), "").ok_or_else(|| Error::invalid(format!("there's no item \"{}\" on the board", item.trim())))?;
+    let src = find(item.trim(), "").ok_or_else(|| Error::invalid(format!("there's no item \"{}\" on the board (find items' ids with search or get_page)", item.trim())))?;
     if src.kind == Kind::Timeline {
         return Err(Error::invalid("a timeline can't be a clip: put its clips on this one, or export it and use the video"));
     }
@@ -61,6 +62,55 @@ pub fn add_clip(tl: &mut Timeline, find: &dyn Fn(&str, &str) -> Option<Source>, 
     let said = format!("added clip {id} on track {} ({}) at {}–{} s", tl.tracks[t].id, tl.tracks[t].name, clip.start, clip.end());
     place(tl, t, clip, mode.unwrap_or_default())?;
     Ok(said)
+}
+
+/// What changes of a clip (see `Op::UpdateClip`): `times` are its start, duration and from.
+pub struct ClipChange {
+    pub track: Option<String>,
+    pub times: [Option<f64>; 3],
+    pub volume: Option<f64>,
+    pub fit: Option<ClipFit>,
+    pub mode: Option<Mode>,
+    pub item: Option<String>,
+    pub ripple: bool,
+}
+
+pub fn update_clip(tl: &mut Timeline, find: &dyn Fn(&str, &str) -> Option<Source>, clip: &str, ch: ClipChange) -> Result<String> {
+    let (t, c) = tl.clip(clip).ok_or_else(|| no_clip(tl, clip))?;
+    if tl.tracks[t].locked {
+        return Err(locked_track(&tl.tracks[t]));
+    }
+    let to = match ch.track.as_deref() { Some(k) => unlocked(tl, k)?, None => t };
+    if ch.ripple && to != t {
+        return Err(Error::invalid("ripple moves what follows on the clip's own track: leave out track (or ripple)"));
+    }
+    let mut moved = tl.tracks[t].clips.remove(c);
+    let old_end = moved.end();
+    let [start, duration, from] = ch.times;
+    if let Some(item) = ch.item.as_deref().map(str::trim) {
+        let src = find(item, "").ok_or_else(|| Error::invalid(format!("there's no item \"{item}\" on the board (find items with search or get_page)")))?;
+        if src.kind == Kind::Timeline {
+            return Err(Error::invalid("a timeline can't be a clip: put its clips on this one, or export it and use the video"));
+        }
+        (moved.item, moved.file, moved.from) = (item.to_string(), String::new(), 0.0);
+    }
+    if let Some(v) = start { moved.start = v; }
+    if let Some(v) = duration { moved.duration = v; }
+    if let Some(v) = from { moved.from = v; }
+    if let Some(v) = ch.volume { moved.volume = level(v)?; }
+    if let Some(v) = ch.fit { moved.fit = v; }
+    let src = find(&moved.item, &moved.file).ok_or_else(|| Error::invalid(format!("its item {} isn't on the board any more: remove it, or give item to show another", moved.item)))?;
+    check_clip(tl, &mut moved, &src, tl.tracks[to].kind)?;
+    let mut said = format!("changed clip {} ({} {}–{} s)", moved.id, tl.tracks[to].name, secs(moved.start), secs(moved.end()));
+    if ch.ripple {
+        let (by, eps) = (moved.end() - old_end, slack(tl));
+        let later = tl.tracks[t].clips.iter_mut().filter(|o| o.start >= old_end - eps).map(|o| o.start = round(o.start + by)).count();
+        if later > 0 && by.abs() > eps {
+            said += &format!("; the {later} after it moved {} s {}", secs(by.abs()), if by > 0.0 { "later" } else { "earlier" });
+        }
+    }
+    let id = moved.id.clone();
+    place(tl, to, moved, ch.mode.unwrap_or_default()).map(|_| said).map_err(|e| Error::new(e.kind, format!("clip {id}: {}", e.msg)))
 }
 
 /// The kind of track something of `kind` goes on first.
@@ -129,20 +179,27 @@ pub fn slack(tl: &Timeline) -> f64 {
 
 /// Put a clip on track `t`, making room as `mode` says.
 pub fn place(tl: &mut Timeline, t: usize, clip: Clip, mode: Mode) -> Result<()> {
+    let id = clip.id.clone();
+    place_besides(tl, t, clip, mode, &[&id])
+}
+
+/// The same, while the clips `placing` are off their tracks (being placed too): new ids aren't theirs.
+pub fn place_besides(tl: &mut Timeline, t: usize, clip: Clip, mode: Mode, placing: &[&str]) -> Result<()> {
     let eps = slack(tl);
     let track = &mut tl.tracks[t];
     let (s, e) = (clip.start, clip.end());
     let hit: Vec<&Clip> = track.clips.iter().filter(|o| o.start < e - eps && o.end() > s + eps).collect();
     match mode {
         Mode::Fail if !hit.is_empty() => {
-            let what: Vec<String> = hit.iter().map(|o| format!("{} ({}–{} s)", o.id, o.start, o.end())).collect();
+            let what: Vec<String> = hit.iter().map(|o| format!("{} ({}–{} s)", o.id, secs(o.start), secs(o.end()))).collect();
+            let free = track.clips.last().map_or(0.0, Clip::end);
             return Err(Error::invalid(format!(
-                "it would overlap {} on track {}: start it elsewhere, or give mode \"overwrite\" (cut away what it covers) or \"insert\" (move what follows later)",
-                what.join(", "), track.id)));
+                "it would overlap {} on track {} ({}): start it elsewhere (the track is free from {} s), or give mode \"overwrite\" (cut away what it covers) or \"insert\" (move what follows later)",
+                what.join(", "), track.name, track.id, secs(free))));
         }
         Mode::Fail => {}
-        Mode::Overwrite => overwrite(tl, t, s, e, &clip.id),
-        Mode::Insert => insert(tl, t, s, e - s, &clip.id),
+        Mode::Overwrite => overwrite(tl, t, s, e, placing),
+        Mode::Insert => insert(tl, t, s, e - s, placing),
     }
     let clips = &mut tl.tracks[t].clips;
     let at = clips.partition_point(|o| o.start < clip.start);
@@ -151,7 +208,7 @@ pub fn place(tl: &mut Timeline, t: usize, clip: Clip, mode: Mode) -> Result<()> 
 }
 
 /// Cut away whatever's between `s` and `e` on track `t` (new ids aren't `placing`).
-fn overwrite(tl: &mut Timeline, t: usize, s: f64, e: f64, placing: &str) {
+fn overwrite(tl: &mut Timeline, t: usize, s: f64, e: f64, placing: &[&str]) {
     let eps = slack(tl);
     let mut next = tl.new_id_besides('c', placing);
     let mut kept = vec![];
@@ -174,7 +231,7 @@ fn overwrite(tl: &mut Timeline, t: usize, s: f64, e: f64, placing: &str) {
 
 /// Move everything from `s` on, on track `t`, `by` seconds later (a clip that
 /// spans `s` is split there first; new ids aren't `placing`).
-fn insert(tl: &mut Timeline, t: usize, s: f64, by: f64, placing: &str) {
+fn insert(tl: &mut Timeline, t: usize, s: f64, by: f64, placing: &[&str]) {
     let eps = slack(tl);
     if let Some(o) = tl.tracks[t].clips.iter().find(|o| o.start < s - eps && o.end() > s + eps).map(|o| o.id.clone()) {
         let _ = split_besides(tl, &o, s, placing);
@@ -186,18 +243,23 @@ fn insert(tl: &mut Timeline, t: usize, s: f64, by: f64, placing: &str) {
 
 /// Cut a clip in two at `at` (time on the timeline).
 pub fn split(tl: &mut Timeline, clip: &str, at: f64) -> Result<String> {
-    split_besides(tl, clip, at, "")
+    split_besides(tl, clip, at, &[])
 }
 
-fn split_besides(tl: &mut Timeline, clip: &str, at: f64, placing: &str) -> Result<String> {
-    let (t, c) = tl.clip(clip).ok_or_else(|| no_clip(clip))?;
+fn split_besides(tl: &mut Timeline, clip: &str, at: f64, placing: &[&str]) -> Result<String> {
+    let (t, c) = tl.clip(clip).ok_or_else(|| no_clip(tl, clip))?;
     if tl.tracks[t].locked {
         return Err(locked_track(&tl.tracks[t]));
     }
-    let at = tl.snap(at);
+    let (at, eps) = (tl.snap(at), slack(tl));
     let o = tl.tracks[t].clips[c].clone();
-    if at <= o.start + slack(tl) || at >= o.end() - slack(tl) {
-        return Err(Error::invalid(format!("{at} s isn't inside clip {} ({}–{} s)", o.id, o.start, o.end())));
+    if at <= o.start + eps || at >= o.end() - eps {
+        let tr = &tl.tracks[t];
+        let there = match tr.clips.iter().find(|x| x.start < at - eps && x.end() > at + eps) {
+            Some(x) => format!(": at {} s {} has clip {} ({}–{} s), say it as {}@{}", secs(at), tr.name, x.id, secs(x.start), secs(x.end()), tr.name, secs(at)),
+            None => format!(": nothing is on {} at {} s", tr.name, secs(at)),
+        };
+        return Err(Error::invalid(format!("{} s isn't inside clip {} ({}–{} s){there}", secs(at), o.id, secs(o.start), secs(o.end()))));
     }
     let id = tl.new_id_besides('c', placing);
     let second = Clip { id: id.clone(), start: at, duration: tl.snap(o.end() - at), from: round(o.from + (at - o.start)), ..o.clone() };

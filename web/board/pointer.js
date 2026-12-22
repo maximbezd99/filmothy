@@ -237,6 +237,9 @@ export function install() {
     zoomAt(e.clientX - r.left, e.clientY - r.top, gestureBase * e.scale);
   });
   document.addEventListener('gesturestart', (e) => e.preventDefault());
+  // (nor anywhere else: a pinch over a menu, a bar or a panel isn't the browser's to zoom the
+  // page with; first, so nothing that keeps a wheel to itself lets one through)
+  document.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { capture: true, passive: false });
   // (Before anything else gets it: an item lies over the edges and names of zones.)
   viewport.addEventListener('pointerdown', (e) => {
     if (touches.size && e.pointerType === 'touch') return;

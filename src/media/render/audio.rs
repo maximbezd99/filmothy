@@ -8,13 +8,62 @@ use std::io::{Read, Write};
 
 pub const RATE: u32 = 48_000;
 
+/// Keeps a mix from going past full scale without cutting the tops off its waves: where it
+/// would, it's turned down at once just enough, then back up gently (over about 150 ms). A
+/// page mixing tracks itself does the same (web/timeline/limiter.js), so the preview sounds as
+/// the export will. Below the ceiling it changes nothing.
+pub struct Limiter {
+    gain: f32,
+    back: f32,
+}
+
+impl Limiter {
+    pub const CEILING: f32 = 0.98;
+    pub const RELEASE: f32 = 0.15;
+
+    pub fn new(rate: u32) -> Limiter {
+        Limiter { gain: 1.0, back: 1.0 - (-1.0 / (Self::RELEASE * rate as f32)).exp() }
+    }
+
+    /// Stereo samples (interleaved), limited in place.
+    pub fn run(&mut self, samples: &mut [f32]) {
+        for f in samples.as_chunks_mut::<2>().0 {
+            self.gain += (1.0 - self.gain) * self.back;
+            let peak = f[0].abs().max(f[1].abs()) * self.gain;
+            if peak > Self::CEILING {
+                self.gain *= Self::CEILING / peak;
+            }
+            f[0] *= self.gain;
+            f[1] *= self.gain;
+        }
+    }
+}
+
+/// How far before where a sound's read from its decoding starts: compressed sound (AAC, MP3) is
+/// decoded a piece at a time, each needing the one before, so the first after a jump comes out
+/// silent or faint for its first several milliseconds.
+const PREROLL: f64 = 0.1;
+
+/// An ffmpeg reading `file`'s sound from `from` seconds in, exactly (decoded from a little before,
+/// what's before `from` left out), as stereo samples at RATE.
+pub(super) fn sound_from(sources: &Sources, file: &std::path::Path, from: f64) -> std::process::Command {
+    let mut c = sources.ff.command();
+    let before = from.clamp(0.0, PREROLL);
+    if from - before > 0.0 {
+        c.args(["-ss", &format!("{:.6}", from - before)]);
+    }
+    c.arg("-i").arg(file);
+    if before > 0.0 {
+        c.args(["-ss", &format!("{before:.6}")]);
+    }
+    c.args(["-vn", "-sn", "-ac", "2", "-ar", &RATE.to_string()]);
+    c
+}
+
 /// A sound's samples, from `from` seconds in, for `seconds` (fewer if it ends sooner).
 fn decode(sources: &Sources, s: &Sound, seconds: f64) -> Result<Vec<f32>, String> {
-    let mut c = sources.ff.command();
-    if s.from > 0.0 {
-        c.args(["-ss", &format!("{:.6}", s.from)]);
-    }
-    c.arg("-i").arg(&s.file).args(["-t", &format!("{seconds:.6}"), "-vn", "-sn", "-ac", "2", "-ar", &RATE.to_string(), "-f", "f32le", "pipe:1"]);
+    let mut c = sound_from(sources, &s.file, s.from);
+    c.args(["-t", &format!("{seconds:.6}"), "-f", "f32le", "pipe:1"]);
     let mut run = Running::start(c, true)?;
     let mut bytes = vec![];
     run.out.as_mut().unwrap().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
@@ -50,9 +99,7 @@ pub fn mix(sources: &Sources, plan: &Plan, from: u64, to: u64) -> (Vec<f32>, Vec
             *o += v * s.volume;
         }
     }
-    for v in &mut out {
-        *v = v.clamp(-1.0, 1.0);
-    }
+    Limiter::new(RATE).run(&mut out);
     (out, missing)
 }
 

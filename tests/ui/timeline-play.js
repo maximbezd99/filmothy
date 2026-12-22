@@ -2,7 +2,7 @@
 // starts at once, from the start or the middle, with nothing to load first; it plays at the
 // clock's pace without stalling or going back; every frame shown is the one the server renders
 // for its moment (compared, small, with GET /frame), through the cuts; the sound is heard when
-// there is some and only then; pausing and playing on goes on from there; and an edit while it
+// there is some and only then (and in step with the picture: timeline-sync.js); pausing and playing on goes on from there; and an edit while it
 // plays is seen from where the playhead is, without starting over. A jump keeps what's on screen,
 // veiled, till the new frame's come; zoomed in on, the frame's made sharper; and a video of
 // nearly the frame's shape fills it.
@@ -29,20 +29,27 @@ async function watch(p, id, { stopAt = Infinity, during } = {}) {
     const c = Object.assign(document.createElement('canvas'), { width: 32, height: 18 }), cx = c.getContext('2d', { willReadFrequently: true });
     view.closest('.tl').querySelector('.tl-play').addEventListener('click', () => {
       out.clicked = performance.now();
+      // (what's heard: the video's sound)
       if (!window.ear) { const ac = new AudioContext(), an = ac.createAnalyser(); ac.createMediaElementSource(v).connect(an); an.connect(ac.destination); window.ear = an; }
     }, { once: true, capture: true });
     const frame = (now, md) => {
       if (out.done) return;
       cx.drawImage(v, 0, 0, 32, 18);
-      out.frames.push({ at: now, t: md.mediaTime, live: view.classList.contains('live'), px: Array.from(cx.getImageData(0, 0, 32, 18).data) });
+      out.frames.push({ at: md.expectedDisplayTime || now, t: md.mediaTime, n: md.presentedFrames, live: view.classList.contains('live'), px: Array.from(cx.getImageData(0, 0, 32, 18).data) });
       v.requestVideoFrameCallback(frame);
     };
     v.requestVideoFrameCallback(frame);
     v.addEventListener('waiting', () => { if (out.frames.length && !out.done) out.waits++; });
-    const buf = new Float32Array(2048);
+    let buf = new Float32Array(2048);
     const tick = () => {
-      if (pl.stream) out.streams.add(pl.stream);
-      if (window.ear && pl.playing && pl.began()) { window.ear.getFloatTimeDomainData(buf); out.level.push([pl.t, Math.sqrt(buf.reduce((s, x) => s + x * x, 0) / buf.length)]); }
+      if (pl.feed?.lanes.video.pull) out.streams.add(pl.feed.lanes.video.pull);   // (the stream of pictures feeding it)
+      if (window.ear && pl.playing && pl.began()) {
+        // (all the ear has: given less, it gives its oldest)
+        if (buf.length !== window.ear.fftSize) buf = new Float32Array(window.ear.fftSize);
+        window.ear.getFloatTimeDomainData(buf);
+        const rms = (xs) => Math.sqrt(xs.reduce((s, x) => s + x * x, 0) / xs.length);
+        out.level.push([pl.t, rms(buf)]);
+      }
       if (out.clicked && (!pl.playing || pl.t >= stopAt)) { out.done = true; out.streams = out.streams.size; return; }
       requestAnimationFrame(tick);
     };
@@ -91,12 +98,14 @@ async function against(p, id, frames) {
   let s = await watch(p, tl.id);
   const shown = s.frames.filter((f) => f.live), first = s.frames[0];
   ok('it starts at once (the first frame within 1.5 s of the click)', first && first.at - s.clicked < 1500, first && Math.round(first.at - s.clicked) + ' ms');
-  const gaps = s.frames.slice(1).map((f, i) => f.at - s.frames[i].at), most = Math.max(...gaps);
+  // (how long each frame was on screen: frames shown while the page was busy (this machine, running
+  // other tests) are counted, though it wasn't told of each)
+  const gaps = s.frames.slice(1).map((f, i) => (f.at - s.frames[i].at) / Math.max(1, f.n - s.frames[i].n)), most = Math.max(...gaps), seen = s.frames.at(-1).n - first.n + 1;
   ok('once begun, it never waits for the server', s.waits === 0, s.waits + ' times');
   // (a frame held a little longer is this machine, busy with other tests (it's never the stream: that's
   // the check above); half a second would be the page itself)
   ok('it doesn\'t stall (no 0.5 s without a new frame)', most < 500, Math.round(most) + ' ms at most');
-  ok('nearly every frame is shown (90% of them)', s.frames.length >= 0.9 * 6.5 * 25, s.frames.length + ' of ' + 6.5 * 25);
+  ok('nearly every frame is shown (90% of them)', seen >= 0.9 * 6.5 * 25, seen + ' of ' + 6.5 * 25);
   const back = s.frames.slice(1).filter((f, i) => f.t < s.frames[i].t - 1e-3);
   ok('it never goes back (no start shown again)', back.length === 0, back.map((f) => f.t));
   const took = (s.frames.at(-1).at - first.at) / 1000, went = s.frames.at(-1).t - first.t;
@@ -105,6 +114,7 @@ async function against(p, id, frames) {
   const near = s.frames.filter((f, i) => i % 4 === 0 || [2.5, 4.5].some((c) => f.t >= c && f.t < c + 0.12));
   const diff = await against(p, tl.id, near), off = diff.filter(([, d]) => d > 12);
   ok('every frame is the server\'s for its moment, through the cuts (difference at most 12 of 255)', off.length === 0, off.length ? off : 'worst ' + Math.max(...diff.map(([, d]) => d)));
+  // (in step, and staying so: timeline-sync.js)
   const loud = s.level.filter(([t]) => t > 2.15 && t < 3.85), quiet = s.level.filter(([t]) => t < 1.85 || t > 4.15);
   const rms = (xs) => xs.length ? Math.max(...xs.map(([, l]) => l)) : -1, low = (xs) => xs.length ? Math.min(...xs.map(([, l]) => l)) : -1;
   ok('the sound is heard while there\'s some (2-4 s), and only then', loud.length > 20 && low(loud) > 0.05 && rms(quiet) < 0.01, { while: low(loud), else: rms(quiet), n: loud.length });
@@ -117,10 +127,10 @@ async function against(p, id, frames) {
 
   // 3. Paused, then played on: on from there, the same stream.
   await p.click(`.item[data-id="${tl.id}"] .tl-play`);
-  const paused = await p.evaluate((id) => { const pl = moodboard.nodes.get(id).querySelector('.tl')._ctl.player; return { t: pl.t, stream: (window.was = pl.stream) !== null }; }, tl.id);
+  const paused = await p.evaluate((id) => { const pl = moodboard.nodes.get(id).querySelector('.tl')._ctl.player; return { t: pl.t, stream: (window.was = pl.feed) !== null }; }, tl.id);
   await p.waitForTimeout(600);
   s = await watch(p, tl.id, { stopAt: paused.t + 1 });
-  const same = await p.evaluate((id) => moodboard.nodes.get(id).querySelector('.tl')._ctl.player.stream === window.was, tl.id);
+  const same = await p.evaluate((id) => moodboard.nodes.get(id).querySelector('.tl')._ctl.player.feed === window.was, tl.id);
   ok('paused and played on: on from there, without starting over', same && s.frames.length && Math.abs(s.frames[0].t - paused.t) < 0.1 && s.frames[0].at - s.clicked < 500, [same, paused.t, s.frames[0]?.t]);
   await p.click(`.item[data-id="${tl.id}"] .tl-play`);
 
@@ -145,6 +155,9 @@ async function against(p, id, frames) {
   await p.waitForFunction((id) => PL(id).t > 4.8, tl.id);
   const jump = await p.evaluate(async (id) => {
     const pl = PL(id), was = pl.t, onScreen = thumb(pl.vid);
+    pl.frames.forget();   // (none kept: it's to wait for)
+    // (nor in what the stream has: let go of before 4 s)
+    for (const l of pl.feed.each()) await new Promise((r) => { l.sb.addEventListener('updateend', r, { once: true }); l.sb.remove(0, 4); });
     pl.seek(1);
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));   // (the next frame on screen: the stream's not begun)
     const view = [...pl.stage.classList], held = thumb(pl.hold);   // (as it is now: the stream's soon begun)
@@ -152,24 +165,60 @@ async function against(p, id, frames) {
     const first = await createImageBitmap(await (await fetch(`/api/timelines/${id}/frame?t=2.61&width=320`)).blob());
     return { was, held: view.includes('held'), veiled: view.includes('stale'), same: d(held, onScreen), started: d(held, thumb(first)) };
   }, tl.id);
-  ok('a jump while playing: what was on screen stays, veiled, till the new frame comes', jump.held && jump.veiled && jump.same < 4 && jump.started > 12, jump);
+  // (under load the video may go on a frame between the two looks: a frame on is ~4 apart here,
+  // the frame it started from over 100)
+  ok('a jump while playing: what was on screen stays, veiled, till the new frame comes', jump.held && jump.veiled && jump.same < 8 && jump.started > 12, jump);
   await p.waitForFunction((id) => !PL(id).stage.classList.contains('stale') && PL(id).began(), tl.id, { timeout: 10000 });
   ok('then it plays on from there', await p.evaluate((id) => PL(id).t > 0.9 && !PL(id).stage.classList.contains('held'), tl.id));
   await p.evaluate((id) => PL(id).pause(), tl.id);
 
   // 6. Stopped, a jump: veiled till its frame's come; then not.
-  await p.evaluate((id) => PL(id).seek(2), tl.id); await p.waitForTimeout(400);
+  // (far from where it was paused: what's on screen can't stand in for it)
+  await p.evaluate((id) => { PL(id).stop(); PL(id).frames.forget(); PL(id).seek(5.6); }, tl.id); await p.waitForTimeout(400);
   const veiled = await p.evaluate((id) => PL(id).stage.classList.contains('stale') && getComputedStyle(PL(id).stage, '::before').opacity > 0.5, tl.id);
   const clear = await p.waitForFunction((id) => !PL(id).stage.classList.contains('stale'), tl.id, { timeout: 5000 }).then(() => true, () => false);
   ok('stopped, a jump: veiled while its frame comes, then clear', veiled && clear, [veiled, clear]);
   await p.unroute(/\/frame\?/);
 
-  // 7. Zoomed in on, its frame's made again, sharper.
+  // 7. Scrubbing. Paused while it plays, moved within what the stream has: its own frames, at once. Stopped: the frames around the playhead, and some along the timeline, are
+  // fetched ahead, so a step or a drag shows a frame at once, unveiled; the playhead's own soon.
+  const scrub = await p.evaluate(async (id) => {
+    const pl = PL(id), out = { veiled: [], at: [] }, next = () => new Promise((r) => requestAnimationFrame(r));
+    pl.seek(0.5); pl.play();
+    while (!(pl.began() && pl.t > 1.6)) await next();
+    pl.pause();
+    await new Promise((r) => setTimeout(r, 300));
+    for (const t of [1.2, 1.24, 0.9, 1.5]) {
+      pl.seek(t); await next(); await next();
+      out.veiled.push(pl.stage.classList.contains('stale') || !pl.stage.classList.contains('live'));
+      out.at.push(+pl.vid.currentTime.toFixed(2));
+    }
+    // stopped: the stream let go of, a frame shown, the ones around fetched ahead
+    pl.stop(); pl.frames.forget(); pl.seek(3);
+    const t0 = performance.now();
+    while ((pl.frames.kept.size < 25 || pl.frames.queue.length || pl.frames.busy) && performance.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 100));
+    out.kept = pl.frames.kept.size;
+    const fps = pl.tl.fps, steps = [];
+    for (const t of [3 + 1 / fps, 3 + 2 / fps, 3 - 1 / fps, 3 + 5 / fps]) {
+      pl.seek(t); await next(); await next();
+      steps.push(!pl.stage.classList.contains('stale') && pl.frame.shown?.key === pl.frame.want.key);
+    }
+    out.steps = steps;
+    const far = [];
+    for (const t of [0.4, 1.3, 4.6, 5.5]) { pl.seek(t); await next(); await next(); far.push(!pl.stage.classList.contains('stale')); }
+    out.far = far;
+    return out;
+  }, tl.id);
+  ok('paused, moved within what the stream has: its own frames at once, unveiled', scrub.veiled.every((v) => !v) && String(scrub.at) === '1.2,1.24,0.9,1.5', { veiled: scrub.veiled, at: scrub.at });
+  ok('stopped: a frame either side of the playhead is there at once, unveiled', scrub.kept >= 25 && scrub.steps.every(Boolean), { kept: scrub.kept, steps: scrub.steps });
+  ok('stopped: dragged far, a frame near it is there at once, unveiled', scrub.far.every(Boolean), scrub.far);
+
+  // 8. Zoomed in on, its frame's made again, sharper.
   const asked = [];
   p.on('request', (r) => { const m = /\/frame\?.*width=(\d+)/.exec(r.url()); if (m) asked.push(+m[1]); });
   const zoom = (k) => p.evaluate(([id, k]) => { const r = PL(id).stage.getBoundingClientRect(); moodboard.zoomAt(r.x + r.width / 2, r.y + r.height / 2, moodboard.view.s * k); }, [tl.id, k]);
   await zoom(1 / 4); await p.waitForTimeout(500);
-  await p.evaluate((id) => PL(id).seek(1), tl.id); await p.waitForTimeout(1000);   // (asked for small, zoomed out)
+  await p.evaluate((id) => { PL(id).frames.forget(); PL(id).seek(1); }, tl.id); await p.waitForTimeout(1000);   // (asked for small, zoomed out)
   const w0 = await p.evaluate((id) => PL(id).frame.shown.w, tl.id);
   await zoom(4);
   await p.waitForFunction(([id, w0]) => PL(id).frame.shown.w > w0, [tl.id, w0], { timeout: 5000 }).catch(() => {});
@@ -177,7 +226,66 @@ async function against(p, id, frames) {
   ok('zoomed in on: its frame again, sharper', w1 > w0 && asked.some((w) => w > w0), { before: w0, after: w1, asked });
   await p.evaluate(() => moodboard.fit && moodboard.fit());
 
-  // 8. A video of nearly the frame's shape (16:9 in 848×480) fills it: no sliver of letterbox.
+  // 9. Zoomed while it plays: the stream made as large as it's shown, a moment after (not when a
+  // larger one's next tried, 20 s on); zoomed out, smaller again; and it plays on, never waiting.
+  const made = [];
+  p.on('request', (r) => { const u = new URL(r.url()); if (u.pathname.endsWith('/live') && u.searchParams.get('part') === 'video') made.push(+u.searchParams.get('width')); });
+  await zoom(1 / 4); await p.waitForTimeout(600);
+  await p.evaluate((id) => { const pl = PL(id); window.zw = 0; pl.vid.addEventListener('waiting', () => { if (pl.began()) window.zw++; }); pl.seek(0); pl.play(); }, tl.id);
+  await p.waitForFunction((id) => PL(id).began() && PL(id).t > 0.6, tl.id, { timeout: 10000 });
+  const small = await p.evaluate((id) => PL(id).feed.width, tl.id);
+  await zoom(4);
+  // (and that stream's taken the place of what was there)
+  const grew = await p.waitForFunction(([id, w]) => PL(id).feed?.width > w && !PL(id).feed.lanes.video.next, [tl.id, small], { timeout: 2500 }).then(() => true, () => false);
+  const large = await p.evaluate((id) => ({ width: PL(id).feed?.width, shown: PL(id).width(), t: PL(id).t }), tl.id);
+  const kept9 = await p.evaluate((id) => { const pl = PL(id); return pl.vid.currentTime + pl.feed.lanes.video.ahead(); }, tl.id);
+  const asks = [];
+  p.on('request', (r) => { const u = new URL(r.url()); if (u.pathname.endsWith('/live') && u.searchParams.get('part') === 'video') asks.push(+u.searchParams.get('t')); });
+  await zoom(1 / 4);
+  const shrank = await p.waitForFunction(([id, w]) => PL(id).feed?.width < w && !PL(id).feed.lanes.video.next, [tl.id, large.width], { timeout: 2500 }).then(() => true, () => false);
+  const out9 = await p.evaluate((id) => ({ width: PL(id).feed?.width, t: PL(id).t, playing: PL(id).playing, waits: window.zw }), tl.id);
+  await p.evaluate((id) => PL(id).pause(), tl.id);
+  ok('zoomed in while it plays: made as large as it\'s shown, within 2.5 s', grew && large.width === large.shown && large.width > 1.5 * small, { small, large, made });
+  ok('zoomed out while it plays: smaller again; it played on, never waiting', shrank && out9.width < large.width && out9.waits === 0 && out9.playing, out9);
+  // (the larger pictures that have come show as well: not thrown away)
+  ok('zoomed out: made smaller from where what\'s there runs out', asks.length === 1 && asks[0] >= kept9 - 0.1, { asks, there: kept9 });
+  await p.evaluate(() => moodboard.fit && moodboard.fit());
+
+  // 10. Its quality, said in the bar (Auto: as large as it's shown, as the connection keeps up
+  // with); chosen Full while it plays: made as exported from just ahead, never waiting; kept for
+  // next time; and Auto again.
+  const Q = `.item[data-id="${tl.id}"] .tl-qual`, choose = async (name) => { await p.click(Q); await p.click(`.tl-menu-item:has-text("${name}")`); };
+  const said = () => p.$eval(Q, (b) => [b.textContent, b.title]);
+  const auto = await said();
+  // (a pinch over the menu, the page's bar or the timeline's: the board's, never the browser's zoom of the page)
+  await p.click(Q); await p.waitForSelector('.tl-menu');
+  const pinched = await p.evaluate((q) => ['.tl-menu', '.topbar', q].map((sel) => {
+    const e = document.querySelector(sel);
+    return [sel, !!e && !e.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -20, bubbles: true, cancelable: true }))];
+  }), Q);
+  await p.evaluate(() => dispatchEvent(new PointerEvent('pointerdown')));   // (closed)
+  ok('a pinch over its menu (or a bar) never zooms the page itself', pinched.every(([, kept]) => kept), pinched);
+  ok('its quality said: Auto, how large, and why', /^Auto · \d+p$/.test(auto[0]) && /^Preview at \d+×\d+: .+\. Click to choose\.$/.test(auto[1]), auto);
+  const fulls = [];
+  p.on('request', (r) => { const u = new URL(r.url()); if (u.pathname.endsWith('/live') && u.searchParams.get('quality') === 'full') fulls.push(u.searchParams.get('part')); });
+  await p.evaluate((id) => { const pl = PL(id); window.qw = 0; pl.vid.addEventListener('waiting', () => { if (pl.began()) window.qw++; }); pl.seek(0.5); pl.play(); }, tl.id);
+  await p.waitForFunction((id) => PL(id).began() && PL(id).t > 1, tl.id, { timeout: 10000 });
+  await p.evaluate(() => { window.qw = 0; });   // (from the choice on)
+  await choose('Full quality');
+  await p.waitForFunction((id) => PL(id).feed?.size?.[0] === 640 && !PL(id).feed.lanes.video.next && !PL(id).feed.lanes.audio.next, tl.id, { timeout: 4000 }).catch(() => {});
+  const full = { said: await said(), size: await p.evaluate((id) => PL(id).feed?.size, tl.id), kept: await p.evaluate(() => localStorage.getItem('moodboard:preview-quality')), waits: await p.evaluate(() => window.qw), playing: await p.evaluate((id) => PL(id).playing, tl.id) };
+  await p.evaluate((id) => PL(id).pause(), tl.id);
+  ok('chosen Full while it plays: its pictures and sound made as exported, from just ahead, never waiting', fulls.includes('video') && fulls.includes('audio') && String(full.size) === '640,360' && full.waits === 0 && full.playing, { fulls, ...full });
+  ok('then said so: Full, at the timeline\'s own size, as exported', full.said[0] === 'Full · 360p' && full.said[1].includes('as exported'), full.said);
+  const again = await (await p.context().newPage());
+  await again.goto(B); await again.evaluate(() => moodboard.scriptsReady); await again.waitForSelector(Q);
+  const kept = await again.$eval(Q, (b) => b.textContent);
+  await again.close();
+  ok('kept for next time (this browser)', full.kept === 'full' && kept.startsWith('Full'), { stored: full.kept, said: kept });
+  await choose('Auto');
+  ok('and Auto again', (await said())[0].startsWith('Auto'), await said());
+
+  // 11. A video of nearly the frame's shape (16:9 in 848×480) fills it: no sliver of letterbox.
   const shaped = await api('POST', '/api/timelines', { name: 'Near', size: '848x480', fps: 25, x: 0, y: 1200, ops: [{ op: 'add_clip', item: a.id, track: 'V1', start: 0, duration: 1 }] });
   const edges = await p.evaluate(async (id) => {
     const img = await createImageBitmap(await (await fetch(`/api/timelines/${id}/frame?t=0.5&width=848`)).blob());

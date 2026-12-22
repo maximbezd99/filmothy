@@ -3,7 +3,7 @@
 //! render it to a video.
 
 use super::ApiResult;
-use crate::app::{EditOut, ErrorOut, FramesQuery, LevelsOut, LivePart, NewTimeline, RenderBody, RenderOut, Shared, TimelineView};
+use crate::app::{EditHow, EditOut, ErrorOut, FramesQuery, LevelsOut, LiveOut, LivePart, Quality, NewTimeline, RenderBody, RenderOut, Shared, TimelineView};
 use crate::board::timeline::{Op, Timeline, read_ops};
 use axum::{
     Json,
@@ -37,47 +37,72 @@ pub async fn list(State(s): State<Shared>) -> ApiResult<Json<Value>> {
     Ok(Json(serde_json::json!({ "timelines": s.timelines().await? })))
 }
 
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct GetQuery {
+    /// Also say what changed since this revision (`since` in the answer): each clip moved,
+    /// trimmed, added or removed, and what each edit since did. The app keeps a timeline's
+    /// last 50 revisions or so, made since it started.
+    since: Option<u64>,
+}
+
 /// Get a timeline
 ///
-/// The timeline, each clip with what it shows, the gaps, what's wrong, and a
-/// summary in words.
+/// The timeline, each clip with what it shows, the gaps, what's wrong (and how to
+/// fix it), and a summary in words. With `since`, what changed since that revision.
 #[utoipa::path(get, path = "/api/timelines/{id}", tag = "timelines",
-    params(("id" = String, Path, description = "The timeline's item id")),
+    params(("id" = String, Path, description = "The timeline's item id"), GetQuery),
     responses(
         (status = 200, description = "The timeline", body = TimelineView),
+        (status = 400, description = "What changed since that revision isn't known", body = ErrorOut),
         (status = 404, description = "No such item", body = ErrorOut),
         (status = 422, description = "Its file can't be read", body = ErrorOut),
     ))]
-pub async fn get(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult<Json<TimelineView>> {
-    Ok(Json(s.timeline_view(&id).await?))
+pub async fn get(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Query(q): Query<GetQuery>) -> ApiResult<Json<TimelineView>> {
+    Ok(Json(s.timeline_since(&id, q.since).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct EditBody {
     /// The edits, made in order, all or none.
+    #[serde(default)]
     #[schema(value_type = Vec<Op>)]
     ops: Vec<Value>,
     /// Make them only if the timeline is still at this revision (its `rev`).
     rev: Option<u64>,
+    /// Only see what they'd make: the answer is the timeline as it would be; nothing is kept.
+    #[serde(default)]
+    dry_run: bool,
+    /// Any text unique to this edit (say, a random id). Sent again with the same key, the edit
+    /// isn't made again: its first answer is given. So an edit whose answer was lost can be retried.
+    key: Option<String>,
+    /// Go back to how the timeline was at this revision first (undo: the revision before
+    /// the last edit is `rev - 1`), then make `ops`, if any. The app keeps a timeline's last
+    /// 50 revisions or so, made since it started.
+    revert_to: Option<u64>,
 }
 
 /// Edit a timeline
 ///
 /// Edits made in order, all at once: if one can't be made, none is, and the
-/// error says which and why. Each edit is an object with `op` (`add_clip`,
-/// `update_clip`, `remove_clip`, `split_clip`, `add_track`, `update_track`,
-/// `move_track`, `remove_track`, `set`). Where a clip would overlap others,
-/// `mode` says what happens: `fail` (the default), `overwrite` or `insert`.
+/// error says which (`edit 2 (move_clips)`), why, and what would work. Each edit
+/// is an object with `op` (`add_clip`, `update_clip`, `remove_clip`, `split_clip`,
+/// `move_clips`, `swap_clips`, `shift`, `remove_clips`, `close_gap`, `add_track`,
+/// `update_track`, `move_track`, `remove_track`, `set`; see `Op`). A track is said
+/// by its id, name or place (0 is the top); a clip by its id, its place on its
+/// track (`V1#2`) or a moment (`V1@4.5`). Where a clip would overlap others,
+/// `mode` says what happens: `fail` (the default), `overwrite` or `insert`. The
+/// answer says what each edit did, what changed (`changes`), and the timeline now.
 #[utoipa::path(post, path = "/api/timelines/{id}/edit", tag = "timelines",
     params(("id" = String, Path, description = "The timeline's item id")),
     request_body = EditBody,
     responses(
         (status = 200, description = "What each edit did, and the timeline now", body = EditOut),
         (status = 400, description = "An edit that can't be made (nothing was changed)", body = ErrorOut),
-        (status = 412, description = "It changed since revision `rev`", body = ErrorOut),
+        (status = 412, description = "It changed since revision `rev` (the error says what changed)", body = ErrorOut),
     ))]
 pub async fn edit(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Json(b): Json<EditBody>) -> ApiResult<Json<EditOut>> {
-    Ok(Json(s.edit_timeline(&id, &read_ops(b.ops)?, b.rev).await?))
+    Ok(Json(s.edit_timeline(&id, &read_ops(b.ops)?, b.rev, EditHow { dry_run: b.dry_run, key: b.key, revert_to: b.revert_to }).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -146,8 +171,14 @@ pub struct LiveQuery {
     part: String,
     /// From this time, in seconds (default 0).
     t: Option<f64>,
-    /// Pictures at most this wide (default 960).
+    /// Pictures at most this wide (default 960), as a preview.
     width: Option<u32>,
+    /// `preview` (default: at most `width` wide, made quickly) or `full` (as the export: the
+    /// timeline's own size, as sharp, its sound as clear).
+    quality: Option<String>,
+    /// Who's asking (any id a page keeps for itself): asked again for the same part of the
+    /// same timeline, what was asked for before stops.
+    client: Option<String>,
 }
 
 /// A timeline, played as it's made
@@ -155,12 +186,14 @@ pub struct LiveQuery {
 /// Its pictures or its sound from `t` on, as fragmented MP4, sent as they're
 /// made (the page's preview plays them with a Media Source; `content-type`
 /// says what they are, `x-start` the moment on the timeline they start at,
-/// in seconds). They're made only as fast as they're read.
+/// in seconds, and `x-size` the pictures' size, as 1280x720). They're made
+/// only as fast as they're read. Only a few are made at once: past that, the
+/// oldest ends.
 #[utoipa::path(get, path = "/api/timelines/{id}/live", tag = "timelines",
     params(("id" = String, Path, description = "The timeline's item id"), LiveQuery),
     responses(
         (status = 200, description = "Them, as they're made", content_type = "video/mp4", body = crate::http::items::FileBytes),
-        (status = 400, description = "No such part or time", body = ErrorOut),
+        (status = 400, description = "No such part, time or quality", body = ErrorOut),
     ))]
 pub async fn live(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Query(q): Query<LiveQuery>) -> ApiResult<Response> {
     let part = match q.part.as_str() {
@@ -168,13 +201,21 @@ pub async fn live(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Query(q
         "audio" => LivePart::Audio,
         _ => return Err(crate::error::Error::invalid("part is `video` or `audio`").into()),
     };
-    let (kind, starts, rx) = s.timeline_live(&id, part, q.t.unwrap_or(0.0), q.width.unwrap_or(960)).await?;
+    let quality = match q.quality.as_deref() {
+        None | Some("preview") => Quality::Preview(q.width.unwrap_or(960)),
+        Some("full") => Quality::Full,
+        _ => return Err(crate::error::Error::invalid("quality is `preview` or `full`").into()),
+    };
+    let LiveOut { kind, starts, size, pieces: rx } = s.timeline_live(&id, part, q.t.unwrap_or(0.0), quality, q.client).await?;
     let mut r = Body::from_stream(Pieces(rx)).into_response();
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_str(&kind).unwrap_or(HeaderValue::from_static("video/mp4")));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     if let Ok(v) = HeaderValue::from_str(&format!("{starts:.6}")) {
         h.insert("x-start", v);
+    }
+    if let Some(v) = size.and_then(|(w, ht)| HeaderValue::from_str(&format!("{w}x{ht}")).ok()) {
+        h.insert("x-size", v);
     }
     Ok(r)
 }

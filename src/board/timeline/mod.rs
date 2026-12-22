@@ -9,13 +9,18 @@
 //! as it is, and its clips that can't be shown are said to be (`plan`).
 
 mod check;
+mod diff;
+mod group;
+mod keys;
 mod model;
 mod ops;
 mod place;
 mod plan;
 
 pub use model::{Clip, ClipFit, Timeline, Track, TrackKind, shape_of};
-pub use ops::{Op, read_ops};
+pub use diff::changes;
+pub use keys::secs;
+pub use ops::{Op, read_ops, shape};
 pub use place::{Mode, STILL_SECONDS, Source, fits};
 pub use plan::Found;
 
@@ -60,11 +65,35 @@ impl Board {
     /// Make `ops` on a timeline, all or none. `rev`: refuse if it isn't at that
     /// revision any more. -> the item, the timeline, and what each edit did.
     pub fn edit_timeline(&mut self, id: &str, ops: &[Op], rev: Option<u64>) -> Result<(Item, Timeline, Vec<String>)> {
-        let (item, now) = self.timeline(id)?;
-        same_rev(&now, rev)?;
-        let (tl, said) = ops::apply(&now, ops, &|i, f| self.clip_source(i, f))?;
-        self.keep_timeline(&item, &tl)?;
-        Ok((item, tl, said))
+        let e = self.try_edit(id, None, ops, rev)?;
+        self.keep_edit(&e)?;
+        Ok((e.item, e.after, e.did))
+    }
+
+    /// What `ops` would make of a timeline, without keeping it (a dry run).
+    pub fn try_timeline_edit(&self, id: &str, ops: &[Op], rev: Option<u64>) -> Result<(Item, Timeline, Vec<String>)> {
+        let e = self.try_edit(id, None, ops, rev)?;
+        Ok((e.item, e.after, e.did))
+    }
+
+    /// What `ops` would make of a timeline, without keeping it; made on `base` (the
+    /// timeline as it was at an earlier revision: going back to it) if that's given.
+    pub fn try_edit(&self, id: &str, base: Option<Timeline>, ops: &[Op], rev: Option<u64>) -> Result<Edited> {
+        let (item, before) = self.timeline(id)?;
+        same_rev(&before, rev)?;
+        let find = |i: &str, f: &str| self.clip_source(i, f);
+        let start = match base {
+            Some(b) => check::checked(b, &find, Some(&before))?,
+            None => before.clone(),
+        };
+        let (mut after, did) = ops::apply(&start, ops, &find)?;
+        after.rev = before.rev + 1;
+        Ok(Edited { item, before, after, did })
+    }
+
+    /// Keep an edit that was tried.
+    pub fn keep_edit(&mut self, e: &Edited) -> Result<()> {
+        self.keep_timeline(&e.item, &e.after)
     }
 
     /// Put a whole new timeline in place of one (checked first).
@@ -113,6 +142,14 @@ impl Board {
         let text = if it.kind == Kind::Text { self.read_text(it).to_string() } else { String::new() };
         Some(Found { kind: it.kind, path, text, name: item_name(it) })
     }
+}
+
+/// An edit worked out: the timeline item, the timeline before and after, and what each edit did.
+pub struct Edited {
+    pub item: Item,
+    pub before: Timeline,
+    pub after: Timeline,
+    pub did: Vec<String>,
 }
 
 /// What a timeline's file says, as a timeline.

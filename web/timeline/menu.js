@@ -10,7 +10,10 @@ export function closeMenu() {
   open = null;
 }
 
-// `at`: the element it belongs to, or a point { x, y } on the screen.
+// `at`: the element it belongs to, or a point { x, y } on the screen (and `of`, what's there). It's
+// shown as large as that is (the board zoomed out, smaller: as the timeline's own buttons are), but
+// never too small to read.
+const SMALLEST = 0.6;
 export function menu(at, entries) {
   closeMenu();
   const m = open = el('div', 'tl-menu float');
@@ -39,9 +42,11 @@ export function menu(at, entries) {
     m.append(item);
   }
   document.body.append(m);
-  const p = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, bottom: at.y, top: at.y };
-  const w = m.offsetWidth, h = m.offsetHeight;
-  m.style.left = Math.min(innerWidth - w - 8, p.left) + 'px';
+  const of = at instanceof Element ? at : at.of, p = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, bottom: at.y, top: at.y };
+  const s = of?.offsetWidth ? Math.min(1, Math.max(SMALLEST, of.getBoundingClientRect().width / of.offsetWidth)) : 1;
+  if (s !== 1) { m.style.transformOrigin = '0 0'; m.style.transform = `scale(${s})`; }
+  const w = m.offsetWidth * s, h = m.offsetHeight * s;
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, p.left)) + 'px';
   m.style.top = (p.bottom + h + 8 > innerHeight ? Math.max(8, p.top - h - 4) : p.bottom + 4) + 'px';
   m.addEventListener('pointerdown', (e) => e.stopPropagation());
   setTimeout(() => addEventListener('pointerdown', closeMenu, { once: true }), 0);

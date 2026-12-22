@@ -3,40 +3,102 @@
 
 use crate::board::Kind;
 use super::model::{ClipFit, Timeline, Track, TrackKind};
-use super::place::{Mode, Source, add_clip, check_clip, place, split};
+use super::place::{ClipChange, Mode, Source, add_clip, split, update_clip};
+use super::{group, keys};
 use crate::error::{Error, Result};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-/// One edit. Tracks are named by id (`t1`) or name (`V1`), clips by id (`c3`).
-/// Times are in seconds, put on the timeline's frames.
+/// One edit. A track is said by its id (`t1`), its name (`V1`) or its place (`0` is the top);
+/// a clip by its id (`c3`), its place on its track (`V1#2`, the second; `V1#-1`, the last) or
+/// the moment it's on at (`V1@12.5`). Times are in seconds, put on the timeline's frames.
 #[derive(Deserialize, Clone, Debug, ToSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Op {
     /// Add a track. A video track goes on top, an audio track at the bottom, unless `at` (0 is the top) says where.
+    /// e.g. `{"op":"add_track","kind":"audio","name":"Music"}`
     AddTrack { kind: TrackKind, name: Option<String>, at: Option<usize> },
-    /// Change a track: give only what changes.
-    UpdateTrack { track: String, name: Option<String>, muted: Option<bool>, hidden: Option<bool>, solo: Option<bool>, locked: Option<bool>, volume: Option<f64> },
+    /// Change a track: give only what changes. e.g. `{"op":"update_track","track":"Music","muted":true}`
+    UpdateTrack {
+        #[serde(deserialize_with = "keys::one")]
+        track: String,
+        name: Option<String>, muted: Option<bool>, hidden: Option<bool>, solo: Option<bool>, locked: Option<bool>, volume: Option<f64>,
+    },
     /// Move a track to place `to` (0 is the top).
-    MoveTrack { track: String, to: usize },
+    MoveTrack { #[serde(deserialize_with = "keys::one")] track: String, to: usize },
     /// Remove a track and its clips.
-    RemoveTrack { track: String },
-    /// Put a board item on a track. `track`: a track's id or name, or `new` for a
-    /// track of its own (a video one goes on top of the others); left out, the
-    /// first track it fits on (one is added if there's none). `start`: right after the track's last clip.
-    /// `duration`: the rest of a video or sound, 3 s for an image or text.
-    /// `from`: where in a video or sound to start (0). `mode`: what if it
-    /// overlaps clips there (`fail`).
-    AddClip { item: String, track: Option<String>, start: Option<f64>, duration: Option<f64>, from: Option<f64>, volume: Option<f64>, fit: Option<ClipFit>, mode: Option<Mode> },
-    /// Move, trim or change a clip: give only what changes (`track` moves it to
-    /// another track). To trim its beginning, give `start`, `from` and `duration` together.
-    UpdateClip { clip: String, track: Option<String>, start: Option<f64>, duration: Option<f64>, from: Option<f64>, volume: Option<f64>, fit: Option<ClipFit>, mode: Option<Mode> },
+    RemoveTrack { #[serde(deserialize_with = "keys::one")] track: String },
+    /// Put a board item on a track. `track`: a track, or `new` for a track of its own (a video
+    /// one goes on top of the others); left out, the first track it fits on (one is added if
+    /// there's none). `start`: right after the track's last clip. `duration`: the rest of a video
+    /// or sound, 3 s for an image or text. `from`: where in a video or sound to start (0).
+    /// `mode`: what if it overlaps clips there (`fail`).
+    /// e.g. `{"op":"add_clip","item":"<item id>","track":"V1","start":4,"duration":2.5}`
+    AddClip {
+        item: String,
+        #[serde(default, deserialize_with = "keys::maybe")]
+        track: Option<String>,
+        start: Option<f64>, duration: Option<f64>, from: Option<f64>, volume: Option<f64>, fit: Option<ClipFit>, mode: Option<Mode>,
+    },
+    /// Move, trim or change a clip: give only what changes (`track` moves it to another track).
+    /// To trim its beginning, give `start`, `from` and `duration` together. `item`: show another
+    /// board item instead, in the same place for as long (from its beginning, unless `from`).
+    /// `ripple`: the clips after it on its track move by as much as its end does (a shorter
+    /// clip pulls them back, a longer one pushes them later).
+    /// e.g. `{"op":"update_clip","clip":"V1#2","duration":3,"ripple":true}`
+    UpdateClip {
+        #[serde(deserialize_with = "keys::one")]
+        clip: String,
+        #[serde(default, deserialize_with = "keys::maybe")]
+        track: Option<String>,
+        start: Option<f64>, duration: Option<f64>, from: Option<f64>, volume: Option<f64>, fit: Option<ClipFit>, mode: Option<Mode>,
+        item: Option<String>,
+        #[serde(default)]
+        ripple: bool,
+    },
     /// Remove a clip. `ripple`: the clips after it on its track move back to close the gap.
-    RemoveClip { clip: String, #[serde(default)] ripple: bool },
-    /// Cut a clip in two at time `at` on the timeline; the second part gets a new id.
-    SplitClip { clip: String, at: f64 },
-    /// Change the picture size, frame rate or background (`#rrggbb`).
-    Set { width: Option<u32>, height: Option<u32>, fps: Option<u32>, background: Option<String> },
+    RemoveClip { #[serde(deserialize_with = "keys::one")] clip: String, #[serde(default)] ripple: bool },
+    /// Cut a clip in two at time `at` on the timeline; the second part gets a new id (say it as `V1@<at>` in a later edit).
+    SplitClip { #[serde(deserialize_with = "keys::one")] clip: String, at: f64 },
+    /// Move several clips together, keeping how they sit to one another: `by` seconds (positive:
+    /// later, negative: earlier), or `to`, where the first of them is to start. `tracks`: also
+    /// that many tracks down (positive) or up, onto tracks of the same kind. `mode`: if they'd
+    /// overlap clips that stay, `fail` (says how far they can go) or `overwrite` (cut away what they cover).
+    /// e.g. `{"op":"move_clips","clips":["c4","c5"],"by":-1.5}`
+    MoveClips {
+        #[serde(deserialize_with = "keys::many")]
+        clips: Vec<String>,
+        by: Option<f64>, to: Option<f64>, #[serde(default)] tracks: i64, mode: Option<Mode>,
+    },
+    /// Two clips trade places: the later one starts where the earlier one started, the earlier
+    /// one ends where the later one ended, and what's between them on their track moves by the
+    /// difference in their lengths. On two tracks, each goes where the other was (same start, the other's track).
+    /// e.g. `{"op":"swap_clips","a":"V1#2","b":"V1#3"}`
+    SwapClips {
+        #[serde(deserialize_with = "keys::one")]
+        a: String,
+        #[serde(deserialize_with = "keys::one")]
+        b: String,
+    },
+    /// Move everything that starts at or after time `at` by `by` seconds: positive makes room
+    /// there, negative closes it (refused, saying how far it can go, if something's in the way).
+    /// `tracks`: only these (by default every unlocked one). A clip already on at `at` stays put.
+    /// e.g. `{"op":"shift","at":12,"by":2}`
+    Shift {
+        at: f64, by: f64,
+        #[serde(default, deserialize_with = "keys::maybe_many")]
+        tracks: Option<Vec<String>>,
+    },
+    /// Remove several clips. `ripple`: on each track, what follows moves back to close the gaps.
+    RemoveClips { #[serde(deserialize_with = "keys::many")] clips: Vec<String>, #[serde(default)] ripple: bool },
+    /// Close the gap at time `at` on `track`: what follows on it moves back to meet what's before.
+    /// `all_tracks`: everything after the gap on every unlocked track moves back with it.
+    /// e.g. `{"op":"close_gap","track":"V1","at":5}`
+    CloseGap { #[serde(deserialize_with = "keys::one")] track: String, at: f64, #[serde(default)] all_tracks: bool },
+    /// Change the picture size (`width` and `height`, or `aspect`: `16:9`, `9:16`, `1:1`, `4:5`,
+    /// `4:3`, `3:4`, `21:9`), the frame rate or the background (`#rrggbb`).
+    /// e.g. `{"op":"set","aspect":"9:16"}`
+    Set { width: Option<u32>, height: Option<u32>, aspect: Option<String>, fps: Option<u32>, background: Option<String> },
 }
 
 impl Op {
@@ -50,6 +112,11 @@ impl Op {
             Op::UpdateClip { .. } => "update_clip",
             Op::RemoveClip { .. } => "remove_clip",
             Op::SplitClip { .. } => "split_clip",
+            Op::MoveClips { .. } => "move_clips",
+            Op::SwapClips { .. } => "swap_clips",
+            Op::Shift { .. } => "shift",
+            Op::RemoveClips { .. } => "remove_clips",
+            Op::CloseGap { .. } => "close_gap",
             Op::Set { .. } => "set",
         }
     }
@@ -59,7 +126,7 @@ impl Op {
 pub fn read_ops(list: Vec<serde_json::Value>) -> Result<Vec<Op>> {
     list.into_iter().enumerate().map(|(n, v)| {
         let what = v.get("op").and_then(serde_json::Value::as_str).unwrap_or("?").to_string();
-        serde_json::from_value(v).map_err(|e| Error::invalid(format!("edit {} ({what}) can't be read: {e}", n + 1)))
+        serde_json::from_value(v).map_err(|e| Error::invalid(format!("edit {} ({what}) can't be read: {e}. Nothing was changed.", n + 1)))
     }).collect()
 }
 
@@ -105,7 +172,7 @@ fn on_frames(start: f64, duration: f64, fps: u32) -> (f64, f64) {
 }
 
 fn one(tl: &mut Timeline, op: Op, find: &dyn Fn(&str, &str) -> Option<Source>) -> Result<String> {
-    match op {
+    match keys::resolved(tl, op)? {
         Op::AddTrack { kind, name, at } => Ok(add_track(tl, kind, name, at)),
         Op::UpdateTrack { track, name, muted, hidden, solo, locked, volume } => {
             let i = track_of(tl, &track)?;
@@ -115,7 +182,7 @@ fn one(tl: &mut Timeline, op: Op, find: &dyn Fn(&str, &str) -> Option<Source>) -
             for (to, v) in [(&mut t.muted, muted), (&mut t.hidden, hidden), (&mut t.solo, solo), (&mut t.locked, locked)] {
                 if let Some(v) = v { *to = v; }
             }
-            Ok(format!("changed track {}", t.id))
+            Ok(format!("changed track {} ({})", t.id, t.name))
         }
         Op::MoveTrack { track, to } => {
             let i = track_of(tl, &track)?;
@@ -131,11 +198,38 @@ fn one(tl: &mut Timeline, op: Op, find: &dyn Fn(&str, &str) -> Option<Source>) -
             Ok(format!("removed track {} and its {} clips", t.id, t.clips.len()))
         }
         Op::AddClip { item, track, start, duration, from, volume, fit, mode } => add_clip(tl, find, &item, track.as_deref(), [start, duration, from], volume, fit, mode),
-        Op::UpdateClip { clip, track, start, duration, from, volume, fit, mode } => update_clip(tl, find, &clip, track.as_deref(), [start, duration, from], volume, fit, mode),
+        Op::UpdateClip { clip, track, start, duration, from, volume, fit, mode, item, ripple } =>
+            update_clip(tl, find, &clip, ClipChange { track, times: [start, duration, from], volume, fit, mode, item, ripple }),
         Op::RemoveClip { clip, ripple } => remove_clip(tl, &clip, ripple),
         Op::SplitClip { clip, at } => split(tl, &clip, at),
-        Op::Set { width, height, fps, background } => set(tl, width, height, fps, background),
+        Op::MoveClips { clips, by, to, tracks, mode } => group::move_clips(tl, &clips, (by, to), tracks, mode.unwrap_or_default()),
+        Op::SwapClips { a, b } => group::swap(tl, &a, &b, find),
+        Op::Shift { at, by, tracks } => group::shift(tl, at, by, tracks.as_deref()),
+        Op::RemoveClips { clips, ripple } => group::remove_clips(tl, &clips, ripple),
+        Op::CloseGap { track, at, all_tracks } => group::close_gap(tl, &track, at, all_tracks),
+        Op::Set { width, height, aspect, fps, background } => {
+            let (width, height) = match aspect {
+                Some(a) if width.is_none() && height.is_none() => { let (w, h) = shape(&a)?; (Some(w), Some(h)) }
+                Some(_) => return Err(Error::invalid("give aspect, or width and height, not both")),
+                None => (width, height),
+            };
+            set(tl, width, height, fps, background)
+        }
     }
+}
+
+/// The picture size of a shape like `9:16`.
+pub fn shape(aspect: &str) -> Result<(u32, u32)> {
+    Ok(match aspect.trim() {
+        "16:9" => (1920, 1080),
+        "9:16" => (1080, 1920),
+        "1:1" => (1080, 1080),
+        "4:5" => (1080, 1350),
+        "4:3" => (1440, 1080),
+        "3:4" => (1080, 1440),
+        "21:9" => (2560, 1080),
+        other => return Err(Error::invalid(format!("aspect \"{other}\" isn't one of 16:9, 9:16, 1:1, 4:5, 4:3, 3:4, 21:9: give width and height instead"))),
+    })
 }
 
 fn add_track(tl: &mut Timeline, kind: TrackKind, name: Option<String>, at: Option<usize>) -> String {
@@ -151,28 +245,8 @@ fn add_track(tl: &mut Timeline, kind: TrackKind, name: Option<String>, at: Optio
     format!("added track {id} ({name}) at place {at}")
 }
 
-#[allow(clippy::too_many_arguments)]
-fn update_clip(tl: &mut Timeline, find: &dyn Fn(&str, &str) -> Option<Source>, clip: &str, track: Option<&str>, [start, duration, from]: [Option<f64>; 3], volume: Option<f64>, fit: Option<ClipFit>, mode: Option<Mode>) -> Result<String> {
-    let (t, c) = tl.clip(clip).ok_or_else(|| no_clip(clip))?;
-    if tl.tracks[t].locked {
-        return Err(locked_track(&tl.tracks[t]));
-    }
-    let to = match track { Some(k) => unlocked(tl, k)?, None => t };
-    let mut moved = tl.tracks[t].clips.remove(c);
-    if let Some(v) = start { moved.start = v; }
-    if let Some(v) = duration { moved.duration = v; }
-    if let Some(v) = from { moved.from = v; }
-    if let Some(v) = volume { moved.volume = level(v)?; }
-    if let Some(v) = fit { moved.fit = v; }
-    let src = find(&moved.item, &moved.file).ok_or_else(|| Error::invalid(format!("its item {} isn't on the board any more", moved.item)))?;
-    check_clip(tl, &mut moved, &src, tl.tracks[to].kind)?;
-    let id = moved.id.clone();
-    place(tl, to, moved, mode.unwrap_or_default())?;
-    Ok(format!("changed clip {id}"))
-}
-
 fn remove_clip(tl: &mut Timeline, clip: &str, ripple: bool) -> Result<String> {
-    let (t, c) = tl.clip(clip).ok_or_else(|| no_clip(clip))?;
+    let (t, c) = tl.clip(clip).ok_or_else(|| no_clip(tl, clip))?;
     if tl.tracks[t].locked {
         return Err(locked_track(&tl.tracks[t]));
     }
@@ -236,8 +310,8 @@ fn track_name(n: &str) -> Result<String> {
 
 pub fn track_of(tl: &Timeline, key: &str) -> Result<usize> {
     tl.track(key).ok_or_else(|| {
-        let have: Vec<String> = tl.tracks.iter().map(|t| format!("{} ({})", t.id, t.name)).collect();
-        Error::invalid(format!("there's no track \"{}\" (there are: {})", key.trim(), have.join(", ")))
+        let have: Vec<String> = tl.tracks.iter().enumerate().map(|(i, t)| format!("{} {} ({}, place {i})", t.name, t.id, if t.kind == TrackKind::Video { "video" } else { "audio" })).collect();
+        Error::invalid(format!("there's no track \"{}\": there are {} (say one by its name, id or place; add one with add_track)", key.trim(), have.join(", ")))
     })
 }
 
@@ -250,6 +324,6 @@ pub fn locked_track(t: &Track) -> Error {
     Error::invalid(format!("track {} ({}) is locked: unlock it first", t.id, t.name))
 }
 
-pub fn no_clip(id: &str) -> Error {
-    Error::invalid(format!("there's no clip \"{}\" on this timeline", id.trim()))
+pub fn no_clip(tl: &Timeline, id: &str) -> Error {
+    Error::invalid(format!("there's no clip \"{}\"{}", id.trim(), keys::listed(tl)))
 }

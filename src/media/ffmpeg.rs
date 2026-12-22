@@ -17,8 +17,6 @@ const BUILT_WITH: &str = env!("MOODBOARD_FFMPEG_DIR");
 pub struct Ffmpeg {
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,
-    /// The H.264 encoder to use, and its quality settings.
-    pub h264: Vec<String>,
     pub version: String,
 }
 
@@ -57,17 +55,11 @@ impl Ffmpeg {
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
         let version = out(&["-hide_banner", "-version"])?.split_whitespace().nth(2).unwrap_or("?").to_string();
         let encoders = out(&["-hide_banner", "-encoders"])?;
-        let has = |name: &str| encoders.lines().any(|l| l.split_whitespace().nth(1) == Some(name));
-        let h264: Vec<&str> = if has("h264_videotoolbox") {
-            vec!["-c:v", "h264_videotoolbox", "-q:v", "70", "-allow_sw", "1"]
-        } else if has("libx264") {
-            vec!["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]
-        } else if has("libopenh264") {
-            vec!["-c:v", "libopenh264", "-b:v", "8M"]
-        } else {
-            return Err("this ffmpeg can't make H.264 video".into());
-        };
-        Ok(Ffmpeg { ffmpeg, ffprobe, h264: h264.into_iter().map(String::from).collect(), version })
+        // (video's made one way everywhere: with x264, which the ffmpeg the build fetches has)
+        if !encoders.lines().any(|l| l.split_whitespace().nth(1) == Some("libx264")) {
+            return Err(format!("{} has no libx264 to make H.264 video with: use the ffmpeg the build fetches", ffmpeg.display()));
+        }
+        Ok(Ffmpeg { ffmpeg, ffprobe, version })
     }
 
     /// ffmpeg, quiet, never reading the terminal.

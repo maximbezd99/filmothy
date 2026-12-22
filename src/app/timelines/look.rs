@@ -4,7 +4,7 @@
 
 use super::AppState;
 use crate::error::{Error, Result};
-use crate::media::render::{Canvas, Levels, Plan, frame_at, levels, mix, text_card};
+use crate::media::render::{Canvas, Levels, Plan, frame_at, frame_jpeg, levels, mix, text_card};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use utoipa::{IntoParams, ToSchema};
@@ -32,7 +32,7 @@ pub struct LevelsOut {
     pub step: f64,
     #[schema(value_type = Vec<Object>)]
     pub levels: Vec<Levels>,
-    /// The loudest moment, in dB below full scale (0: it clips).
+    /// The loudest moment, in dB below full scale (about -0.2 at most: louder would be turned down there).
     pub peak_db: f64,
     /// What couldn't be heard, and why.
     pub warnings: Vec<String>,
@@ -62,9 +62,9 @@ impl AppState {
         }
         let size = plan.out_size(width.min(3840));
         tokio::task::spawn_blocking(move || {
-            let (canvas, missing) = frame_at(&media, &plan, n, size, &scratch);
+            let (jpeg, missing) = frame_jpeg(&media, &plan, n, size, &scratch, 88).map_err(Error::internal)?;
             warnings.extend(missing);
-            Ok((canvas.jpeg(88).map_err(Error::internal)?, warnings))
+            Ok((jpeg, warnings))
         }).await.map_err(|e| Error::internal(e.to_string()))?
     }
 
@@ -105,8 +105,8 @@ impl AppState {
             let peak_db = lv.iter().map(|l| l.peak_db).fold(-90.0, f64::max);
             let mut warnings = warnings;
             warnings.extend(missing);
-            if peak_db >= -0.1 {
-                warnings.push("it clips (reaches full scale): turn some volumes down".into());
+            if peak_db >= 20.0 * (crate::media::render::Limiter::CEILING as f64).log10() - 0.05 {
+                warnings.push("it's so loud in places that it's turned down there (so as not to go past full scale): turn some volumes down".into());
             }
             if peak_db <= -60.0 {
                 warnings.push("it's silent there".into());

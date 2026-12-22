@@ -2,7 +2,9 @@
 //! one after another, piped into ffmpeg to be encoded, with the mixed sound.
 
 use super::audio::{RATE, mix, write_wav};
-use super::compose::Canvas;
+use super::compose::draw_all;
+use super::pace::{Pace, Paced};
+use super::pic::{Frame, Pic};
 use super::reader::VideoReader;
 use super::sources::Sources;
 use super::{Layer, Plan, Visual};
@@ -26,7 +28,7 @@ pub struct Progress {
 /// What a layer shows while it's on: a video being read, or one picture.
 enum Source {
     Video(Box<VideoReader>),
-    Fixed(std::sync::Arc<Vec<u8>>),
+    Fixed(std::sync::Arc<Pic>),
     /// It can't be shown: why (until it's said).
     Failed(String),
     /// It can't be shown (said once).
@@ -52,7 +54,7 @@ pub fn export(sources: &Sources, plan: &Plan, (from, to): (u64, u64), max_w: u32
         drop(samples);
         let mut enc = encoder(sources, plan, size, &wav, &part)?;
         let mut pipe = enc.stdin().ok_or("ffmpeg took no frames")?;
-        let fed = feed(sources, plan, (from, to), size, scratch, progress, &mut pipe, &mut missing);
+        let fed = feed(sources, plan, (from, to), (size, Pace::FULL), scratch, progress, &mut pipe, &mut missing);
         drop(pipe);
         let done = enc.finish();
         fed?;
@@ -71,11 +73,11 @@ pub fn export(sources: &Sources, plan: &Plan, (from, to): (u64, u64), max_w: u32
 /// ffmpeg, encoding raw frames from its input, with the sound from `wav`.
 fn encoder(sources: &Sources, plan: &Plan, (w, h): (u32, u32), wav: &Path, out: &Path) -> Result<Running, String> {
     let mut c = sources.ff.command();
-    // (frames come as YUV, BT.709: made here, see Canvas::yuv420)
+    // (frames come as YUV, BT.709: see pic.rs)
     c.args(["-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]);
     c.args(["-s", &format!("{w}x{h}"), "-framerate", &plan.fps.to_string(), "-i", "pipe:0"]);
     c.arg("-i").arg(wav);
-    c.args(["-map", "0:v:0", "-map", "1:a:0"]).args(&sources.ff.h264);
+    c.args(["-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]);
     c.args(["-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]);
     c.args(["-c:a", "aac", "-b:a", "192k", "-ar", &RATE.to_string(), "-movflags", "+faststart", "-f", "mp4"]).arg(out);
     c.stdin(Stdio::piped());
@@ -83,31 +85,19 @@ fn encoder(sources: &Sources, plan: &Plan, (w, h): (u32, u32), wav: &Path, out: 
 }
 
 /// Put each frame together and hand it to the encoder (from a thread of its own,
-/// so that the next frame is being made meanwhile).
+/// so that the next frame is being made meanwhile), at `pace`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn feed(sources: &Sources, plan: &Plan, (from, to): (u64, u64), size: (u32, u32), scratch: &Path, progress: &Progress, pipe: &mut (impl Write + Send), missing: &mut Vec<String>) -> Result<(), String> {
+pub(super) fn feed(sources: &Sources, plan: &Plan, (from, to): (u64, u64), (size, pace): ((u32, u32), Pace), scratch: &Path, progress: &Progress, pipe: &mut (impl Write + Send), missing: &mut Vec<String>) -> Result<(), String> {
     use std::sync::mpsc::sync_channel;
-    let (tx, made) = sync_channel::<Canvas>(2);
-    let (spare, back) = sync_channel::<Canvas>(3);
-    let (to_write, converted) = sync_channel::<Vec<u8>>(2);
-    let (spare_yuv, back_yuv) = sync_channel::<Vec<u8>>(3);
+    let (tx, made) = sync_channel::<Frame>(2);
+    let (spare, back) = sync_channel::<Frame>(3);
+    let mut paced = Paced::new(pace);
     std::thread::scope(|s| {
-        // (three at once: frames are put together, turned into YUV, and written)
-        s.spawn(move || {
-            for c in made {
-                let mut yuv = back_yuv.try_recv().unwrap_or_default();
-                c.yuv420(&mut yuv);
-                let _ = spare.try_send(c);
-                if to_write.send(yuv).is_err() {
-                    break;
-                }
-            }
-        });
         let writer = s.spawn(move || -> Result<(), String> {
-            for (k, yuv) in converted.into_iter().enumerate() {
-                pipe.write_all(&yuv).map_err(|e| format!("the encoder stopped taking frames: {e}"))?;
+            for (k, f) in made.into_iter().enumerate() {
+                pipe.write_all(&f.px).map_err(|e| format!("the encoder stopped taking frames: {e}"))?;
                 progress.done.store(k as u64 + 1, Ordering::Relaxed);
-                let _ = spare_yuv.try_send(yuv);
+                let _ = spare.try_send(f);
             }
             Ok(())
         });
@@ -131,9 +121,10 @@ pub(super) fn feed(sources: &Sources, plan: &Plan, (from, to): (u64, u64), size:
                 let _ = writer.join();
                 return Err("stopped".into());
             }
-            let mut canvas = back.try_recv().unwrap_or_else(|_| Canvas::new(size, plan.background));
-            draw(sources, plan, n, size, scratch, &mut on, &mut canvas, missing);
-            if tx.send(canvas).is_err() {
+            paced.wait(1.0 / plan.fps as f64);
+            let mut frame = back.try_recv().unwrap_or_else(|_| Frame::new(size));
+            draw(sources, plan, n, (size, scratch), &mut on, &mut frame, missing);
+            if tx.send(frame).is_err() {
                 break;
             }
         }
@@ -165,29 +156,24 @@ fn open(sources: &Sources, layer: &Layer, t: f64, size: (u32, u32), scratch: &Pa
 }
 
 /// Frame `n`, from the layers' sources (opened as they come on, let go as they end).
-#[allow(clippy::too_many_arguments)]
-fn draw(sources: &Sources, plan: &Plan, n: u64, size: (u32, u32), scratch: &Path, on: &mut HashMap<usize, Source>, canvas: &mut Canvas, missing: &mut Vec<String>) {
+fn draw(sources: &Sources, plan: &Plan, n: u64, (size, scratch): ((u32, u32), &Path), on: &mut HashMap<usize, Source>, frame: &mut Frame, missing: &mut Vec<String>) {
     on.retain(|&i, _| { let l = &plan.layers[i]; n < l.start + l.frames });
-    let mut first = true;
-    for (i, layer) in plan.layers.iter().enumerate() {
-        if n < layer.start || n >= layer.start + layer.frames {
-            continue;
-        }
+    let showing: Vec<usize> = plan.layers.iter().enumerate().filter(|(_, l)| n >= l.start && n < l.start + l.frames).map(|(i, _)| i).collect();
+    // (each video read on to the frame shown now, then all drawn)
+    for &i in &showing {
+        let layer = &plan.layers[i];
         let t = layer.source_time(n, plan.fps);
         let src = on.entry(i).or_insert_with(|| open(sources, layer, t, size, scratch));
-        if let Source::Failed(e) = src {
-            missing.push(std::mem::take(e));
-            *src = Source::Gone;
+        match src {
+            Source::Video(r) => { r.at(t); }
+            Source::Failed(e) => { missing.push(std::mem::take(e)); *src = Source::Gone }
+            Source::Fixed(_) | Source::Gone => {}
         }
-        let p: &[u8] = match src {
-            Source::Video(r) => r.at(t),
-            Source::Fixed(p) => p,
-            Source::Gone | Source::Failed(_) => continue,
-        };
-        if first { canvas.base(p, plan.background) } else { canvas.over(p) }
-        first = false;
     }
-    if first {
-        canvas.clear(plan.background);
-    }
+    let pics: Vec<&Pic> = showing.iter().filter_map(|i| match &on[i] {
+        Source::Video(r) => Some(r.pic()),
+        Source::Fixed(p) => Some(&**p),
+        Source::Gone | Source::Failed(_) => None,
+    }).collect();
+    draw_all(frame, &pics, plan.background);
 }

@@ -126,7 +126,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await p.mouse.click(at(0), ruler.y + 8); await p.locator(T + '.tl-play').click(); await p.waitForTimeout(1000);
   const t1 = await p.locator(T + '.tl-clock').textContent();
   ok('it plays', !/^0:00\.00/.test(t1), t1);
-  const how = await p.evaluate((sel) => { const pl = document.querySelector(sel + '.tl')._ctl.player; return { stream: !!pl.stream, near: Math.abs(pl.vid.currentTime - pl.t) < 0.1, sound: !pl.vid.muted, shown: pl.stage.classList.contains('live') }; }, T);
+  const how = await p.evaluate((sel) => { const pl = document.querySelector(sel + '.tl')._ctl.player; return { stream: !!pl.feed, near: Math.abs(pl.vid.currentTime - pl.t) < 0.1, sound: !pl.vid.muted, shown: pl.stage.classList.contains('live') }; }, T);
   ok('it plays the video the server makes as it plays, with its sound; the playhead goes by it', how.stream && how.near && how.sound && how.shown, how);
   await p.screenshot({ path: process.env.OUT + '/edit.png' });
 
@@ -137,19 +137,21 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await p.evaluate(() => moodboard.select(null));
   let rl = await p.locator(T + '.tl-ruler').boundingBox(); await p.mouse.click(rl.x + 20, rl.y + 8);
   ok('a click on the tracks doesn\'t select the timeline', await p.evaluate(() => !moodboard.selectedId));
-  let ln = await p.locator(T + '.tl-lane').first().boundingBox(); await p.mouse.move(ln.x + 40, ln.y + 10);
+  // (over the first track, where it's in view: zooming keeps the playhead where it is, so the tracks may be scrolled along)
+  const overLane = async () => { const l = await p.locator(T + '.tl-lane').first().boundingBox(), sc = await p.locator(T + '.tl-scroll').boundingBox(); await p.mouse.move(Math.max(l.x, sc.x) + 40, l.y + 10); };
+  await overLane();
   let v0 = await view(); await p.mouse.wheel(0, 120); await pause(); let v1 = await view();
   ok('up and down over the tracks pans the board', Math.abs(v0.y - v1.y - 120) < 2 && v0.s === v1.s, [v0, v1]);
   v0 = await view(); await p.mouse.wheel(120, 0); await pause(); v1 = await view();
   ok('sideways, with all of them in view: the board\'s too', Math.abs(v0.x - v1.x - 120) < 2, [v0.x, v1.x]);
   // (zoomed in, the lanes are wider than the panel: they scroll across)
   for (let i = 0; i < 2; i++) await p.locator(T + '.tl-zoom').nth(1).click();
-  ln = await p.locator(T + '.tl-lane').first().boundingBox(); await p.mouse.move(ln.x + 40, ln.y + 10);
-  v0 = await view(); await p.mouse.wheel(120, 0); await pause(); v1 = await view();
-  ok('sideways scrolls the tracks, not the board', await left() > 0 && v0.x === v1.x && v0.y === v1.y, [await left(), v0, v1]);
+  await overLane();
+  let lz = await left(); v0 = await view(); await p.mouse.wheel(120, 0); await pause(); v1 = await view();
+  ok('sideways scrolls the tracks, not the board', await left() > lz && v0.x === v1.x && v0.y === v1.y, [lz, await left(), v0, v1]);
   let l0 = await left(); v0 = await view(); await p.mouse.wheel(0, 150); await pause(); v1 = await view();
   ok('up and down still pans the board, the tracks stay', await left() === l0 && Math.abs(v0.y - v1.y - 150) < 2, [l0, await left(), v0.y, v1.y]);
-  ln = await p.locator(T + '.tl-lane').first().boundingBox(); await p.mouse.move(ln.x + 40, ln.y + 10);
+  await overLane();
   l0 = await left(); await p.keyboard.down('Shift'); await p.mouse.wheel(0, 150); await p.keyboard.up('Shift'); await pause();
   ok('Shift and a mouse wheel scroll them', await left() > l0, [l0, await left()]);
   v0 = await view(); for (let i = 0; i < 30; i++) { await p.mouse.wheel(300, 0); await p.waitForTimeout(30); } await pause(); v1 = await view();

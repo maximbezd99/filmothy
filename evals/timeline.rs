@@ -196,7 +196,7 @@ fn renders() {
     // (the preview's stream: from the start, and from the middle)
     let mut live_wrong = 0;
     for from in [0u32, 70] {
-        let (bytes, _) = gather(|take| render::live_video(&sources, &plan, from as u64, 640, &scratch, take));
+        let (bytes, _) = gather(|take| render::live_video(&sources, &plan, (from as u64, render::Quality::Preview(640)), &scratch, take));
         let file = scratch.join(format!("live{from}.mp4"));
         fs::write(&file, bytes).unwrap();
         let got = frames_of(&ff, &file, (640, 360), "gray", 1);
@@ -228,11 +228,13 @@ fn renders() {
     r.at_most("flash to beep, worst gap (ms)", (av * 1000.0).round(), 10.0, true);
     r.at_most("flashes and beeps off their moment, worst (ms)", (placed * 1000.0).round(), 10.0, true);
     // (the preview's sound, from 1 s: its beeps where they are in the export)
-    let (bytes, _) = gather(|take| render::live_audio(&sources, &plan, 30, take));
+    let (bytes, _) = gather(|take| render::live_audio(&sources, &plan, (30, render::Quality::Preview(640)), take));
     let file = scratch.join("live.m4a");
     fs::write(&file, bytes).unwrap();
     let live = sound_of(&ff, &file);
-    let off = [1.5, 3.5, 4.75].iter().map(|&want| (onset(&live, want - 1.25) + 1.0 - render::AUDIO_LEAD as f64 / 48000.0 - want).abs()).fold(0.0, f64::max);
+    // (it starts on the grid of AAC frames at or before 1 s, its lead-in before that: as the server says)
+    let starts = (render::sound_start(&plan, 30) as f64 - render::AUDIO_LEAD as f64) / 48000.0;
+    let off = [1.5, 3.5, 4.75].iter().map(|&want| (onset(&live, want - 1.25 - starts + 1.0) + starts - want).abs()).fold(0.0, f64::max);
     r.at_most("live stream sound, from 1 s: beeps off their moment, worst (ms)", (off * 1000.0).round(), 10.0, true);
 
     // speed: 1080p, two cuts of video, a picture and a title over them, music
@@ -251,10 +253,10 @@ fn renders() {
     let speed = 10.0 / t0.elapsed().as_secs_f64();
     r.at_least("1080p export, times real time", (speed * 100.0).round() / 100.0, 3.0, release);
     let t0 = Instant::now();
-    let (_, first) = gather(|take| render::live_video(&sources, &plan, 120, 1280, &scratch, take));
+    let (_, first) = gather(|take| render::live_video_paced(&sources, &plan, (120, render::Quality::Preview(1280)), render::Pace::FULL, &scratch, take));
     let speed = (plan.frames - 120) as f64 / 30.0 / t0.elapsed().as_secs_f64();
     r.at_most("live stream of it at 1280 px from 4 s: first frame sent (ms)", (first * 1000.0).round(), 400.0, release);
-    r.at_least("live stream of it at 1280 px, times real time", (speed * 100.0).round() / 100.0, 2.0, release);
+    r.at_least("live stream of it at 1280 px, as fast as it's taken, times real time", (speed * 100.0).round() / 100.0, 2.0, release);
     // (colour: what's exported looks like what the frame API shows, title and see-through picture too)
     let rgb = frames_of(&ff, &out, (1920, 1080), "rgba", 4);
     let worst = [40u64, 75, 200, 230].iter().map(|&n| {

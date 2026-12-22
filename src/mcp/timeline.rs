@@ -41,26 +41,65 @@ pub struct CreateTimeline {
 pub struct TimelineId {
     /// The timeline's item id. Leave it out to list the board's timelines.
     pub id: Option<String>,
+    /// Also say what changed since this revision (yours, or the user's edits in the page): each
+    /// clip moved, trimmed, added or removed, and what each edit since did.
+    pub since: Option<u64>,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct EditTimeline {
     /// The timeline's item id.
     pub id: String,
-    /// The edits, made in order, all or none. Each is an object with `op`:
-    /// `add_clip` {item, track? (a track's id or name, or `new`), start?, duration?, from?, volume?, fit? (contain|cover), mode?},
-    /// `update_clip` {clip, track?, start?, duration?, from?, volume?, fit?, mode?},
-    /// `remove_clip` {clip, ripple?}, `split_clip` {clip, at},
-    /// `add_track` {kind: video|audio, name?, at?},
-    /// `update_track` {track, name?, muted?, hidden?, solo?, locked?, volume?},
-    /// `move_track` {track, to}, `remove_track` {track},
-    /// `set` {width?, height?, fps?, background?}.
-    /// Times are seconds. `mode` (when a clip would overlap others on its track):
-    /// `fail` (default), `overwrite` (cut away what it covers) or `insert` (move what follows later).
+    /// The edits, made in order, all or none. Each is an object with `op`.
+    /// Say a track by its name (`V1`), id (`t1`) or place (`0` is the top); a clip by its id (`c3`),
+    /// its place on its track (`V1#2` the second, `V1#-1` the last) or a moment (`V1@12.5`, the
+    /// clip on V1 at 12.5 s; good for a part made by split_clip earlier in the same list).
+    /// Times are seconds. `?`: may be left out.
+    /// - `add_clip` {item, track?, start?, duration?, from?, volume?, fit?, mode?}: put a board item on a track.
+    ///   track: a track, or `new` (a track of its own); left out, the first that fits. start: after the
+    ///   track's last clip. duration: the rest of a video or sound, 3 s for an image or text. from: where
+    ///   in the video or sound to start. volume 0–4 (1 as it is). fit: `contain` (whole) or `cover` (fill).
+    ///   e.g. {"op":"add_clip","item":"<id>","track":"V1","start":4,"duration":2.5}
+    /// - `update_clip` {clip, track?, start?, duration?, from?, volume?, fit?, mode?, item?, ripple?}: move,
+    ///   trim or change a clip; give only what changes. item: show another board item in the same place
+    ///   for as long. ripple: what follows on its track moves by as much as its end did.
+    ///   e.g. {"op":"update_clip","clip":"V1#2","duration":3,"ripple":true}
+    /// - `remove_clip` {clip, ripple?}: ripple closes the gap. e.g. {"op":"remove_clip","clip":"c4","ripple":true}
+    /// - `split_clip` {clip, at}: cut in two at time at; the second part is a new clip (say it as V1@<at>).
+    /// - `move_clips` {clips: [...], by? | to?, tracks?, mode?}: move clips together, `by` seconds (positive:
+    ///   later, negative: earlier) or so the first starts at `to`; tracks: also that many tracks down (+) or up (-).
+    ///   e.g. {"op":"move_clips","clips":["c4","c5"],"by":-1.5}
+    /// - `swap_clips` {a, b}: two clips trade places (what's between moves by the difference in their
+    ///   lengths). e.g. {"op":"swap_clips","a":"V1#2","b":"V1#3"}
+    /// - `shift` {at, by, tracks?}: everything starting at or after `at` moves by `by` (positive makes room,
+    ///   negative closes it). e.g. {"op":"shift","at":12,"by":2}
+    /// - `remove_clips` {clips: [...], ripple?}
+    /// - `close_gap` {track, at, all_tracks?}: what follows the gap at `at` moves back to meet what's
+    ///   before it (all_tracks: on every track). e.g. {"op":"close_gap","track":"V1","at":7.5}
+    /// - `add_track` {kind: video|audio, name?, at?}: a video track goes on top, an audio one at the bottom.
+    ///   e.g. {"op":"add_track","kind":"audio","name":"Music"}
+    /// - `update_track` {track, name?, muted?, hidden?, solo?, locked?, volume?}
+    ///   e.g. {"op":"update_track","track":"Music","volume":0.3}
+    /// - `move_track` {track, to}, `remove_track` {track}
+    /// - `set` {aspect? | width? height?, fps?, background?}: aspect 16:9, 9:16, 1:1, 4:5, 4:3, 3:4 or 21:9.
+    ///   e.g. {"op":"set","aspect":"9:16"}
+    ///
+    /// `mode` (when a clip would overlap others on its track): `fail` (default: refused, saying what's in
+    /// the way), `overwrite` (cut away what it covers) or `insert` (move what follows later).
+    #[serde(default)]
     #[schema(value_type = Vec<Object>)]
     pub ops: Vec<Value>,
-    /// Make the edits only if the timeline is still at this revision (`rev`), so as not to undo someone else's changes.
+    /// Make the edits only if the timeline is still at this revision (`rev`), so as not to undo someone
+    /// else's changes (if it moved on, the error says what changed).
     pub rev: Option<u64>,
+    /// Only see what the edits would make (what each would do, what would change, and the timeline
+    /// after): nothing is kept.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Undo: put the timeline back as it was at this revision first (as a new revision), then make
+    /// `ops` (if any). The revision before your last edit is its `rev` - 1. The app keeps each
+    /// timeline's last 50 or so revisions, made since it started.
+    pub revert_to: Option<u64>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -148,21 +187,31 @@ async fn create(s: &Shared, a: Result<CreateTimeline>) -> Result<Value> {
 }
 
 async fn get(s: &Shared, a: Result<TimelineId>) -> Result<Value> {
-    let Some(id) = a?.id else {
+    let a = a?;
+    let Some(id) = a.id else {
         return Ok(text_result(&json!({ "timelines": s.timelines().await? })));
     };
-    let v = s.timeline_view(&id).await?;
+    let v = s.timeline_since(&id, a.since).await?;
+    let mut more = json!({ "timeline": v.timeline, "gaps": v.gaps, "warnings": v.warnings });
+    if let Some(since) = &v.since {
+        more["since"] = json!(since);
+    }
     Ok(json!({ "content": [
         { "type": "text", "text": v.summary },
-        { "type": "text", "text": serde_json::to_string(&json!({ "timeline": v.timeline, "gaps": v.gaps, "warnings": v.warnings })).unwrap() },
+        { "type": "text", "text": serde_json::to_string(&more).unwrap() },
     ] }))
 }
 
 async fn edit(s: &Shared, a: Result<EditTimeline>) -> Result<Value> {
     let a = a?;
-    let out = s.edit_timeline(&a.id, &ops(a.ops)?, a.rev).await?;
+    let how = crate::app::EditHow { dry_run: a.dry_run, key: None, revert_to: a.revert_to };
+    let out = s.edit_timeline(&a.id, &ops(a.ops)?, a.rev, how).await?;
     let v = out.view;
-    Ok(text_result(&json!({ "did": out.did, "rev": v.timeline.timeline.rev, "duration": v.timeline.duration, "summary": v.summary, "warnings": v.warnings })))
+    let mut said = json!({ "did": out.did, "changes": out.changes, "rev": v.timeline.timeline.rev, "duration": v.timeline.duration, "summary": v.summary, "warnings": v.warnings });
+    if out.dry_run {
+        said["dry_run"] = json!("nothing was kept: this is what the edits would make");
+    }
+    Ok(text_result(&said))
 }
 
 async fn view(s: &Shared, a: Result<ViewTimeline>) -> Result<Value> {

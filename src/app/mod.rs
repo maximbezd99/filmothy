@@ -32,7 +32,8 @@ pub use generate::{GenerateBody, RefInput, VideoBody, keys::read_key_file};
 pub use pick::{Pick, Picked, pick};
 pub use search::{Hit, SearchOut, Source, Store, TextKeys, wanted};
 pub use settings::Settings;
-pub use timelines::{ClipView, EditOut, FramesQuery, Gap, LevelsOut, LivePart, NewTimeline, RenderBody, RenderOut, TimelineView};
+pub use timelines::{ClipView, EditHow, EditOut, FramesQuery, Gap, LevelsOut, LiveOut, LivePart, NewTimeline, RenderBody, RenderOut, TimelineView};
+pub use crate::media::render::Quality;
 pub use views::out::*;
 pub use crate::openrouter::{images::{ImageModel, ImagePrice}, videos::{Audio, VideoModel, VideoPrice}};
 
@@ -79,7 +80,11 @@ pub struct AppState {
     /// ffmpeg, to render timelines and read sounds with (or why it isn't there).
     media: std::result::Result<Arc<crate::media::render::Sources>, String>,
     renders: timelines::Renders,
+    /// Timelines being played as they're made, for pages' previews.
+    lives: timelines::Lives,
     sounds: sounds::Sounds,
+    /// Timelines' recent revisions, and edits made with a key (so one sent again isn't made twice).
+    edits_done: timelines::EditsDone,
 }
 
 pub type Shared = Arc<AppState>;
@@ -106,7 +111,9 @@ impl AppState {
             watch: Default::default(),
             media: crate::media::ffmpeg::Ffmpeg::find().map(|ff| Arc::new(crate::media::render::Sources::new(ff))),
             renders: Default::default(),
+            lives: Default::default(),
             sounds: Default::default(),
+            edits_done: Default::default(),
         }
     }
 

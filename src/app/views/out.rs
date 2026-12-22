@@ -50,7 +50,7 @@ pub struct ItemOut {
 }
 
 /// A timeline, and how long it is.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct TimelineOut {
     #[serde(flatten)]
     pub timeline: Timeline,

@@ -86,12 +86,11 @@ fn main() {
     let _ = (window, runtime);
 }
 
-/// Where the ffmpeg in use is, its version and how it makes H.264 (`cargo app` copies it into the app).
+/// Where the ffmpeg in use is, and its version (`cargo app` copies it into the app).
 fn say_ffmpeg(dir: bool) {
     match moodboard::media::ffmpeg::Ffmpeg::find() {
         Ok(f) if dir => println!("{}", f.ffmpeg.parent().unwrap_or(&f.ffmpeg).display()),
-        Ok(f) => println!("ffmpeg {} at {}
-H.264: {}", f.version, f.ffmpeg.display(), f.h264.join(" ")),
+        Ok(f) => println!("ffmpeg {} at {}", f.version, f.ffmpeg.display()),
         Err(e) => {
             eprintln!("{e}");
             std::process::exit(1);
