@@ -119,7 +119,7 @@ pub struct Import {
     pub names: Vec<String>,
 }
 
-/// What a file imports or re-exports, with the paths as they're in web/.
+/// What a file imports or re-exports, with the paths as they're in src/web/.
 pub fn imports(s: &Source) -> Vec<Import> {
     let mut out = vec![];
     let mut at = 0;

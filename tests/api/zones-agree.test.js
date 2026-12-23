@@ -1,7 +1,7 @@
 // The server (`zone_tags`) and the page (what it outlines and moves with a zone) each work out what's in a zone.
 const { test } = require('node:test'), { setup, assert, png } = require('./helpers');
 const t = setup({ name: 'zones-agree' });
-const geometry = import('../../web/lib/geometry.js');
+const geometry = import('../../src/web/lib/geometry.js');
 
 // The same every run, so that a failure can be run again.
 let seed = 7;

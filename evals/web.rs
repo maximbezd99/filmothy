@@ -1,8 +1,8 @@
-//! The page's structure (web/), measured as architecture.rs measures the server's.
+//! The page's structure (src/web/), measured as architecture.rs measures the server's.
 //! `cargo test --test web -- --nocapture` prints every measure next to its target.
 //!
 //! Folders, lowest first; one uses only what's in itself or below, so the features never use
-//! each other: they meet through the board's functions and web/core/hooks.js.
+//! each other: they meet through the board's functions and src/web/core/hooks.js.
 
 #[path = "web/js.rs"]
 mod js;
@@ -37,7 +37,7 @@ const MAX_LINE: usize = 160;
 const PURE: &[&str] = &["lib/", "timeline/model.js", "timeline/group.js"];
 const PAGE_WORDS: &[&str] = &["document", "window", "localStorage", "fetch", "navigator"];
 
-/// Where requests are made: web/core/api.js, and what reads bytes as they come (web/gpu/cards.js in a worker).
+/// Where requests are made: src/web/core/api.js, and what reads bytes as they come (src/web/gpu/cards.js in a worker).
 const FETCHES: &[&str] = &["core/api.js", "gpu/cards.js", "timeline/stream.js", "timeline/frames.js"];
 
 fn folder(rel: &str) -> &str {
@@ -99,7 +99,7 @@ fn long_lines(s: &Source) -> Vec<String> {
     lines.filter(|(_, long)| *long > MAX_LINE).map(|(n, long)| format!("{}:{} ({long} characters)", s.rel, n + 1)).collect()
 }
 
-/// Files a comment names (`stream.js`, `web/ui/dom.js`) that aren't in the repository.
+/// Files a comment names (`stream.js`, `src/web/ui/dom.js`) that aren't in the repository.
 fn dead_paths(s: &Source, all: &[String]) -> Vec<String> {
     let mut out = vec![];
     for (n, (raw, code)) in s.raw.lines().zip(s.code.lines()).enumerate() {
@@ -121,7 +121,7 @@ fn dead_paths(s: &Source, all: &[String]) -> Vec<String> {
 
 fn repository(repo: &Path) -> Vec<String> {
     let mut found = vec![];
-    for (dir, ext) in ["web", "src", "tests", "evals", "build"].iter().flat_map(|d| ["js", "rs", "css", "html", "md"].map(|x| (d, x))) {
+    for (dir, ext) in ["src", "tests", "evals"].iter().flat_map(|d| ["js", "rs", "css", "html", "md"].map(|x| (d, x))) {
         files(&repo.join(dir), ext, &mut found);
     }
     let rel = |p: &Path| p.strip_prefix(repo).unwrap().to_string_lossy().replace('\\', "/");
@@ -171,7 +171,7 @@ fn sizes(web: &[Source], css: &[Source], tests: &[Source]) -> Vec<Measure> {
 
 fn measure() -> Vec<Measure> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let [web, css, html] = ["js", "css", "html"].map(|x| sources(&repo.join("web"), x));
+    let [web, css, html] = ["js", "css", "html"].map(|x| sources(&repo.join("src/web"), x));
     let tests = sources(&repo.join("tests"), "js");
     let pure = web.iter().filter(|s| PURE.iter().any(|p| s.rel.starts_with(p)));
     let quiet = web.iter().filter(|s| !FETCHES.contains(&s.rel.as_str()));

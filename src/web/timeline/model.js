@@ -1,5 +1,5 @@
-// A timeline's rules, kept the same as the server's in src/media/render/mod.rs and
-// src/board/timeline/place.rs.
+// A timeline's rules, kept the same as the server's in src/server/media/render/mod.rs and
+// src/server/board/timeline/place.rs.
 
 import { clockTime } from '../lib/format.js';
 

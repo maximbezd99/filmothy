@@ -1,49 +1,49 @@
 # Moodboard
 
-A local mood board. One Rust binary (axum) serves the REST API, an MCP server for assistants, and the browser UI in `web/`, which is plain ES modules built into the binary. A board is a folder on disk with an index file. People and assistants work on it at the same time, so every change shows in every open page within a second.
+A local mood board. One Rust binary (axum) serves the REST API, an MCP server for assistants, and the browser UI in `src/web/`, which is plain ES modules built into the binary. A board is a folder on disk with an index file. People and assistants work on it at the same time, so every change shows in every open page within a second.
 
 ## Where things are
 
-Each layer uses only the ones above it in its list. `evals/architecture.rs` checks this for the server, `evals/web.rs` for the browser.
+Each layer uses only the ones above it in its list. `evals/architecture.rs` checks this for the server, `evals/web.rs` for the browser. `src/app/` is neither: it puts the Mac app together (`cargo app`).
 
-**Server (`src/`)**
-
-| Layer | What it is |
-|---|---|
-| `src/media/` | Files: thumbnails, keyframes, and `src/media/render/`, which turns a timeline's `Plan` into pictures and sound through ffmpeg. Knows nothing of boards. |
-| `src/packs.rs`, `packs/` | The catalogue characters are put together from, with the styles and sheet formats there are (`packs/characters/`), built into the binary. |
-| `src/board/` | A board on disk and its rules, with no network or threads. `src/board/timeline/` has the edits (`ops.rs`), their placing (`place.rs`, `group.rs`) and what must hold (`check.rs`). `src/board/character/` has what goes together (`choose.rs`), the user's own styles (`styles.rs`) and the prompt (`prompt.rs`). |
-| `src/openrouter/` | OpenRouter's API: images, videos, embeddings, signing in. |
-| `src/app/` | The open board and everything around it, in one `AppState`: sync, search, generating, `src/app/timelines/`. |
-| `src/http/`, `src/mcp/` | The two ways in. Both only translate, then call `AppState`. |
-
-**Browser (`web/`)**
+**Server (`src/server/`)**
 
 | Layer | What it is |
 |---|---|
-| `web/lib/` | Pure helpers. |
-| `web/core/` | Shared state (`state.js`), requests (`api.js`), undo, where items lie (`space.js`), and `hooks.js`: how a lower layer calls a higher one. |
-| `web/ui/` | Elements, icons, windows, and the one panel that hangs from a button (`popover.js`). |
-| `web/gpu/` | Draws the board with WebGPU. Each item is a picture (a "card") made in a worker. |
-| `web/board/` | Elements for the few items in use, the pointer, the view, editing, sync. `kinds.js` is how it reaches each kind of item. |
-| `web/timeline/`, `web/organize/`, `web/generate/`, `web/home/` | Timelines; tags, zones, pages and search; generating; the home screen. |
-| `web/character/` | Characters: the card, its window, and generating one. Built on `web/generate/`. |
-| `web/main.js` | Installs everything, in a fixed order. `web/debug.js` is `window.moodboard`, for tests and the console. |
+| `src/server/media/` | Files: thumbnails, keyframes, and `src/server/media/render/`, which turns a timeline's `Plan` into pictures and sound through ffmpeg. Knows nothing of boards. |
+| `src/server/packs.rs`, `packs/` | The catalogue characters are put together from, with the styles and sheet formats there are (`packs/characters/`), built into the binary. |
+| `src/server/board/` | A board on disk and its rules, with no network or threads. `src/server/board/timeline/` has the edits (`ops.rs`), their placing (`place.rs`, `group.rs`) and what must hold (`check.rs`). `src/server/board/character/` has what goes together (`choose.rs`), the user's own styles (`styles.rs`) and the prompt (`prompt.rs`). |
+| `src/server/openrouter/` | OpenRouter's API: images, videos, embeddings, signing in. |
+| `src/server/app/` | The open board and everything around it, in one `AppState`: sync, search, generating, `src/server/app/timelines/`. |
+| `src/server/http/`, `src/server/mcp/` | The two ways in. Both only translate, then call `AppState`. |
+
+**Browser (`src/web/`)**
+
+| Layer | What it is |
+|---|---|
+| `src/web/lib/` | Pure helpers. |
+| `src/web/core/` | Shared state (`state.js`), requests (`api.js`), undo, where items lie (`space.js`), and `hooks.js`: how a lower layer calls a higher one. |
+| `src/web/ui/` | Elements, icons, windows, and the one panel that hangs from a button (`popover.js`). |
+| `src/web/gpu/` | Draws the board with WebGPU. Each item is a picture (a "card") made in a worker. |
+| `src/web/board/` | Elements for the few items in use, the pointer, the view, editing, sync. `kinds.js` is how it reaches each kind of item. |
+| `src/web/timeline/`, `src/web/organize/`, `src/web/generate/`, `src/web/home/` | Timelines; tags, zones, pages and search; generating; the home screen. |
+| `src/web/character/` | Characters: the card, its window, and generating one. Built on `src/web/generate/`. |
+| `src/web/main.js` | Installs everything, in a fixed order. `src/web/debug.js` is `window.moodboard`, for tests and the console. |
 
 ## How a request flows
 
-- **A change to an item:** `web/board/edit.js` shows it, then sends it to `src/http/items.rs`, which calls `AppState` in `src/app/items.rs`. That changes the `Board` through `write` (`src/app/session.rs`), which saves it and moves the revision on (`src/app/clock.rs`).
-- **Seeing others' changes:** `web/board/sync.js` waits on `/api/sync` for a new revision, then asks for what changed since (`src/app/views/`). `src/app/watch.rs` notices changes made in the folder itself.
-- **An edit to a timeline:** `web/timeline/actions.js` and `drag.js` make ops, and `web/timeline/edit.js` sends them one batch at a time. `edit_timeline` in `src/app/timelines/mod.rs` applies them all or none (`src/board/timeline/ops.rs`). Moves show at once in the page by the same rules, copied in `web/timeline/group.js` and `model.js`.
-- **The preview, playing:** `web/timeline/player.js` starts a `Stream` (`stream.js`) with one lane for pictures and one for sound. Each reads `/api/timelines/{id}/live`, made by `src/app/timelines/live.rs` and `src/media/render/live.rs`. After an edit, `feed.js` holds the playhead until the changed part has come. `quality.js` picks the size.
-- **The preview, stopped:** `web/timeline/frames.js` asks for single frames and keeps them, by what each frame shows.
-- **An export:** `src/app/timelines/renders.rs` runs `src/media/render/export.rs`. The preview and the export share one mixer (`audio.rs`) and one way of putting a frame together (`compose.rs`).
-- **Generating:** `web/generate/jobs.js` shows a placeholder (an item of the kind `making`, only in the page) and asks the server, which keeps it as the `job` of a generation (`src/app/generate/jobs.rs`) until what's made takes its place.
-- **An assistant's call:** `src/mcp/tools/` lists the tools, `src/mcp/args/` what they take (the `///` there are what assistants read), `calls.rs` and `timeline.rs` run them, `present.rs` shapes the reply.
+- **A change to an item:** `src/web/board/edit.js` shows it, then sends it to `src/server/http/items.rs`, which calls `AppState` in `src/server/app/items.rs`. That changes the `Board` through `write` (`src/server/app/session.rs`), which saves it and moves the revision on (`src/server/app/clock.rs`).
+- **Seeing others' changes:** `src/web/board/sync.js` waits on `/api/sync` for a new revision, then asks for what changed since (`src/server/app/views/`). `src/server/app/watch.rs` notices changes made in the folder itself.
+- **An edit to a timeline:** `src/web/timeline/actions.js` and `drag.js` make ops, and `src/web/timeline/edit.js` sends them one batch at a time. `edit_timeline` in `src/server/app/timelines/mod.rs` applies them all or none (`src/server/board/timeline/ops.rs`). Moves show at once in the page by the same rules, copied in `src/web/timeline/group.js` and `model.js`.
+- **The preview, playing:** `src/web/timeline/player.js` starts a `Stream` (`stream.js`) with one lane for pictures and one for sound. Each reads `/api/timelines/{id}/live`, made by `src/server/app/timelines/live.rs` and `src/server/media/render/live.rs`. After an edit, `feed.js` holds the playhead until the changed part has come. `quality.js` picks the size.
+- **The preview, stopped:** `src/web/timeline/frames.js` asks for single frames and keeps them, by what each frame shows.
+- **An export:** `src/server/app/timelines/renders.rs` runs `src/server/media/render/export.rs`. The preview and the export share one mixer (`audio.rs`) and one way of putting a frame together (`compose.rs`).
+- **Generating:** `src/web/generate/jobs.js` shows a placeholder (an item of the kind `making`, only in the page) and asks the server, which keeps it as the `job` of a generation (`src/server/app/generate/jobs.rs`) until what's made takes its place.
+- **An assistant's call:** `src/server/mcp/tools/` lists the tools, `src/server/mcp/args/` what they take (the `///` there are what assistants read), `calls.rs` and `timeline.rs` run them, `present.rs` shapes the reply.
 
 ## Building and testing
 
-Set `MOODBOARD_FFMPEG_DIR` to a folder with `ffmpeg` and `ffprobe`, or the build downloads them. The binary holds a copy of `web/`, served under `/v/<version>/` (`src/http/ui.rs`): build again after changing the UI.
+Set `MOODBOARD_FFMPEG_DIR` to a folder with `ffmpeg` and `ffprobe`, or the build downloads them. The binary holds a copy of `src/web/`, served under `/v/<version>/` (`src/server/http/ui.rs`): build again after changing the UI.
 
 ```sh
 export MOODBOARD_FFMPEG_DIR=/usr/bin

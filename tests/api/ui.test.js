@@ -1,7 +1,7 @@
 const { test } = require('node:test'), fs = require('fs'), path = require('path');
 const { setup, assert } = require('./helpers');
 const t = setup({ name: 'ui' });
-const WEB = path.join(__dirname, '../../web');
+const WEB = path.join(__dirname, '../../src/web');
 
 const inWeb = (dir = '') => fs.readdirSync(path.join(WEB, dir), { withFileTypes: true })
   .flatMap((e) => (e.isDirectory() ? inWeb(dir + e.name + '/') : [dir + e.name]));

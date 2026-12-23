@@ -32,7 +32,7 @@ const TEST_MARKS: &[&str] = &["#[test]", "cfg(test)", "cfg(kani)", "kani::", "pr
 const WEB_CRATES: &[&str] = &["axum", "tower_http", "utoipa::openapi", "hyper"];
 
 struct Source {
-    /// Relative to src/, with `/`.
+    /// Relative to src/server/, with `/`.
     rel: String,
     module: String,
     /// Without comments.
@@ -40,8 +40,8 @@ struct Source {
     raw: String,
 }
 
-/// The Rust files in `dir`, their paths from `base`.
-fn sources(dir: &str, base: &str) -> Vec<Source> {
+/// The Rust files in `at`, or the one it is, their paths from `base`.
+fn sources(at: &str, base: &str) -> Vec<Source> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for e in fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
@@ -56,7 +56,8 @@ fn sources(dir: &str, base: &str) -> Vec<Source> {
     }
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = vec![];
-    walk(&repo.join(dir), &mut files);
+    let at = repo.join(at);
+    if at.is_dir() { walk(&at, &mut files) } else { files.push(at) }
     files.sort();
     files.into_iter().map(|p| {
         let rel = p.strip_prefix(repo.join(base)).unwrap().to_string_lossy().replace('\\', "/");
@@ -246,8 +247,8 @@ struct Measure {
 }
 
 fn measure() -> Vec<Measure> {
-    let src = sources("src", "src");
-    let around: Vec<Source> = ["tests", "evals", "build"].iter().flat_map(|d| sources(d, "")).collect();
+    let src = sources("src/server", "src/server");
+    let around: Vec<Source> = ["tests", "evals", "build.rs"].iter().flat_map(|at| sources(at, "")).collect();
     let mut graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut upward = vec![];
     let mut unknown = BTreeSet::new();
@@ -300,7 +301,7 @@ fn measure() -> Vec<Measure> {
     let same_names = checks::same_names(&src);
     vec![
         Measure { name: "mutable statics and thread locals", value: statics.len(), target: 0, detail: statics },
-        Measure { name: "test code in src/", value: test_code.len(), target: 0, detail: test_code },
+        Measure { name: "test code in src/server/", value: test_code.len(), target: 0, detail: test_code },
         Measure { name: "environment read outside main.rs", value: env.len(), target: 0, detail: env },
         Measure { name: "uses of a module in the same or a higher layer", value: upward.len(), target: 0, detail: upward },
         Measure { name: "cycles between top-level modules", value: cycles.len(), target: 0, detail: cycles.iter().map(|c| c.join(" <-> ")).collect() },

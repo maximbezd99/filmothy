@@ -24,7 +24,7 @@ const DISCARDS: &[(&str, &str)] = &[
 /// Pub types that share a name, and why that's fine.
 const SAME_NAMES: &[(&str, &str)] = &[];
 
-const ROOTS: &[&str] = &["src", "web", "tests", "evals", "build", "app"];
+const ROOTS: &[&str] = &["src", "tests", "evals"];
 
 /// After a `"`, `//` may be inside a string.
 fn comment(line: &str) -> Option<&str> {
@@ -42,7 +42,7 @@ fn missing_paths(text: &str, dir: &Path, repo: &Path) -> Vec<String> {
             continue;
         }
         let found = if word.contains('/') {
-            [repo.join(word), repo.join("src").join(word), dir.join(word)].iter().any(|p| p.exists())
+            [repo.join(word), repo.join("src/server").join(word), dir.join(word)].iter().any(|p| p.exists())
         } else {
             anywhere(repo, word)
         };
@@ -67,7 +67,7 @@ fn anywhere(repo: &Path, name: &str) -> bool {
 pub fn dead_paths<'a>(src: impl Iterator<Item = &'a Source>, repo: &Path) -> Vec<String> {
     let mut out = vec![];
     for s in src {
-        let dir = repo.join("src").join(&s.rel).parent().unwrap().to_path_buf();
+        let dir = repo.join("src/server").join(&s.rel).parent().unwrap().to_path_buf();
         for (n, l) in s.raw.lines().enumerate() {
             for p in comment(l).map(|c| missing_paths(c, &dir, repo)).unwrap_or_default() {
                 out.push(format!("{}:{} names {p}", s.rel, n + 1));

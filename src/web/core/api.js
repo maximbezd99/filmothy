@@ -1,4 +1,4 @@
-// Requests to the server (src/http), and the addresses of board files.
+// Requests to the server (src/server/http), and the addresses of board files.
 
 // An error the server answered with carries its `status`; one without never got an answer.
 export async function request(method, path, body, { signal } = {}) {

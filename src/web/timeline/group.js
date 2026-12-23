@@ -1,4 +1,4 @@
-// Clips moved together, by the rules of the server's src/board/timeline/group.rs. In whole frames, so
+// Clips moved together, by the rules of the server's src/server/board/timeline/group.rs. In whole frames, so
 // that many small moves add up exactly.
 
 import { framesOf, snap } from './model.js';

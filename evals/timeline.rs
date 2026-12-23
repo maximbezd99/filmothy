@@ -132,7 +132,7 @@ impl Report {
 
 #[test]
 fn renders() {
-    let Ok(ff) = Ffmpeg::find() else { panic!("no ffmpeg: build with it (see build/ffmpeg.rs)") };
+    let Ok(ff) = Ffmpeg::find() else { panic!("no ffmpeg: build with it (see build.rs)") };
     let dir = Dir(std::env::temp_dir().join(format!("moodboard-eval-{}", std::process::id())));
     let (src, board, scratch) = (dir.0.join("src"), dir.0.join("board"), dir.0.join("scratch"));
     for d in [&src, &board, &scratch] {

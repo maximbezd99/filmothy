@@ -15,7 +15,7 @@ fn main() {
         fail("cargo app builds the Mac app, so it runs on a Mac with Apple Silicon (M1 or later).");
     }
     let open = std::env::args().skip(1).any(|a| a == "--open");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..").canonicalize().unwrap();
 
     // The board, with its window
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
@@ -32,7 +32,7 @@ fn main() {
     fs::copy(&binary, contents.join("MacOS/moodboard")).unwrap();
     ffmpeg(&binary, &contents);
     fs::write(contents.join("Info.plist"), info_plist(&version(&root))).unwrap();
-    icon(&root.join("app/macos/icon.png"), &contents.join("Resources/AppIcon.icns"));
+    icon(&root.join("src/app/macos/icon.png"), &contents.join("Resources/AppIcon.icns"));
     // Signed for this Mac ("ad hoc"): enough to run it here, not to hand it to others.
     // (what's inside first: ffmpeg and ffprobe, then the app)
     for tool in ["ffmpeg", "ffprobe"] {
@@ -50,7 +50,7 @@ fn main() {
 }
 
 /// ffmpeg and ffprobe beside the board in the app (it looks there first), the ones it was
-/// built with (see build/ffmpeg.rs), and what they are and where their source is.
+/// built with (see build.rs), and what they are and where their source is.
 fn ffmpeg(binary: &Path, contents: &Path) {
     let ask = |args: &[&str]| {
         let out = Command::new(binary).args(args).output().unwrap_or_else(|e| fail(&format!("couldn't ask the board where ffmpeg is: {e}")));

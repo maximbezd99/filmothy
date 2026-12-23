@@ -225,7 +225,7 @@ fn preview() {
     if !Path::new("/proc/self/stat").exists() {
         return;
     }
-    let ff = Ffmpeg::find().expect("no ffmpeg: build with it (see build/ffmpeg.rs)");
+    let ff = Ffmpeg::find().expect("no ffmpeg: build with it (see build.rs)");
     let src = sources(&ff);
     let dir = Dir(std::env::temp_dir().join(format!("moodboard-preview-{}", std::process::id())));
     let (board, scratch) = (dir.0.join("board"), dir.0.join("scratch"));

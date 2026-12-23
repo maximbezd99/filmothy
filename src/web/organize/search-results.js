@@ -26,7 +26,7 @@ function once(hits) {
   return [...byFile.values()];
 }
 
-// Pictures and texts apart: their scores can't be compared (src/app/search).
+// Pictures and texts apart: their scores can't be compared (src/server/app/search).
 export function showResults(pictures = [], texts = []) {
   pictures = once(pictures);
   texts = once(texts);

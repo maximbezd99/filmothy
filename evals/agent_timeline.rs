@@ -152,7 +152,7 @@ mod errors;
 
 #[test]
 fn agent_edits() {
-    let Ok(ff) = Ffmpeg::find() else { panic!("no ffmpeg: build with it (see build/ffmpeg.rs)") };
+    let Ok(ff) = Ffmpeg::find() else { panic!("no ffmpeg: build with it (see build.rs)") };
     let dir = Dir(std::env::temp_dir().join(format!("moodboard-agent-eval-{}", std::process::id())));
     let media = dir.0.join("media");
     fs::create_dir_all(&media).unwrap();

@@ -1,4 +1,4 @@
-// Draws the app icon, app/macos/icon.png (1024 x 1024): node app/macos/icon.js app/macos/icon.png
+// Draws the app icon, src/app/macos/icon.png (1024 x 1024): node src/app/macos/icon.js src/app/macos/icon.png
 const zlib = require('zlib'), fs = require('fs');
 const N = 1024, SS = 3;
 const rr = (x0, y0, x1, y1, r) => (x, y) => { const cx = Math.max(x0 + r - x, 0, x - (x1 - r)), cy = Math.max(y0 + r - y, 0, y - (y1 - r)); const inX = Math.max(x0 - x, x - x1), inY = Math.max(y0 - y, y - y1); return cx > 0 && cy > 0 ? Math.hypot(cx, cy) - r : Math.max(inX, inY, cx > 0 || cy > 0 ? Math.max(cx, cy) - r : Math.max(inX, inY)); };

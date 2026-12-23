@@ -3,6 +3,13 @@ name = "moodboard"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+path = "src/server/lib.rs"
+
+[[bin]]
+name = "moodboard"
+path = "src/server/main.rs"
+
 [dependencies]
 axum = "0.8.9"
 base64 = "0.23.1"
@@ -66,7 +73,7 @@ name = "preview"
 path = "evals/preview.rs"
 
 [build-dependencies]
-# (fetching ffmpeg for the app: see build/ffmpeg.rs)
+# (fetching ffmpeg for the app: see build.rs)
 sha2 = "0.11.3"
 ureq = "3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
