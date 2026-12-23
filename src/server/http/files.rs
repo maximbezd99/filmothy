@@ -56,6 +56,9 @@ pub struct HomePictureQuery {
     board: String,
     file: String,
     w: Option<u32>,
+    /// `board` is a folder in the trash.
+    #[serde(default)]
+    trashed: bool,
 }
 
 pub async fn home_picture(
@@ -63,7 +66,7 @@ pub async fn home_picture(
     Query(q): Query<HomePictureQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let root = s.library.board_dir(&q.board)?;
+    let root = if q.trashed { s.library.trashed_dir(&q.board) } else { s.library.board_dir(&q.board) }?;
     let path = resolve_in(&root, &q.file).ok_or_else(|| Error::not_found("not found"))?;
     let path = match q.w {
         Some(w) => for_width(&root, &path, w, &s.thumbs).await,

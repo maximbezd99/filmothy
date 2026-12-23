@@ -69,8 +69,10 @@ export async function removeItem(id) {
 }
 
 export async function restoreItem(gone) {
-  upsert(await api('POST', '/api/items/restore', { item: gone.item, trashed: gone.trashed }));
+  const it = await api('POST', '/api/items/restore', { item: gone.item, trashed: gone.trashed });
+  upsert(it);
   updateEmpty();
+  return it;
 }
 
 export function showAdded(it, label) {

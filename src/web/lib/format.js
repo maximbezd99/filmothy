@@ -26,6 +26,12 @@ export function timeAgo(sec) {
   return new Date(sec * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+export function timeLeft(until) {
+  const s = until - Date.now() / 1000;
+  if (s < 3600) return 'less than an hour left';
+  return (s < 86400 ? plural(Math.ceil(s / 3600), 'hour') : plural(Math.ceil(s / 86400), 'day')) + ' left';
+}
+
 export const fmtDate = (sec) => new Date(sec * 1000).toLocaleString(undefined, {
   weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 });

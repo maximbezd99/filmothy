@@ -1,5 +1,5 @@
 use super::names::{relative, unique_path};
-use super::{Board, Deleted, Item, ItemPatch, Keyframe, Kind, POSTERS_DIR, Place, TEXTS_DIR, TRASH_DIR, resolve_in, sanitize, text_height};
+use super::{Board, Deleted, Item, ItemPatch, Keyframe, Kind, POSTERS_DIR, Place, TEXTS_DIR, sanitize, text_height};
 use crate::error::{Error, Result};
 use crate::media::{mp4::video_info, sniff::{ext_of, sniff_audio, sniff_image, sniff_video}};
 use std::{collections::HashSet, fs, path::Path};
@@ -161,7 +161,7 @@ impl Board {
         match other {
             Some(other) => self.retarget(&item.id, &other),
             None => {
-                let trashed = self.trash(&item.file)?;
+                let trashed = self.throw_away(&item)?;
                 return Ok(Deleted { item, trashed });
             }
         }
@@ -190,20 +190,6 @@ impl Board {
         }
     }
 
-    fn trash(&mut self, rel: &str) -> Result<Option<String>> {
-        let src = self.root.join(rel);
-        if !src.is_file() {
-            return Ok(None);
-        }
-        let trash = self.root.join(TRASH_DIR);
-        fs::create_dir_all(&trash)?;
-        let stem = src.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let dest = unique_path(&trash, &stem, &ext_of(&src).unwrap_or_default());
-        fs::rename(&src, &dest)?;
-        self.forget(rel);
-        Ok(Some(relative(TRASH_DIR, &dest)))
-    }
-
     pub fn restore(&mut self, mut item: Item, trashed: Option<&str>) -> Result<Item> {
         if self.item(&item.id).is_some() {
             return Err(Error::invalid("that item is already on the board"));
@@ -212,12 +198,10 @@ impl Board {
         let name = Path::new(&item.file).file_name().ok_or_else(|| Error::invalid("bad file name"))?.to_string_lossy().into_owned();
         let other = self.places(&item.file).next().cloned();
         if let Some(t) = trashed {
-            let src = resolve_in(&self.root, t).filter(|p| p.starts_with(self.root.join(TRASH_DIR)) && p.is_file())
-                .ok_or_else(|| Error::not_found("the removed file is no longer in .trash"))?;
             let p = Path::new(&name);
             let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let dest = unique_path(&self.root.join(dir), &stem, &ext_of(p).unwrap_or_default());
-            fs::rename(&src, &dest)?;
+            self.take_back(&item, t, &dest)?;
             item.file = relative(dir, &dest);
             self.forget(&item.file);
         } else if !self.root.join(dir).join(&name).is_file() {

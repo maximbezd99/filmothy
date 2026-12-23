@@ -109,23 +109,31 @@ impl Board {
     }
 
     fn add_found(&mut self, found: Vec<(Kind, String)>) {
-        if found.is_empty() {
-            return;
-        }
-        let items = &self.index.items;
-        let start_x = items.iter().map(|i| i.x + i.w).fold(f64::NEG_INFINITY, f64::max);
-        let start_x = if start_x.is_finite() { start_x + 80.0 } else { 0.0 };
-        let start_y = items.iter().map(|i| i.y).fold(f64::INFINITY, f64::min);
-        let start_y = if start_y.is_finite() { start_y } else { 0.0 };
-        let page = self.index.pages.first().map(|p| p.id.clone()).unwrap_or_else(default_page_id);
+        let corner = self.beside();
         for (n, (kind, rel)) in found.into_iter().enumerate() {
-            let size = (kind == Kind::Image).then(|| imagesize::size(self.root.join(&rel)).ok()).flatten();
-            let at = (start_x + (n % 4) as f64 * 340.0, start_y + (n / 4) as f64 * 340.0);
-            let w = match kind { Kind::Text => 260.0, Kind::Image | Kind::Video => 300.0, _ => kind.default_width() };
-            let mut item = self.new_item(kind, rel, at, w, page.clone());
-            (item.iw, item.ih) = (size.as_ref().map(|s| s.width as u32), size.as_ref().map(|s| s.height as u32));
+            let path = self.root.join(&rel);
+            let item = self.found_item(corner, n, kind, rel, &path);
             self.push(item);
         }
+    }
+
+    /// The top left corner of the free space to the right of everything.
+    pub(super) fn beside(&self) -> (f64, f64) {
+        let items = &self.index.items;
+        let x = items.iter().map(|i| i.x + i.w).fold(f64::NEG_INFINITY, f64::max);
+        let y = items.iter().map(|i| i.y).fold(f64::INFINITY, f64::min);
+        (if x.is_finite() { x + 80.0 } else { 0.0 }, if y.is_finite() { y } else { 0.0 })
+    }
+
+    /// For the `n`-th of the files found, laid out in rows from `corner`. `path`: where it is now.
+    pub(super) fn found_item(&mut self, corner: (f64, f64), n: usize, kind: Kind, rel: String, path: &Path) -> Item {
+        let page = self.index.pages.first().map(|p| p.id.clone()).unwrap_or_else(default_page_id);
+        let size = (kind == Kind::Image).then(|| imagesize::size(path).ok()).flatten();
+        let at = (corner.0 + (n % 4) as f64 * 340.0, corner.1 + (n / 4) as f64 * 340.0);
+        let w = match kind { Kind::Text => 260.0, Kind::Image | Kind::Video => 300.0, _ => kind.default_width() };
+        let mut item = self.new_item(kind, rel, at, w, page);
+        (item.iw, item.ih) = (size.as_ref().map(|s| s.width as u32), size.as_ref().map(|s| s.height as u32));
+        item
     }
 
     pub(super) fn fill_image_sizes(&mut self) -> bool {

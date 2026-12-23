@@ -8,7 +8,7 @@ mod props {
     use crate::common::{self, Live, large, tempdir};
     use filmothy::app::{Store, TextKeys, find_preview_image, views::item_value, wanted};
     use filmothy::board::{
-        Board, Deleted, Generation, GenerationStatus, INDEX_FILE, Index, Item, ItemPatch, Keyframe, Kind, Place, ZonePatch,
+        Board, Deleted, Generation, GenerationStatus, INDEX_FILE, Index, Item, ItemPatch, KEPT_FOR, Keyframe, Kind, Place, ZonePatch, now,
         sanitize, tag_name, text_height,
     };
     use filmothy::media::keyframes::{BLANK, Feat, choose};
@@ -43,6 +43,8 @@ mod props {
         Frames(usize, u8, bool),
         Poster(usize),
         Generated(usize),
+        /// A week passes, for what's in the trash.
+        Week,
     }
 
     fn words() -> impl Strategy<Value = String> {
@@ -83,6 +85,7 @@ mod props {
             1 => (i(), 0u8..4, any::<bool>()).prop_map(|(n, k, p)| Op::Frames(n, k, p)),
             1 => i().prop_map(Op::Poster),
             1 => i().prop_map(Op::Generated),
+            1 => Just(Op::Week),
         ]
     }
 
@@ -136,6 +139,8 @@ mod props {
             assert!(i.tags.iter().all(|t| tags.contains(t.as_str()) && seen.insert(t)), "an item's tags are the board's, once each");
             assert!(b.root().join(&i.file).is_file(), "an item's file is there: {}", i.file);
             assert!(!i.file.contains(".."), "an item's file is in the board's folder");
+            let mut stills = i.poster.iter().chain(i.frames.iter().flatten().map(|f| &f.file));
+            assert!(stills.all(|s| b.root().join(s).is_file()), "a video's stills are there: {}", i.file);
         }
         for z in b.zones() {
             assert!(pages.contains(z.page.as_str()) && tags.contains(z.tag.as_str()), "a zone is on a page and gives a tag");
@@ -155,6 +160,9 @@ mod props {
             }
             by_file.insert(&i.file, i);
         }
+        let there = std::fs::read_dir(b.root().join(".trash")).into_iter().flatten().flatten().map(|e| e.file_name().into_string().unwrap());
+        let there: HashSet<String> = there.filter(|n| !n.starts_with('.')).collect();
+        assert_eq!(there, b.trash().iter().map(|g| g.name.clone()).collect(), "the trash is what's in its folder");
         let kept: Index = serde_json::from_slice(&std::fs::read(b.root().join(INDEX_FILE)).unwrap()).unwrap();
         assert!(kept.items == b.items() && kept.zones == b.zones() && kept.pages == b.pages() && kept.tags == b.tags(), "the index file is the board");
         assert!(kept.generations == b.generations(), "the index file has every generation");
@@ -223,6 +231,10 @@ mod props {
             },
             Op::Rescan => { b.rescan().unwrap(); }
             Op::Look => {}
+            Op::Week => {
+                b.tidy_trash(now() + KEPT_FOR).unwrap();
+                assert!(b.trash().is_empty());
+            }
             Op::AddMedia(is_video, p) => {
                 let (bytes, name) = if is_video { (CLIP, "clip.mp4") } else { (PNG, "tall.png") };
                 b.add_media(bytes, name, Place { page: page(b, p as usize), ..Default::default() }, None).unwrap();

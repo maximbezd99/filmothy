@@ -1,8 +1,6 @@
-use crate::board::{Stamp, display_path, peek::{self, Peek}};
+use crate::board::{Board, Gone, Stamp, TRASH_DIR, Trash, display_path, peek::{self, Peek}};
 use crate::error::{Error, Result};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::Mutex};
-
-const TRASH: &str = ".trash";
 
 pub struct Library {
     pub dir: PathBuf,
@@ -56,19 +54,66 @@ impl Library {
         Ok(name)
     }
 
-    pub fn trash(&self, dir: &Path) -> Result<PathBuf> {
-        let old = name_of(dir);
-        let trash = self.dir.join(TRASH);
-        fs::create_dir_all(&trash)?;
-        let mut dest = trash.join(&old);
-        let mut n = 2;
-        while dest.exists() {
-            dest = trash.join(format!("{old} {n}"));
-            n += 1;
-        }
-        fs::rename(dir, &dest).map_err(|e| Error::invalid(format!("couldn't delete the board: {e}")))?;
-        Ok(dest)
+    /// By the boards' names.
+    pub fn trash(&self) -> Trash<String> {
+        Trash::of(&self.dir)
     }
+
+    pub fn delete(&self, dir: &Path) -> Result<()> {
+        let (name, mut trash) = (name_of(dir), self.trash());
+        let to = free_name(&name, |n| trash.path(n).exists());
+        let dest = trash.path(&to);
+        trash.put(dir, &dest, name).map_err(|e| Error::invalid(format!("couldn't delete the board: {e}")))?;
+        trash.save().map(|_| ())
+    }
+
+    /// -> its name now: another board may have the one it had.
+    pub fn restore(&self, folder: &str) -> Result<String> {
+        let mut trash = self.trash();
+        let was = trash.get(folder).filter(|_| self.trashed_dir(folder).is_ok()).map(|g| g.was.clone())
+            .ok_or_else(|| Error::not_found("that board is no longer in the trash"))?;
+        let name = free_name(&was, |n| self.board_dir(n).is_ok());
+        trash.take(folder, &self.dir.join(&name)).map_err(|e| Error::invalid(format!("couldn't restore the board: {e}")))?;
+        trash.save()?;
+        Ok(name)
+    }
+
+    pub fn trashed_dir(&self, folder: &str) -> Result<PathBuf> {
+        let dir = self.dir.join(TRASH_DIR).join(board_name(folder)?);
+        dir.is_dir().then_some(dir).ok_or_else(|| Error::not_found("that board is no longer in the trash"))
+    }
+
+    /// Erases what's been in the trash for `KEPT_FOR`. A board there that nothing's known of counts as
+    /// deleted now. -> whether anything changed.
+    pub fn tidy_trash(&self, now: u64) -> Result<bool> {
+        let mut trash = self.trash();
+        for name in trash.look() {
+            if Board::is_board(&trash.path(&name)) {
+                trash.record(name.clone(), name, now);
+            }
+        }
+        let due = trash.due(now);
+        erase(&mut trash, &due)
+    }
+
+    pub fn empty_trash(&self) -> Result<bool> {
+        let mut trash = self.trash();
+        let all = trash.all().to_vec();
+        erase(&mut trash, &all)
+    }
+}
+
+/// All it can, though one of them can't be. -> whether anything changed.
+fn erase(trash: &mut Trash<String>, gone: &[Gone<String>]) -> Result<bool> {
+    let erased = gone.iter().map(|g| trash.erase(&g.name)).fold(Ok(()), Result::and);
+    let changed = trash.save()?;
+    erased.map(|()| changed)
+}
+
+/// `name`, or with the first number that makes it free.
+fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let numbered = (2..).map(|n| format!("{name} {n}"));
+    std::iter::once(name.to_string()).chain(numbered).find(|n| !taken(n)).unwrap()
 }
 
 pub fn board_name(name: &str) -> Result<String> {

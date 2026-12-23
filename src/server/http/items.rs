@@ -233,7 +233,7 @@ pub struct ShowBody {
 /// Delete an item
 ///
 /// Removes the item from its page. Its file is moved to the board's `.trash`
-/// folder, not erased; `/api/items/restore` puts it back. If the same thing is
+/// folder, and erased after 7 days: until then `/api/items/restore` puts it back. If the same thing is
 /// on other pages too (`also_on`), it stays there, and so does its file.
 #[utoipa::path(delete, path = "/api/items/{id}", tag = "items",
     params(("id" = String, Path, description = "Item id")),
@@ -248,15 +248,15 @@ pub async fn delete_item(State(s): State<Shared>, UrlPath(id): UrlPath<String>) 
 
 #[derive(Deserialize, ToSchema)]
 pub struct RestoreBody {
-    /// The removed item, as returned by `DELETE /api/items/{id}`.
+    /// The removed item, as returned by `DELETE /api/items/{id}` or `GET /api/trash/items`.
     item: Item,
-    /// Where its file went, as returned by `DELETE /api/items/{id}`.
+    /// Where its file went, as returned with it.
     trashed: Option<String>,
 }
 
 /// Restore a removed item
 ///
-/// Puts a removed item back, with its file from `.trash` (used for undo).
+/// Puts a removed item back where it was, with its file from `.trash`.
 #[utoipa::path(post, path = "/api/items/restore", tag = "items", request_body = RestoreBody,
     responses(
         (status = 200, description = "The restored item", body = ItemOut),

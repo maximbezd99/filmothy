@@ -98,7 +98,7 @@ impl AppState {
             app.open = None;
             self.watch_open(None);
         }
-        self.library.trash(&dir)?;
+        self.library.delete(&dir)?;
         app.config.board_moved(&old, None);
         self.clock.tick();
         Ok(())

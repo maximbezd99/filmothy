@@ -1,6 +1,6 @@
-use super::out::{ItemOut, Placement, TimelineOut};
+use super::out::{ItemOut, Placement, TimelineOut, TrashedItem};
 use crate::board::{character, timeline::parse};
-use crate::board::{Board, Item, Kind, Stamp, oldest_id};
+use crate::board::{Board, Gone, Item, Kind, Stamp, TRASH_DIR, oldest_id};
 use std::sync::Arc;
 
 /// What an item's answer depends on besides the item itself.
@@ -66,6 +66,14 @@ pub fn item_out(b: &Board, item: &Item) -> ItemOut {
 
 pub fn item_value(b: &Board, item: &Item) -> serde_json::Value {
     serde_json::to_value(item_out(b, item)).expect("an item can be written")
+}
+
+/// Its text and address are those of its file in the trash.
+pub fn trashed_item(b: &Board, gone: &Gone<Item>) -> TrashedItem {
+    let trashed = format!("{TRASH_DIR}/{}", gone.name);
+    let mut item = item_out(b, &Item { file: trashed.clone(), ..gone.was.clone() });
+    item.item.file = gone.was.file.clone();
+    TrashedItem { item, trashed, at: gone.at, until: gone.until() }
 }
 
 /// Relative, so it works at whatever address the app is reached.

@@ -17,6 +17,7 @@ pub async fn state(State(s): State<Shared>) -> Response {
         "home": dirs::home_dir().map(|h| display_path(&h)),
         "library": display_path(&s.library.dir),
         "rev": s.clock.now(),
+        "trashed": s.library.trash().all().len(),
     });
     let board = s.page_of(&app, None).unwrap_or_else(|| "null".into());
     raw_json(format!(r#"{{"board":{board},{}"#, &rest.to_string()[1..]))
@@ -98,8 +99,8 @@ pub async fn rename_board(State(s): State<Shared>, UrlPath(name): UrlPath<String
 
 /// Delete a board
 ///
-/// The board's folder is moved to the library's `.trash` folder, not erased.
-/// If it was open, it's closed.
+/// The board's folder is moved to the library's `.trash` folder, and erased after
+/// 7 days: until then `/api/trash/boards/restore` puts it back. If it was open, it's closed.
 #[utoipa::path(delete, path = "/api/boards/{name}", tag = "boards",
     params(("name" = String, Path, description = "Board name")),
     responses(

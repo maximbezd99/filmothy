@@ -6,6 +6,7 @@ import { plural, timeAgo } from '../lib/format.js';
 import { $, button, el, toast } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { modal } from '../ui/modal.js';
+import { DAYS_KEPT } from '../ui/trash.js';
 
 const boardUrl = (name) => '/api/boards/' + encodeURIComponent(name);
 
@@ -17,15 +18,15 @@ export async function showHome() {
   try {
     const st = await api('GET', '/api/state');
     state.home = st.home || '';
-    renderCards(st.boards);
+    renderCards(st.boards, st.trashed);
   } catch (err) { toast(err.message); }
 }
 
-function renderCards(boards) {
+function renderCards(boards, trashed) {
   const any = boards.length > 0;
   $('#boards-section').hidden = !any;
   $('#home-empty').hidden = any;
-  $('.home-actions').style.visibility = any ? '' : 'hidden';
+  $('.home-actions').style.visibility = any || trashed ? '' : 'hidden';
   $('#cards').replaceChildren(...boards.map(card));
 }
 
@@ -86,8 +87,8 @@ const renameBoard = (name) => askName({
 });
 
 function deleteBoard({ name, count }) {
-  const about = `The board and its ${plural(count, 'item')} are moved to the library’s .trash folder, `
-    + 'so the files can still be recovered from there.';
+  const about = `The board and its ${plural(count, 'item')} go to the trash. You can restore it from there for ${DAYS_KEPT} days, `
+    + 'then it’s erased.';
   modal((box, close) => {
     const foot = el('div', 'modal-foot'), go = button('Delete board', 'danger-solid', async () => {
       try {

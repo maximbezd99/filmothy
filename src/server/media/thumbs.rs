@@ -27,20 +27,36 @@ async fn copy_for(root: &Path, original: &Path, want: u32, workers: &Semaphore) 
     if size.width as u32 <= width {
         return None;
     }
-    let meta = std::fs::metadata(original).ok()?;
-    let stamp = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-    let rel = original.strip_prefix(root).ok()?.to_string_lossy().into_owned();
-    let key = hash_bytes(format!("{rel}|{}|{stamp}", meta.len()).as_bytes());
+    let key = key_of(&original.strip_prefix(root).ok()?.to_string_lossy(), &std::fs::metadata(original).ok()?)?;
     let dir = root.join(DIR).join(width.to_string());
-    for e in ["jpg", "png"] {
-        let p = dir.join(format!("{key:016x}.{e}"));
-        if p.is_file() {
-            return Some(p);
-        }
+    if let Some(p) = names(key).map(|n| dir.join(n)).into_iter().find(|p| p.is_file()) {
+        return Some(p);
     }
     let _permit = workers.acquire().await.ok()?;
     let (src, dir2) = (original.to_path_buf(), dir.clone());
     tokio::task::spawn_blocking(move || make(&src, &dir2, key, width)).await.ok()?
+}
+
+/// Of one version of the file at `rel`.
+fn key_of(rel: &str, meta: &std::fs::Metadata) -> Option<u64> {
+    let stamp = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some(hash_bytes(format!("{rel}|{}|{stamp}", meta.len()).as_bytes()))
+}
+
+fn names(key: u64) -> [String; 2] {
+    ["jpg", "png"].map(|e| format!("{key:016x}.{e}"))
+}
+
+/// Before a file is erased: removes its copies, made while it was at any of `rels`.
+pub fn forget(root: &Path, original: &Path, rels: &[&str]) {
+    let Ok(meta) = std::fs::metadata(original) else { return };
+    for key in rels.iter().filter_map(|rel| key_of(rel, &meta)) {
+        for width in WIDTHS {
+            for name in names(key) {
+                let _ = std::fs::remove_file(root.join(DIR).join(width.to_string()).join(name));
+            }
+        }
+    }
 }
 
 fn make(src: &Path, dir: &Path, key: u64, width: u32) -> Option<PathBuf> {

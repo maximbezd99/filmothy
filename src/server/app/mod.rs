@@ -18,6 +18,7 @@ mod settings;
 mod sounds;
 mod sync;
 mod timelines;
+mod trash;
 mod watch;
 pub mod views;
 
@@ -31,6 +32,7 @@ pub use settings::Settings;
 pub use timelines::{ClipView, EditHow, EditOut, FramesQuery, Gap, LevelsOut, LiveOut, LivePart, NewTimeline, RenderBody, RenderOut, TimelineView};
 pub use views::out::{
     BoardOut, BoardSummary, DeletedOut, ErrorOut, GenerationOut, GenerationsOut, ItemOut, ItemsOut, JobOut, OkOut, Placement, SyncOut, TimelineOut,
+    TrashedBoard, TrashedItem,
 };
 pub use crate::openrouter::{images::{ImageModel, ImagePrice}, videos::{Audio, VideoModel, VideoPrice}};
 
@@ -105,6 +107,7 @@ impl AppState {
         watch::start(self);
         search::start(self);
         sounds::start(self);
+        trash::start(self);
         if let Err(e) = &self.media {
             eprintln!("  ffmpeg isn't there, so timelines can't be rendered: {e}");
         }

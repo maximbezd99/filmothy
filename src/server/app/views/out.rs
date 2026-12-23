@@ -125,6 +125,35 @@ pub struct DeletedOut {
     pub trashed: Option<String>,
 }
 
+/// An item in the open board's trash. `item` and `trashed` are what `/api/items/restore` takes.
+#[derive(Serialize, ToSchema)]
+pub struct TrashedItem {
+    /// As it was; its `url` is that of its file in the trash.
+    pub item: ItemOut,
+    /// The file's place in the board's `.trash/` folder.
+    pub trashed: String,
+    /// When it was deleted (Unix seconds).
+    pub at: u64,
+    /// When it will be erased (Unix seconds).
+    pub until: u64,
+}
+
+/// A board in the library's trash.
+#[derive(Serialize, ToSchema)]
+pub struct TrashedBoard {
+    pub name: String,
+    /// Its folder in the library's `.trash/`: `/api/trash/boards/restore` takes this.
+    pub folder: String,
+    /// Number of items.
+    pub count: usize,
+    /// Up to four image files (relative paths) for a thumbnail.
+    pub previews: Vec<String>,
+    /// When it was deleted (Unix seconds).
+    pub at: u64,
+    /// When it will be erased (Unix seconds).
+    pub until: u64,
+}
+
 /// The board's generated images and videos.
 #[derive(Serialize, ToSchema)]
 pub struct GenerationsOut {

@@ -4,7 +4,7 @@
 mod item;
 pub mod out;
 
-pub use item::{file_url, files_url, item_out, item_value};
+pub use item::{file_url, files_url, item_out, item_value, trashed_item};
 
 use crate::board::{Board, Changes, display_path};
 use item::Inputs;

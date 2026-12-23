@@ -34,8 +34,8 @@ pub const TOOLS: &[Tool] = &[
         name: "delete_board",
         title: "Delete board",
         description: concat!(
-            "Delete a whole board with everything on it (its folder is moved to the library's .trash folder, not erased). Only when the user ",
-            "asks for it.",
+            "Delete a whole board with everything on it (it goes to the trash, where the user can restore it for 7 days). Only when ",
+            "the user asks for it.",
         ),
         hints: Hints { read_only: false, destructive: true, idempotent: false, open_world: false },
         takes: schema::of::<DeleteBoard>,
@@ -256,7 +256,10 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "delete_page",
         title: "Delete page",
-        description: "Delete a page and every item on it (files go to the board's .trash folder). A board always keeps at least one page.",
+        description: concat!(
+            "Delete a page and every item on it (they go to the trash, where the user can restore them for 7 days). A board always ",
+            "keeps at least one page.",
+        ),
         hints: Hints { read_only: false, destructive: true, idempotent: false, open_world: false },
         takes: schema::of::<DeletePage>,
     },
@@ -354,8 +357,8 @@ pub const TOOLS: &[Tool] = &[
         name: "delete_item",
         title: "Delete item",
         description: concat!(
-            "Remove an item from its page. Its file is moved to the board's .trash folder, not erased. If it's on other pages too (`also_on`), ",
-            "it stays there.",
+            "Remove an item from its page. It goes to the board's trash, where the user can restore it for 7 days. If it's on other pages too ",
+            "(`also_on`), it stays there.",
         ),
         hints: Hints { read_only: false, destructive: true, idempotent: false, open_world: false },
         takes: schema::of::<Id>,

@@ -15,6 +15,7 @@ pub mod peek;
 mod scan;
 mod tags;
 pub mod timeline;
+mod trash;
 mod zones;
 
 pub use changes::Changes;
@@ -28,6 +29,7 @@ pub use model::{
 pub use names::{display_path, frames_folder, resolve_in, sanitize};
 pub use scan::Listing;
 pub use tags::tag_name;
+pub use trash::{Gone, KEPT_FOR, TRASH_DIR, Trash};
 
 use crate::error::{Error, Result};
 use files::Files;
@@ -47,13 +49,13 @@ pub const TIMELINES_DIR: &str = "timelines";
 pub const CHARACTERS_DIR: &str = "characters";
 pub const POSTERS_DIR: &str = ".posters";
 pub const FRAMES_DIR: &str = ".frames";
-pub const TRASH_DIR: &str = ".trash";
 pub const RENDERS_DIR: &str = ".renders";
 
 pub struct Board {
     root: PathBuf,
     index: Index,
     files: Mutex<Files>,
+    trash: Trash<Item>,
     changes: Changes,
     /// Index into `index.items`, by id.
     by_id: Map<String, usize>,
@@ -87,13 +89,18 @@ impl Board {
                 .map_err(|e| Error::new(crate::error::ErrorKind::Unreadable, format!("{INDEX_FILE} is not valid: {e}")))?
         };
         let mut board = Board {
-            root, index, files: Default::default(), changes: Changes::default(), by_id: Map::default(), by_file: Map::default(), last_id: (0, 0),
+            trash: Trash::of(&root), root, index, files: Default::default(), changes: Changes::default(),
+            by_id: Map::default(), by_file: Map::default(), last_id: (0, 0),
         };
         board.reindex();
         let paged = board.fix_pages();
         let found = board.rescan()?;
         let filled = board.fill_image_sizes();
         let redo = board.redo_old_frames();
+        // Something that can't be erased is no reason not to open it.
+        if let Err(e) = board.tidy_trash(now()) {
+            eprintln!("The trash of {}: {e}", board.name());
+        }
         if (is_new && !found) || filled || paged || redo || board.changes.index {
             board.save()?;
         }
@@ -103,6 +110,7 @@ impl Board {
     }
 
     pub fn save(&mut self) -> Result<()> {
+        self.trash.save()?;
         let tmp = self.root.join(".filmothy.json.tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&self.index)?)?;
         fs::rename(&tmp, self.root.join(INDEX_FILE))?;

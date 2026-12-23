@@ -1,4 +1,4 @@
-use super::{boards, characters, files, generate, items, labels, timelines};
+use super::{boards, characters, files, generate, items, labels, timelines, trash};
 use crate::app::Shared;
 use axum::{extract::State, http::header, response::IntoResponse};
 use utoipa::{OpenApi, openapi::server::Server};
@@ -21,6 +21,9 @@ its top-left corner.",
         boards::rename_board,
         boards::delete_board,
         boards::sync,
+        trash::boards,
+        trash::restore_board,
+        trash::empty_boards,
         items::list_items,
         items::search,
         items::add_text,
@@ -32,6 +35,8 @@ its top-left corner.",
         items::show_item,
         items::delete_item,
         items::restore_item,
+        trash::items,
+        trash::empty_items,
         timelines::create,
         timelines::list,
         timelines::get,

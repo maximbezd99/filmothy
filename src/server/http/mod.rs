@@ -8,6 +8,7 @@ mod items;
 mod labels;
 pub mod openapi;
 mod timelines;
+mod trash;
 pub mod ui;
 
 pub use error::{ApiError, ApiResult};
@@ -35,6 +36,9 @@ pub fn router(state: Shared, ui: ui::Ui, more: Router<Shared>) -> Router {
         .route("/api/close", post(boards::close_board))
         .route("/api/boards/{name}", patch(boards::rename_board).delete(boards::delete_board))
         .route("/api/sync", post(boards::sync))
+        .route("/api/trash/boards", get(trash::boards).delete(trash::empty_boards))
+        .route("/api/trash/boards/restore", post(trash::restore_board))
+        .route("/api/trash/items", get(trash::items).delete(trash::empty_items))
         .route("/api/texts", post(items::add_text))
         .route("/api/images", post(items::upload_image))
         .route("/api/images/url", post(items::image_from_url))

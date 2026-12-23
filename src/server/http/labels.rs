@@ -155,7 +155,7 @@ pub async fn rename_page(State(s): State<Shared>, UrlPath(id): UrlPath<String>, 
 /// Delete a page
 ///
 /// Deletes the page and everything on it (files go to the board's `.trash`
-/// folder). A board always keeps at least one page.
+/// folder, to be erased after 7 days). A board always keeps at least one page.
 #[utoipa::path(delete, path = "/api/pages/{id}", tag = "pages",
     params(("id" = String, Path, description = "Page id (or name)")),
     responses(

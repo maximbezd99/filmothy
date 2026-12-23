@@ -25,6 +25,9 @@ The board's implicit rules, written down, and how each is known to hold.
 | A style or format changes nothing in a prompt about who the character is. | Tested, for every format and both styles (tests/api/characters.test.js) |
 | A character's style and format are ones there are: a change that would leave it without is refused, and nothing is written. A style of the user's own that's deleted stays with the characters that have it. | Tested (tests/api/characters.test.js) |
 | No two styles that are offered share a name (ASCII case ignored), the catalogue's included. | Tested (tests/api/characters.test.js) |
+| What's in a trash is what its `.trash` folder holds, an open board's or the library's. What's deleted is there for 7 days and can be put back as it was. | Tested (`check`; tests/api/trash.test.js; tests/ui/trash.js). A file put there by someone else counts as deleted when it's first seen; in the library, only a folder that is a board. |
+| After 7 days, on boards that aren't open too, or when the trash is emptied, it's erased: its file, its stills and the smaller copies of both, and nothing that something else uses. | Tested (`Week` in tests/props.rs; tests/api/trash.test.js). A newer video by the same name has its stills in the same folder: those stay. |
+| What's put back is what was deleted, never another file that has its name in the trash now. | Tested (tests/api/trash.test.js). Counterexample, fixed: the record of a file someone had taken out of the folder stayed, and stood for the next one by that name. |
 
 ## Timelines (`check` in tests/timelines.rs, after each of up to 23 random batches of edits; also evals/timeline.rs and evals/agent_timeline.rs)
 
