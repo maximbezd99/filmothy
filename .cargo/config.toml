@@ -1,3 +1,7 @@
 [alias]
 # Builds the app, the board in a window of its own, for the computer it runs on (macOS or Windows): see src/app/bundle.
 app = "run --quiet --manifest-path src/app/bundle/Cargo.toml --target-dir target/bundle --"
+
+# Runs on a Windows without the Visual C++ runtime, which not every one has.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

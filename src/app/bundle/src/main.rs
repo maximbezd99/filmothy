@@ -53,6 +53,7 @@ fn ffmpeg(binary: &Path, programs: &Path, notices: &Path, from: &str) {
         }
     }
     let about = ask(&["ffmpeg"]);
+    let about = about.split(" at ").next().unwrap();
     fs::write(notices.join("ffmpeg-NOTICE.txt"), format!("\
 This app includes FFmpeg (ffmpeg and ffprobe, beside the app's own program), run as separate
 programs to read and write video and sound.

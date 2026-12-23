@@ -1,0 +1,85 @@
+# Releases the apps, and tags the commit, when the version in Cargo.toml has no tag yet.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+# One at a time: the next one finds the tag this one makes.
+concurrency: release
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/v\1/p' Cargo.toml)
+          tagged=$(git ls-remote origin "refs/tags/$version")
+          if [ -z "$tagged" ]; then echo "new=$version" >> "$GITHUB_OUTPUT"; fi
+
+  app:
+    needs: version
+    if: needs.version.outputs.new
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos-arm64
+            zip: ditto -c -k --keepParent Filmothy.app "$ZIP"
+            program: Filmothy.app/Contents/MacOS/filmothy
+          - os: windows-latest
+            name: windows-x64
+            zip: 7z a "$ZIP" Filmothy
+            program: Filmothy/Filmothy.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      ZIP: Filmothy-${{ needs.version.outputs.new }}-${{ matrix.name }}.zip
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: cargo app
+
+      - name: Zip
+        working-directory: target/app
+        run: ${{ matrix.zip }}
+
+      - name: Unzip, as someone who downloads it would
+        run: unzip -q "target/app/$ZIP" -d "$RUNNER_TEMP/app"
+
+      - name: Its window shows
+        run: node tests/app/window.js "$RUNNER_TEMP/app/${{ matrix.program }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: target/app/*.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    needs: [version, app]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - run: gh release create "$VERSION" files/* --target "$GITHUB_SHA" --title "Filmothy ${VERSION#v}" --notes-file .github/release-notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.new }}

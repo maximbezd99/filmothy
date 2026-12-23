@@ -44,10 +44,9 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 
 ## Building and testing
 
-Set `FILMOTHY_FFMPEG_DIR` to a folder with `ffmpeg` and `ffprobe`, or the build downloads them. The binary holds a copy of `src/web/`, served under `/v/<version>/` (`src/server/http/ui.rs`): build again after changing the UI.
+The build downloads the ffmpeg it runs with (`build.rs`), and the tests use that one too. `FILMOTHY_FFMPEG_DIR=<folder>` builds with another. The binary holds a copy of `src/web/`, served under `/v/<version>/` (`src/server/http/ui.rs`): build again after changing the UI.
 
 ```sh
-export FILMOTHY_FFMPEG_DIR=/usr/bin
 cargo build && cd tests/ui && FILMOTHY_BIN=../../target/debug/filmothy node run.js zones timeline-play   # some browser suites
 cargo test --test timelines --test props      # the board's rules, on random edits
 cargo test --test architecture --test web     # the structure of the code
@@ -58,6 +57,8 @@ cargo test --release --test preview -- --ignored   # what the preview costs, on 
 ```
 
 `cargo app` makes the app with a window of its own (`src/server/window/`), for the computer it runs on: `Filmothy.app` on a Mac with Apple Silicon; on Windows a folder with `Filmothy.exe`, which needs the Visual Studio Build Tools (C++) to build and WebView2 to run (part of Windows 11).
+
+A release has the apps only; the server is built from source. To make one, change the version in `Cargo.toml` and push to `main`: when a version has no tag yet, `.github/workflows/release.yml` builds the app on macOS and Windows, checks that its window opens, tags the commit and publishes both. It runs no other tests: run them before. What the release says is `.github/release-notes.md`.
 
 The suites that measure motion can fail while the machine is busy. Run one again alone before looking for a bug.
 
