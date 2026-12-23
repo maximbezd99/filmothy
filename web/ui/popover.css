@@ -1,0 +1,15 @@
+.lb-pop {
+  position: fixed; z-index: 90;
+  display: flex; flex-direction: column;
+  max-height: calc(100vh - 24px);
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--hairline); border-radius: 16px;
+  box-shadow: var(--shadow-lg);
+  font-size: 14px; color: var(--ink);
+  animation: lb-in .14s ease;
+  cursor: default;
+}
+@keyframes lb-in { from { opacity: 0; transform: translateY(-4px) scale(.985); } }
+:where(.lb-pop) button { border: 0; background: none; color: inherit; font: inherit; padding: 0; }
+.lb-check { flex: none; width: 16px; height: 16px; color: var(--accent); }

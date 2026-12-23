@@ -1,6 +1,4 @@
-//! What each kind of failure is to a web client: its HTTP status.
-
-use crate::error::{Error, Kind};
+use crate::error::{Error, ErrorKind};
 use axum::{
     Json,
     http::StatusCode,
@@ -8,7 +6,6 @@ use axum::{
 };
 use serde_json::json;
 
-/// An error as a web client gets it: a status and `{"error": message}`.
 #[derive(Debug)]
 pub struct ApiError(pub Error);
 
@@ -26,17 +23,17 @@ impl From<std::io::Error> for ApiError {
     }
 }
 
-pub fn status(kind: Kind) -> StatusCode {
+pub fn status(kind: ErrorKind) -> StatusCode {
     match kind {
-        Kind::Invalid => StatusCode::BAD_REQUEST,
-        Kind::NotFound => StatusCode::NOT_FOUND,
-        Kind::NoBoard => StatusCode::CONFLICT,
-        Kind::Conflict => StatusCode::PRECONDITION_FAILED,
-        Kind::Unreadable => StatusCode::UNPROCESSABLE_ENTITY,
-        Kind::Forbidden => StatusCode::FORBIDDEN,
-        Kind::NeedsKey => StatusCode::PRECONDITION_REQUIRED,
-        Kind::Upstream => StatusCode::BAD_GATEWAY,
-        Kind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorKind::Invalid => StatusCode::BAD_REQUEST,
+        ErrorKind::NotFound => StatusCode::NOT_FOUND,
+        ErrorKind::NoBoard => StatusCode::CONFLICT,
+        ErrorKind::Conflict => StatusCode::PRECONDITION_FAILED,
+        ErrorKind::Unreadable => StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorKind::Forbidden => StatusCode::FORBIDDEN,
+        ErrorKind::NeedsKey => StatusCode::PRECONDITION_REQUIRED,
+        ErrorKind::Upstream => StatusCode::BAD_GATEWAY,
+        ErrorKind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 

@@ -1,5 +1,4 @@
-//! Reference images: images on the board a generation works from, copied
-//! into the board's `.refs` folder so its record stays whole.
+//! References are copied into the board's `.refs` folder, so a generation's record stays whole.
 
 use crate::app::AppState;
 use crate::board::{GenRef, Kind};
@@ -10,9 +9,8 @@ use serde::Deserialize;
 use std::path::Path;
 use utoipa::ToSchema;
 
-/// References are sent no larger than this on their longer side.
+/// Models don't need more, and it keeps the request small.
 const REF_MAX_EDGE: u32 = 2048;
-/// Where copies of reference images are kept, inside the board folder.
 const REFS_DIR: &str = ".refs";
 
 /// An image for a generation to work from. It has to be on the board: add it
@@ -23,8 +21,7 @@ pub struct RefInput {
     pub item: String,
 }
 
-/// Prompts can point at a reference as `@Image1`, `@Image2`…: put it the way
-/// the model expects (`name`, given the number). It has to be one of `count`.
+/// Puts `@Image1`, `@Image2`… the way the model expects: as `name` says it, given the number.
 pub fn name_images(prompt: &str, count: usize, name: impl Fn(usize) -> String) -> Result<String> {
     const TAG: &str = "@image";
     let mut out = String::new();
@@ -57,8 +54,6 @@ pub fn name_images(prompt: &str, count: usize, name: impl Fn(usize) -> String) -
 }
 
 impl AppState {
-    /// Turn the references into images the model can take: each is copied
-    /// (shrunk if large) into the board's `.refs` folder and encoded as a data URL.
     pub async fn prepare_refs(&self, root: &Path, refs: &[RefInput]) -> Result<Vec<(GenRef, String)>> {
         let mut out = vec![];
         for (n, r) in refs.iter().enumerate() {
@@ -77,7 +72,6 @@ impl AppState {
                 Some(e) => e,
                 None => return Err(Error::invalid(format!("{}: that isn't an image", which()))),
             };
-            // Large pictures are shrunk: models don't need more, and it keeps the request small.
             let (bytes, ext) = tokio::task::spawn_blocking(move || match shrink_bytes(&bytes, REF_MAX_EDGE) {
                 Some((small, e)) => (small, e),
                 None => (bytes, ext),

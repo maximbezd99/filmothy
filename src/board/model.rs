@@ -1,6 +1,3 @@
-//! What a board is made of: items, pages, tags and zones, as they're kept in
-//! its index file.
-
 use super::generation::Generation;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -11,9 +8,8 @@ pub const TEXT_EXTS: &[&str] = &["md", "txt"];
 pub const AUDIO_EXTS: &[&str] = &["mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "flac"];
 pub const TIMELINE_EXTS: &[&str] = &["json"];
 
-/// How high an audio item is (it's as high however wide it is).
+// The same as the page's.
 pub const AUDIO_HEIGHT: f64 = 88.0;
-/// How high a timeline's tracks and controls are, under its picture.
 pub const TIMELINE_PANEL: f64 = 190.0;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ToSchema)]
@@ -29,7 +25,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The board's subfolder for this kind's files.
     pub fn dir(self) -> &'static str {
         match self {
             Kind::Image => super::IMAGES_DIR,
@@ -40,7 +35,6 @@ impl Kind {
         }
     }
 
-    /// The extensions of the files it can be.
     pub fn exts(self) -> &'static [&'static str] {
         match self {
             Kind::Image => IMAGE_EXTS,
@@ -51,7 +45,6 @@ impl Kind {
         }
     }
 
-    /// How wide a new item is, unless asked otherwise.
     pub fn default_width(self) -> f64 {
         match self {
             Kind::Image => 300.0,
@@ -62,7 +55,6 @@ impl Kind {
         }
     }
 
-    /// Kept as words, read into memory: texts, and timelines (JSON).
     pub fn is_words(self) -> bool {
         matches!(self, Kind::Text | Kind::Timeline)
     }
@@ -134,16 +126,6 @@ pub struct Item {
 }
 
 impl Item {
-    /// A new item with nothing but its file, place and width.
-    pub fn new(id: String, kind: Kind, file: String, (x, y): (f64, f64), w: f64, z: i64, page: String) -> Item {
-        Item {
-            id, kind, file, x, y, w, z, font: None, caption: String::new(), source: None, added: super::now(),
-            iw: None, ih: None, seconds: None, poster: None, frames: None, wave: None, priority: Priority::Default, tags: vec![],
-            generation: None, page,
-        }
-    }
-
-    /// Displayed height, when it can be known without rendering (images, videos and sounds).
     pub fn height(&self) -> Option<f64> {
         match (self.kind, self.iw, self.ih) {
             (Kind::Image | Kind::Video, Some(iw), Some(ih)) if iw > 0 && ih > 0 => Some(self.w * ih as f64 / iw as f64),
@@ -152,9 +134,7 @@ impl Item {
         }
     }
 
-    /// Its height, guessed where only a browser knows it exactly (`text`: what
-    /// a text or a timeline's file says). The page guesses the same way: see
-    /// `roughHeight` in the page's code.
+    /// Guessed where only a browser knows it, as the page does (`roughHeight`).
     pub fn rough_height(&self, text: &str) -> f64 {
         match self.kind {
             Kind::Text => text_height(text, self.font.unwrap_or(28.0), self.w),
@@ -166,22 +146,19 @@ impl Item {
         }
     }
 
-    /// Where it counts as being (`text`: of a text item): its middle.
     pub fn middle(&self, text: &str) -> (f64, f64) {
         (self.x + self.w / 2.0, self.y + self.rough_height(text) / 2.0)
     }
 }
 
-/// How high a text is about, in a font of `font` px in a box `w` wide: as the
-/// page guesses it (a last line break makes no line of its own; a line's
-/// length is counted in UTF-16 units, as JavaScript does).
+/// As the page guesses it: JavaScript counts a line's length in UTF-16 units.
 pub fn text_height(text: &str, font: f64, w: f64) -> f64 {
     let text = text.strip_suffix('\n').unwrap_or(text);
     let lines: f64 = text.split('\n').map(|l| (l.encode_utf16().count() as f64 * font * 0.5 / w).ceil().max(1.0)).sum();
     lines * font * 1.2 + 4.0
 }
 
-/// Of the ids `others`, the one made first, if that was before `id` (ids grow with time).
+/// The oldest of `others`, if it's older than `id`: ids grow with time.
 pub fn oldest_id<'a>(id: &str, others: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let age = |i: &str| (i.len(), i.to_string());
     others.min_by_key(|i| age(i)).filter(|i| age(i) < age(id))
@@ -210,7 +187,7 @@ impl Page {
 #[serde(rename_all = "lowercase")]
 pub enum Priority {
     Disabled,
-    // (older boards may still have "prioritized" items: regular ones now)
+    // Older boards may still have "prioritized" items.
     #[default]
     #[serde(alias = "prioritized")]
     Default,
@@ -287,27 +264,22 @@ pub struct Keyframe {
     pub file: String,
 }
 
-/// The board's index file (`moodboard.json`).
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub struct Index {
     #[serde(default = "one")]
     pub version: u32,
     #[serde(default)]
     pub items: Vec<Item>,
-    /// Tags defined on this board.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<Tag>,
-    /// Zones: rectangles that give their tag to what's in them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zones: Vec<Zone>,
-    /// Every generation on this board, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub generations: Vec<Generation>,
-    /// The board's pages, in order. Never empty.
+    /// Never empty.
     #[serde(default)]
     pub pages: Vec<Page>,
-    /// Which way of choosing keyframes its videos' keyframes come from
-    /// (`keyframes::VERSION`): older ones are taken again.
+    /// The `keyframes::VERSION` its keyframes were chosen with.
     #[serde(default)]
     pub frames_version: u32,
 }
@@ -329,7 +301,7 @@ pub struct ItemPatch {
     pub z: Option<i64>,
     /// Font size in px (text items). 0 resets to the default.
     pub font: Option<f64>,
-    /// Caption (images and videos). Empty string removes it.
+    /// Caption, or a timeline's name. Empty string removes it.
     pub caption: Option<String>,
     /// New text (text items).
     pub text: Option<String>,
@@ -374,7 +346,7 @@ pub struct Place {
     pub w: Option<f64>,
     /// Font size in px (text only, default 28).
     pub font: Option<f64>,
-    /// Caption (images and videos).
+    /// Caption, or a timeline's name.
     pub caption: Option<String>,
     /// Page to add it to (id or name). Default: the first page.
     pub page: Option<String>,
@@ -382,9 +354,8 @@ pub struct Place {
     pub zone: Option<String>,
 }
 
-/// An item that was removed, and where its file went.
 pub struct Deleted {
     pub item: Item,
-    /// The file's new place in `.trash/`, relative to the board folder.
+    /// Its file's path in `.trash/`, if it was moved there.
     pub trashed: Option<String>,
 }

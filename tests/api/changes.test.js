@@ -1,7 +1,9 @@
-// How open pages keep up: told at once that something changed, and sent only what did.
 const { test } = require('node:test'), { setup, wait, assert } = require('./helpers');
 const t = setup({ name: 'changes' });
-const since = async (rev) => { const b = await t.get('/api/board?since=' + rev); return { rev: b.rev, items: b.items.map((i) => i.text).sort().join(), removed: b.removed }; };
+const since = async (rev) => {
+  const b = await t.get('/api/board?since=' + rev);
+  return { rev: b.rev, items: b.items.map((i) => i.text).sort().join(), removed: b.removed };
+};
 
 test('only what changed', async () => {
   const start = await t.get('/api/board'), [a, b] = [await t.text('a'), await t.text('b')];
@@ -34,5 +36,5 @@ test('waiting answers as soon as something changes, also over MCP', async () => 
     await change(); const at = Date.now(), r = await asked;
     assert.ok(r.rev > rev && done - at < 500, `${done - at} ms`);
   }
-  assert.ok((await t.post('/api/sync?wait=1')).rev > 1);   // (already changed: at once)
+  assert.ok((await t.post('/api/sync?wait=1')).rev > 1);
 });

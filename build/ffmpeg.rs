@@ -1,12 +1,5 @@
-//! ffmpeg and ffprobe, which the app runs to read, cut and render video and
-//! sound. They're separate programs beside the app, not part of it: one pinned
-//! release for each platform is downloaded here, once, checked against its
-//! SHA-256 and kept in a cache shared by every build. Without them the build
-//! fails: the app can't render timelines.
-//!
-//! `MOODBOARD_FFMPEG_DIR=<folder with ffmpeg and ffprobe>` uses those instead.
-//! The folder is compiled in as `MOODBOARD_FFMPEG_DIR`; the app looks next to
-//! itself first (the macOS app carries its own copy), then there.
+//! ffmpeg and ffprobe, which the app runs beside it: one pinned release, downloaded once into a cache
+//! every build shares. `MOODBOARD_FFMPEG_DIR=<folder with ffmpeg and ffprobe>` uses those instead.
 
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,8 +9,7 @@ use std::{
     process::Command,
 };
 
-/// The release that's used: Martin Riedl's static builds of ffmpeg 9.1
-/// (GPL, with x264), https://ffmpeg.martin-riedl.de.
+/// Static GPL builds, with the x264 that rendering needs.
 const VERSION: &str = "9.1";
 const BASE: &str = "https://ffmpeg.martin-riedl.de/download";
 
@@ -37,7 +29,6 @@ const BUILDS: &[(&str, &str, &str, &str)] = &[
         "a1561aa2136bce9f51dac9b13be4480466a3031f82907d551619dcdc3b867ccc"),
 ];
 
-/// Make ffmpeg and ffprobe available to the app, or stop the build saying why.
 pub fn provide() {
     println!("cargo:rerun-if-env-changed=MOODBOARD_FFMPEG_DIR");
     let dir = match env::var_os("MOODBOARD_FFMPEG_DIR").filter(|d| !d.is_empty()) {
@@ -59,7 +50,6 @@ fn exe(tool: &str) -> String {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") { format!("{tool}.exe") } else { tool.to_string() }
 }
 
-/// The pinned release for the platform being built for, in the cache. -> its folder.
 fn download() -> Result<PathBuf, String> {
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
@@ -85,7 +75,6 @@ fn download() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Where downloads are kept: ~/.cache/moodboard/ffmpeg (or the platform's cache folder).
 fn cache() -> Result<PathBuf, String> {
     let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from);
     let base = env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
@@ -102,13 +91,12 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Take `name` out of a zip file, into `to` (written whole, then moved there, so
-/// a build stopped halfway leaves nothing half-written behind).
 fn unzip(zip: &[u8], name: &str, to: &Path) -> Result<(), String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| format!("{name}.zip can't be read: {e}"))?;
     let mut file = archive.by_name(name).map_err(|e| format!("{name}.zip has no {name}: {e}"))?;
     let mut bytes = vec![];
     file.read_to_end(&mut bytes).map_err(|e| format!("{name}.zip can't be read: {e}"))?;
+    // Moved into place whole: a build stopped halfway leaves nothing half-written.
     let part = to.with_extension("part");
     fs::write(&part, &bytes).map_err(|e| format!("couldn't write {}: {e}", part.display()))?;
     #[cfg(unix)]

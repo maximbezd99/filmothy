@@ -1,0 +1,96 @@
+.vid { position: relative; border-radius: 3px; overflow: hidden; background: #111; box-shadow: var(--shadow-sm); }
+.vid-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+/* it would cover what's behind until the still is drawn */
+.vid:has(> .vid-still:not([hidden])) { background: none; }
+.vid.waiting:not(.started) > * { opacity: 0; transition: none; }
+.vid video { position: relative; display: block; width: 100%; height: auto; pointer-events: none; }
+.vid:not([style*="aspect-ratio"]), .vid video:not([style*="aspect-ratio"]) { min-height: 120px; }
+.vid video:fullscreen { width: 100%; height: 100%; aspect-ratio: auto !important; object-fit: contain; pointer-events: auto; background: #000; }
+@media (pointer: coarse) { .vid { box-shadow: none; } }
+
+.vid-play {
+  position: absolute; left: 50%; top: 50%;
+  width: 52px; height: 52px; margin: -26px 0 0 -26px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 999px;
+  background: rgba(0, 0, 0, .5) center / 22px no-repeat;
+  background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5Z" fill="white"/></svg>');
+  transition: background-color .15s, opacity .15s;
+}
+.vid-play:hover { background-color: rgba(0, 0, 0, .7); }
+.vid.started .vid-play { display: none; }
+
+.vid-time {
+  position: absolute; right: 8px; top: 8px; padding: 2px 7px;
+  border-radius: 999px; background: rgba(0, 0, 0, .5); color: #fff;
+  font-size: 11.5px; font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.vid-time:empty, .vid.playing .vid-time { display: none; }
+.vid:hover .vid-time, .vid.started .vid-time, .item.selected .vid-time { display: none; }
+
+/* --u: a screen pixel at any zoom, less on a small video. (--vw is the video's width: with a container
+   query, the browser would lay out every video on its own each time the board stops.) */
+.vid-ctl, .vid-bar { --u: min(1px * var(--inv, 1), var(--vw, 400px) / 170); color: #fff; }
+.vid-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; height: calc(16 * var(--u));
+  cursor: pointer; touch-action: none; outline: 0;
+}
+.vid-bar::before, .vid-bar i {
+  content: ""; position: absolute; left: 0; bottom: 0; height: calc(3 * var(--u)); transition: height .12s;
+}
+.vid-bar::before { right: 0; background: rgba(150, 150, 150, .55); }
+.vid-bar i { width: 0; background: var(--accent); }
+.vid-bar:hover::before, .vid-bar:hover i, .vid-bar:focus-visible::before, .vid-bar:focus-visible i,
+.vid.scrubbing .vid-bar::before, .vid.scrubbing .vid-bar i { height: calc(7 * var(--u)); }
+.vid-ctl {
+  position: absolute; left: 0; right: 0; bottom: calc(9 * var(--u)); padding: 0 calc(6 * var(--u));
+  display: flex; align-items: center; gap: calc(5 * var(--u));
+  opacity: 0; pointer-events: none; transition: opacity .15s;
+}
+.vid:hover .vid-ctl, .vid.scrubbing .vid-ctl, .item.selected .vid-ctl, .vid-ctl:has(:focus-visible) { opacity: 1; }
+.vid:hover .vid-btn, .item.selected .vid-btn { pointer-events: auto; }
+.vid.broken .vid-ctl, .vid.broken .vid-bar { display: none; }
+.vid.broken::after {
+  content: "This browser can’t play this video";
+  position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; color: #fff; font-size: 12px;
+}
+
+.vid-btn {
+  flex: none; width: calc(30 * var(--u)); height: calc(30 * var(--u)); padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; background: none; color: inherit;
+}
+.vid-btn svg {
+  width: calc(18 * var(--u)); height: calc(18 * var(--u)); transition: scale .12s;
+  filter: drop-shadow(0 0 calc(1 * var(--u)) rgba(0, 0, 0, .8)) drop-shadow(0 0 calc(2 * var(--u)) rgba(0, 0, 0, .5));
+}
+.vid-btn:hover svg { scale: 1.15; }
+.vid-full { margin-left: auto; }
+.vid-now, .vid-tip {
+  font-size: calc(12.5 * var(--u)); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap;
+  --s: 0 0 calc(3 * var(--u)) rgba(0, 0, 0, .85);
+  text-shadow: var(--s), var(--s), var(--s), var(--s);   /* one alone is too faint on white */
+}
+.vid-now {
+  overflow: clip; overflow-clip-margin: 6px;
+  max-width: max(0px, (var(--vw, 400px) - 170px * var(--inv, 1)) * 99);   /* all of it, or nothing on a tiny video */
+}
+.vid-tip {
+  position: absolute; bottom: calc(40 * var(--u)); translate: -50% 0;
+  left: clamp(24 * var(--u), var(--at, 0%), 100% - 24 * var(--u));
+  opacity: 0; pointer-events: none;
+}
+.vid.scrubbing .vid-tip { opacity: 1; }
+@media (hover: hover) { .vid-bar:hover .vid-tip { opacity: 1; } }
+@media (hover: none) {
+  .vid.started:not(.playing) .vid-ctl { opacity: 1; }
+  .vid.started:not(.playing) .vid-btn { pointer-events: auto; }
+}
+@media (pointer: coarse) {
+  .vid-bar { height: calc(22 * var(--u)); }
+  .vid-btn { width: calc(40 * var(--u)); height: calc(40 * var(--u)); }
+}
+
+.item.lb-disabled .vid { filter: grayscale(.85); opacity: .5; }
+.item.lb-disabled.selected .vid { opacity: .62; }

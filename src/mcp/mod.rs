@@ -1,8 +1,4 @@
-//! MCP (Model Context Protocol) server, so AI assistants can view and edit the
-//! open board. Two transports:
-//!
-//! - Streamable HTTP at `POST /mcp` on the running app (stateless, JSON responses)
-//! - stdio via `moodboard mcp`, which forwards to a running app or runs one
+//! MCP server: over HTTP at `POST /mcp`, or over stdio with `moodboard mcp`.
 
 mod args;
 mod calls;
@@ -62,9 +58,7 @@ view_timeline shows frames as they'll render, timeline_levels says how loud it i
     )
 }
 
-// ---------- JSON-RPC ----------
-
-/// Handle one JSON-RPC message (or a batch). Returns None for notifications.
+/// None for notifications, which get no reply.
 pub async fn handle(s: &Shared, msg: Value) -> Option<Value> {
     if let Value::Array(batch) = msg {
         let mut out = vec![];
@@ -77,10 +71,9 @@ pub async fn handle(s: &Shared, msg: Value) -> Option<Value> {
     }
     let id = msg.get("id").cloned().filter(|v| !v.is_null());
     let Some(method) = msg.get("method").and_then(Value::as_str) else {
-        // A response from the client, or garbage.
         return id.map(|id| rpc_error(id, -32600, "Invalid request"));
     };
-    let id = id?; // notifications (e.g. notifications/initialized) get no reply
+    let id = id?;
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     let result = match method {
         "initialize" => {
@@ -112,9 +105,6 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-// ---------- HTTP transport ----------
-
-/// MCP over HTTP (streamable HTTP, stateless) at `/mcp`.
 pub fn routes() -> Router<Shared> {
     Router::new().route("/mcp", post(http_post).get(http_other).delete(http_other))
 }
@@ -133,22 +123,16 @@ pub async fn http_post(State(s): State<Shared>, body: Bytes) -> Response {
     }
 }
 
-/// We don't offer a server-to-client event stream.
+/// We offer no server-to-client stream (GET) or sessions (DELETE).
 pub async fn http_other() -> StatusCode {
     StatusCode::METHOD_NOT_ALLOWED
 }
 
-// ---------- stdio transport ----------
-
-/// Who answers MCP spoken over stdin/stdout.
 pub enum Target {
-    /// An app already running, at this address (`…/mcp`).
     Remote(reqwest::Client, String),
-    /// The app, running inside this process.
     Local(Shared),
 }
 
-/// Speak MCP over stdin/stdout, to `target`.
 pub async fn stdio(target: Target) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 

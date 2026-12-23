@@ -1,10 +1,7 @@
-//! Signing in to OpenRouter in the browser, instead of pasting a key: it then
-//! hands the app a key of its own.
 //! Docs: https://openrouter.ai/docs/guides/overview/auth/oauth
 //!
-//! It sends the browser back to the app with a code, but only to an https or
-//! localhost address. When the app is open at any other address (over the
-//! network), OpenRouter shows the code and the user brings it back.
+//! OpenRouter sends the browser back to the app at localhost. With the app open at any other
+//! address, it shows the code and the user pastes it.
 
 use super::AppState;
 use crate::error::{Error, Result};
@@ -17,8 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long a sign-in can take before it has to be started again.
-const PATIENCE: Duration = Duration::from_secs(15 * 60);
+const SIGN_IN_LASTS: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, PartialEq)]
 enum Progress {
@@ -35,8 +31,7 @@ struct SignIn {
     progress: Progress,
 }
 
-/// Sign-ins under way, by their `state`: a random string only this app and the
-/// service know, which ties the answer to the question.
+/// By OAuth `state`.
 #[derive(Default)]
 pub struct SignIns(Mutex<HashMap<String, SignIn>>);
 
@@ -50,8 +45,7 @@ fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))
 }
 
-/// The app's own address for the browser to come back to, and whether the
-/// browser can actually reach the app there.
+/// -> the address, and whether the browser can reach the app there.
 fn way_back(origin: &str, port: u16) -> (String, bool) {
     let url = reqwest::Url::parse(origin).ok();
     let host = url.as_ref().and_then(|u| u.host_str()).unwrap_or_default();
@@ -62,9 +56,6 @@ fn way_back(origin: &str, port: u16) -> (String, bool) {
 }
 
 impl AppState {
-    /// Start signing in to `service`, from a page open at `origin`. Returns the
-    /// address to open, and how the code comes back: `auto`, or `code` if the
-    /// user has to paste it.
     pub fn start_sign_in(&self, service: &str, origin: &str) -> Result<Value> {
         let (id, verifier) = (random(), random());
         let (home, reachable) = way_back(origin, self.port);
@@ -80,12 +71,11 @@ impl AppState {
         let url = self.openrouter.sign_in_url(&query)?;
         let back = if reachable { "auto" } else { "code" };
         let mut all = self.sign_ins.0.lock().unwrap();
-        all.retain(|_, i| i.started.elapsed() < PATIENCE);
+        all.retain(|_, i| i.started.elapsed() < SIGN_IN_LASTS);
         all.insert(id.clone(), SignIn { verifier, started: Instant::now(), progress: Progress::Waiting });
         Ok(json!({ "id": id, "url": url, "back": back }))
     }
 
-    /// How a sign-in is going (the page that started it asks).
     pub fn sign_in_status(&self, id: &str) -> Value {
         match self.sign_ins.0.lock().unwrap().get(id).map(|i| i.progress.clone()) {
             Some(Progress::Waiting | Progress::Busy) => json!({ "status": "waiting" }),
@@ -95,18 +85,16 @@ impl AppState {
         }
     }
 
-    /// The service said no (`why`) to sign-in `id`.
     pub fn sign_in_refused(&self, id: &str, why: &str) {
         if let Some(i) = self.sign_ins.0.lock().unwrap().get_mut(id) {
             i.progress = Progress::Failed(why.to_string());
         }
     }
 
-    /// Exchange the code for access, and keep that.
     pub async fn finish_sign_in(&self, id: &str, code: &str) -> Result<()> {
         let verifier = {
             let mut all = self.sign_ins.0.lock().unwrap();
-            let i = all.get_mut(id).filter(|i| i.started.elapsed() < PATIENCE).ok_or_else(|| Error::invalid("that sign-in has expired: start it again"))?;
+            let i = all.get_mut(id).filter(|i| i.started.elapsed() < SIGN_IN_LASTS).ok_or_else(|| Error::invalid("that sign-in has expired: start it again"))?;
             match i.progress {
                 Progress::Done => return Ok(()),
                 Progress::Busy => return Err(Error::invalid("already signing in")),
@@ -128,7 +116,7 @@ impl AppState {
     }
 }
 
-/// The code out of what was pasted, which may be the whole address.
+/// `text` is the code alone, or the whole address it came in.
 pub fn pasted_code(text: &str, id: &str) -> Result<String> {
     let text = text.trim();
     let Some(q) = text.split_once('?').map(|(_, q)| q) else {

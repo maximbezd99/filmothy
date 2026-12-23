@@ -1,32 +1,22 @@
-//! What can go wrong, for every layer: what kind of failure it is and what to
-//! tell the user. The ways in decide what each kind means to them (an HTTP
-//! status, an MCP error).
-
 use std::{fmt, io};
 
-/// The kinds of failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// What was asked for doesn't make sense (a name too long, a page that isn't there…).
+pub enum ErrorKind {
     Invalid,
     NotFound,
-    /// It needs an open board, and none is.
     NoBoard,
-    /// The bytes given can't be used (not an image, a damaged board index).
+    /// The bytes given can't be used: not an image, a damaged board index.
     Unreadable,
     Forbidden,
-    /// It needs an OpenRouter key first.
     NeedsKey,
-    /// It was changed by someone else meanwhile (read it again).
     Conflict,
-    /// OpenRouter, or a site something was downloaded from, failed.
     Upstream,
     Internal,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Error {
-    pub kind: Kind,
+    pub kind: ErrorKind,
     /// Said to the user as it is.
     pub msg: String,
 }
@@ -34,28 +24,28 @@ pub struct Error {
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 impl Error {
-    pub fn new(kind: Kind, msg: impl Into<String>) -> Error {
+    pub fn new(kind: ErrorKind, msg: impl Into<String>) -> Error {
         Error { kind, msg: msg.into() }
     }
 
     pub fn invalid(msg: impl Into<String>) -> Error {
-        Error::new(Kind::Invalid, msg)
+        Error::new(ErrorKind::Invalid, msg)
     }
 
     pub fn not_found(msg: impl Into<String>) -> Error {
-        Error::new(Kind::NotFound, msg)
+        Error::new(ErrorKind::NotFound, msg)
     }
 
     pub fn upstream(msg: impl Into<String>) -> Error {
-        Error::new(Kind::Upstream, msg)
+        Error::new(ErrorKind::Upstream, msg)
     }
 
     pub fn internal(msg: impl Into<String>) -> Error {
-        Error::new(Kind::Internal, msg)
+        Error::new(ErrorKind::Internal, msg)
     }
 
     pub fn no_board() -> Error {
-        Error::new(Kind::NoBoard, "no board is open — open or create one first")
+        Error::new(ErrorKind::NoBoard, "no board is open — open or create one first")
     }
 }
 
@@ -70,11 +60,11 @@ impl std::error::Error for Error {}
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Error {
         let kind = match e.kind() {
-            io::ErrorKind::NotFound => Kind::NotFound,
-            io::ErrorKind::InvalidData => Kind::Unreadable,
-            io::ErrorKind::InvalidInput | io::ErrorKind::AlreadyExists => Kind::Invalid,
-            io::ErrorKind::PermissionDenied => Kind::Forbidden,
-            _ => Kind::Internal,
+            io::ErrorKind::NotFound => ErrorKind::NotFound,
+            io::ErrorKind::InvalidData => ErrorKind::Unreadable,
+            io::ErrorKind::InvalidInput | io::ErrorKind::AlreadyExists => ErrorKind::Invalid,
+            io::ErrorKind::PermissionDenied => ErrorKind::Forbidden,
+            _ => ErrorKind::Internal,
         };
         Error::new(kind, e.to_string())
     }

@@ -1,24 +1,28 @@
-// Stands in for OpenRouter, so that tests cost nothing: model lists, images, videos that
-// progress and then arrive, fail or are refused, checking a key, signing in, and embeddings.
+// Stands in for OpenRouter, so that tests cost nothing.
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const FILES = path.join(__dirname, '../files/');
 
 const KEY = 'testkey', SIGNED_IN_KEY = 'sk-or-signed1234';
-const PLAIN_MODEL = { id: 'google/gemini-3.1-flash-image', name: 'Google: Nano', created: 1, supported_parameters: { aspect_ratio: { values: ['1:1'] }, input_references: { max: 4 } } };
+const PLAIN_MODEL = {
+  id: 'google/gemini-3.1-flash-image', name: 'Google: Nano', created: 1,
+  supported_parameters: { aspect_ratio: { values: ['1:1'] }, input_references: { max: 4 } },
+};
 
-/// What a prompt can ask for: REFUSE, FAIL, NEED<n> (asked n times before it's done), NOTHING, ELSEWHERE.
-/// `models`: image models besides the plain one, each with its `pricing`. `elsewhere`: another
-/// server's address, which answers then point to. `log`: a file to note each request for a picture or video in.
+/// A prompt can say REFUSE, FAIL, NEED<n> (asked n times before it's done), NOTHING or ELSEWHERE.
+/// `elsewhere`: another server's address, which answers then point to.
 exports.start = async ({ models = [], elsewhere, log } = {}) => {
   const jobs = new Map(), codes = new Map(), asked = [], signIns = [];
-  // Embeddings: what a picture shows, by its bytes (base64) -> words; everything sent to be embedded.
+  // What each picture shows, in words, by its bytes in base64.
   const pictures = new Map(), embedded = [];
   const note = (r) => { asked.push(r); if (log) fs.appendFileSync(log, JSON.stringify(r) + '\n'); };
   if (log) fs.writeFileSync(log, '');
   const server = http.createServer(async (req, res) => {
     const parts = []; for await (const p of req) parts.push(p);
     const raw = Buffer.concat(parts).toString(), url = new URL(req.url, 'http://x'), at = url.pathname, q = Object.fromEntries(url.searchParams);
-    const out = (o, code = 200, type = 'application/json', more = {}) => { res.writeHead(code, { 'content-type': type, ...more }); res.end(Buffer.isBuffer(o) || typeof o === 'string' ? o : JSON.stringify(o)); };
+    const out = (o, code = 200, type = 'application/json', more = {}) => {
+      res.writeHead(code, { 'content-type': type, ...more });
+      res.end(Buffer.isBuffer(o) || typeof o === 'string' ? o : JSON.stringify(o));
+    };
     const error = (code, message) => out({ error: { message } }, code);
     const key = (req.headers.authorization || '').replace('Bearer ', ''), allowed = key === KEY || key === SIGNED_IN_KEY;
     let m;
@@ -26,17 +30,21 @@ exports.start = async ({ models = [], elsewhere, log } = {}) => {
     if (req.method === 'GET') {
       if (at === '/videos/models') return out(fs.readFileSync(FILES + 'video-models.json'));
       if (at === '/images/models') return out({ data: [PLAIN_MODEL, ...models] });
-      if ((m = /^\/images\/models\/(.+)\/endpoints$/.exec(at))) { const x = models.find((x) => x.id === m[1]); return x?.pricing ? out({ endpoints: [{ pricing: x.pricing }] }) : error(404, 'nope'); }
+      if ((m = /^\/images\/models\/(.+)\/endpoints$/.exec(at))) {
+        const { pricing } = models.find((x) => x.id === m[1]) || {};
+        return pricing ? out({ endpoints: [{ pricing }] }) : error(404, 'nope');
+      }
       if (at === '/key') return out({}, allowed ? 200 : 401);
       if ((m = /^\/videos\/([\w-]+)(\/content)?$/.exec(at)) && jobs.has(m[1])) {
         const j = jobs.get(m[1]);
         if (!allowed) return error(401, 'no key');
         if (m[2]) return out(fs.readFileSync(FILES + 'clip.mp4'), 200, 'video/mp4');
         j.polls++;
-        if (j.polls === 2) return out({}, 503);   // (it happens: the board asks again)
+        if (j.polls === 2) return out({}, 503);   // it happens: the board must ask again
         if (j.polls < j.need) return out({ status: 'in_progress', progress: j.polls * 10 });
         if (j.prompt.includes('FAIL')) return out({ status: 'failed', error: 'Generated video rejected by content moderation.' });
-        return out({ status: 'completed', unsigned_urls: [(j.prompt.includes('ELSEWHERE') ? elsewhere : base) + `/videos/${m[1]}/content?index=0`], usage: { cost: 0.5 } });
+        const from = j.prompt.includes('ELSEWHERE') ? elsewhere : base;
+        return out({ status: 'completed', unsigned_urls: [`${from}/videos/${m[1]}/content?index=0`], usage: { cost: 0.5 } });
       }
       if (at === '/auth') {
         if (q.code_challenge_method !== 'S256') return error(400, 'S256 only');
@@ -51,7 +59,7 @@ exports.start = async ({ models = [], elsewhere, log } = {}) => {
     const r = raw ? JSON.parse(raw) : {};
     if (at === '/embeddings') {
       if (!allowed) return error(401, 'no key');
-      // (a text that says SLOW takes a while: to see what's shown meanwhile)
+      // To see what's shown meanwhile.
       if (r.input.some((x) => typeof x === 'string' && x.includes('SLOW'))) await new Promise((ok) => setTimeout(ok, 2500));
       const data = r.input.map((x, index) => {
         if (typeof x === 'string') { embedded.push({ text: x }); return { index, embedding: vector(x) }; }
@@ -83,8 +91,7 @@ exports.start = async ({ models = [], elsewhere, log } = {}) => {
   const base = 'http://127.0.0.1:' + server.address().port;
   return { base, asked, signIns, pictures, embedded, close: () => { server.closeAllConnections?.(); server.close(); } };
 };
-/// A stand-in for an embedding: a vector of 3,072 numbers that has a share for every word
-/// (so things that share words are close), or, for `noise`, numbers that come from it.
+/// Each word gives it a share, so things that share words are close.
 function vector(words, noise) {
   const v = new Array(3072).fill(0);
   if (noise) {

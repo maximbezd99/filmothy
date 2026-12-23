@@ -1,0 +1,63 @@
+# Moodboard
+
+A local mood board. One Rust binary (axum) serves the REST API, an MCP server for assistants, and the browser UI in `web/`, which is plain ES modules built into the binary. A board is a folder on disk with an index file. People and assistants work on it at the same time, so every change shows in every open page within a second.
+
+## Where things are
+
+Each layer uses only the ones above it in its list. `evals/architecture.rs` checks this for the server, `evals/web.rs` for the browser.
+
+**Server (`src/`)**
+
+| Layer | What it is |
+|---|---|
+| `src/media/` | Files: thumbnails, keyframes, and `src/media/render/`, which turns a timeline's `Plan` into pictures and sound through ffmpeg. Knows nothing of boards. |
+| `src/board/` | A board on disk and its rules, with no network or threads. `src/board/timeline/` has the edits (`ops.rs`), their placing (`place.rs`, `group.rs`) and what must hold (`check.rs`). |
+| `src/openrouter/` | OpenRouter's API: images, videos, embeddings, signing in. |
+| `src/app/` | The open board and everything around it, in one `AppState`: sync, search, generating, `src/app/timelines/`. |
+| `src/http/`, `src/mcp/` | The two ways in. Both only translate, then call `AppState`. |
+
+**Browser (`web/`)**
+
+| Layer | What it is |
+|---|---|
+| `web/lib/` | Pure helpers. |
+| `web/core/` | Shared state (`state.js`), requests (`api.js`), undo, where items lie (`space.js`), and `hooks.js`: how a lower layer calls a higher one. |
+| `web/ui/` | Elements, icons, windows, and the one panel that hangs from a button (`popover.js`). |
+| `web/gpu/` | Draws the board with WebGPU. Each item is a picture (a "card") made in a worker. |
+| `web/board/` | Elements for the few items in use, the pointer, the view, editing, sync. `kinds.js` is how it reaches each kind of item. |
+| `web/timeline/`, `web/organize/`, `web/generate/`, `web/home/` | Timelines; tags, zones, pages and search; generating; the home screen. |
+| `web/main.js` | Installs everything, in a fixed order. `web/debug.js` is `window.moodboard`, for tests and the console. |
+
+## How a request flows
+
+- **A change to an item:** `web/board/edit.js` shows it, then sends it to `src/http/items.rs`, which calls `AppState` in `src/app/items.rs`. That changes the `Board` through `write` (`src/app/session.rs`), which saves it and moves the revision on (`src/app/clock.rs`).
+- **Seeing others' changes:** `web/board/sync.js` waits on `/api/sync` for a new revision, then asks for what changed since (`src/app/views/`). `src/app/watch.rs` notices changes made in the folder itself.
+- **An edit to a timeline:** `web/timeline/actions.js` and `drag.js` make ops, and `web/timeline/edit.js` sends them one batch at a time. `edit_timeline` in `src/app/timelines/mod.rs` applies them all or none (`src/board/timeline/ops.rs`). Moves show at once in the page by the same rules, copied in `web/timeline/group.js` and `model.js`.
+- **The preview, playing:** `web/timeline/player.js` starts a `Stream` (`stream.js`) with one lane for pictures and one for sound. Each reads `/api/timelines/{id}/live`, made by `src/app/timelines/live.rs` and `src/media/render/live.rs`. After an edit, `feed.js` holds the playhead until the changed part has come. `quality.js` picks the size.
+- **The preview, stopped:** `web/timeline/frames.js` asks for single frames and keeps them, by what each frame shows.
+- **An export:** `src/app/timelines/renders.rs` runs `src/media/render/export.rs`. The preview and the export share one mixer (`audio.rs`) and one way of putting a frame together (`compose.rs`).
+- **An assistant's call:** `src/mcp/tools.rs` lists the tools, `src/mcp/args/` what they take (the `///` there are what assistants read), `calls.rs` and `timeline.rs` run them, `present.rs` shapes the reply.
+
+## Building and testing
+
+Set `MOODBOARD_FFMPEG_DIR` to a folder with `ffmpeg` and `ffprobe`, or the build downloads them. The binary holds a copy of `web/`, served under `/v/<version>/` (`src/http/ui.rs`): build again after changing the UI.
+
+```sh
+export MOODBOARD_FFMPEG_DIR=/usr/bin
+cargo build && cd tests/ui && MOODBOARD_BIN=../../target/debug/moodboard node run.js zones timeline-play   # some browser suites
+cargo test --test timelines --test props      # the board's rules, on random edits
+cargo test --test architecture --test web     # the structure of the code
+cargo test --test timeline --test agent_timeline   # exports, and assistants' edits
+cargo test api                                # REST and MCP
+cargo test                                    # everything
+cargo test --release --test preview -- --ignored   # what the preview costs, on a quiet machine
+```
+
+The suites that measure motion can fail while the machine is busy. Run one again alone before looking for a bug.
+
+## Rules
+
+- `INVARIANTS.md` says what must always hold and which test shows it. Change them together.
+- Tests are in `tests/`, never in `src/`. A failure found on random input becomes a test of its own.
+- One way of doing each thing: no fallbacks, no second path kept for later.
+- Comments only for a why the code can't show. Change or delete them with the code.

@@ -1,6 +1,3 @@
-//! A timeline as it's kept in its file (`timelines/<name>.json`), and as it's
-//! given to whoever reads it.
-
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -113,29 +110,27 @@ impl Clip {
 }
 
 impl Timeline {
-    /// A new, empty timeline: one video track and one audio track.
     pub fn new(width: u32, height: u32, fps: u32) -> Timeline {
-        let track = |id: &str, kind, name: &str| Track { id: id.into(), kind, name: name.into(), muted: false, hidden: false, solo: false, locked: false, volume: 1.0, clips: vec![] };
-        Timeline { width, height, fps, background: black(), rev: 0, tracks: vec![track("t1", TrackKind::Video, "V1"), track("t2", TrackKind::Audio, "A1")] }
+        let track = |id: &str, kind, name: &str| Track {
+            id: id.into(), kind, name: name.into(), muted: false, hidden: false, solo: false, locked: false, volume: 1.0, clips: vec![],
+        };
+        let tracks = vec![track("t1", TrackKind::Video, "V1"), track("t2", TrackKind::Audio, "A1")];
+        Timeline { width, height, fps, background: black(), rev: 0, tracks }
     }
 
-    /// How long it is: to the end of its last clip, in seconds.
     pub fn duration(&self) -> f64 {
         self.tracks.iter().flat_map(|t| &t.clips).map(Clip::end).fold(0.0, f64::max)
     }
 
-    /// A time on the timeline's frames.
     pub fn snap(&self, t: f64) -> f64 {
         let f = self.fps as f64;
-        ((t * f).round() / f * 1e6).round() / 1e6
+        round_us((t * f).round() / f)
     }
 
-    /// The frame a time falls on.
     pub fn frame(&self, t: f64) -> u64 {
         (t * self.fps as f64).round().max(0.0) as u64
     }
 
-    /// A track by its id, its name, or its place (0 is the top).
     pub fn track(&self, key: &str) -> Option<usize> {
         let key = key.trim();
         self.tracks.iter().position(|t| t.id == key)
@@ -143,30 +138,34 @@ impl Timeline {
             .or_else(|| key.parse::<usize>().ok().filter(|&i| i < self.tracks.len()))
     }
 
-    /// Where a clip is: (track, place on it).
+    /// -> (track, place on it).
     pub fn clip(&self, id: &str) -> Option<(usize, usize)> {
         self.tracks.iter().enumerate().find_map(|(t, tr)| tr.clips.iter().position(|c| c.id == id.trim()).map(|c| (t, c)))
     }
 
-    /// A new id: `prefix` and a number not used yet.
     pub fn new_id(&self, prefix: char) -> String {
         self.new_id_besides(prefix, &[])
     }
 
-    /// The same, none of `also` either (ids being placed, so not on a track now).
     pub fn new_id_besides(&self, prefix: char, also: &[&str]) -> String {
-        let used = self.tracks.iter().map(|t| t.id.as_str()).chain(self.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str()))).chain(also.iter().copied());
+        let used = self.tracks.iter().map(|t| t.id.as_str())
+            .chain(self.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())))
+            .chain(also.iter().copied());
         let n = used.filter_map(|id| id.strip_prefix(prefix)?.parse::<u64>().ok()).max().unwrap_or(0);
         format!("{prefix}{}", n + 1)
     }
 
-    /// Whether a track is seen and heard (hidden and muted aside): none is soloed, or it is.
+    /// As far as solo goes: hidden and muted are aside.
     pub fn plays(&self, track: &Track) -> bool {
         track.solo || !self.tracks.iter().any(|t| t.solo)
     }
 }
 
-/// A timeline's picture size, from what its file says (16:9 if it can't be read).
+/// Rounded to the microsecond, as a timeline's times are kept.
+pub fn round_us(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6
+}
+
 pub fn shape_of(text: &str) -> (f64, f64) {
     #[derive(Deserialize)]
     struct Shape { width: f64, height: f64 }

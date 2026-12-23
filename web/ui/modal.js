@@ -1,7 +1,6 @@
-// A dialog in the middle of the page, one at a time. Escape or a click outside
-// dismisses it.
-
 import { $, el } from './dom.js';
+
+export const modalOpen = () => !$('#modal-root').hidden;
 
 export function modal(build, cls = '', onDismiss) {
   const root = $('#modal-root');

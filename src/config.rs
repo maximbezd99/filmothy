@@ -1,27 +1,19 @@
-//! App-level settings that aren't tied to a single board: when each board was
-//! last opened, the board that was open last, and image generation settings.
-//! Stored in the OS user config directory.
-
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Config {
-    /// When each board was last opened (Unix seconds), by board name.
+    /// By board name, in Unix seconds.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub opened: BTreeMap<String, u64>,
-    /// The board open last (its name), reopened on start.
+    /// The board to reopen on start, by name.
     #[serde(default)]
     pub last: Option<String>,
-    // Older versions listed boards by folder path.
     #[serde(default, rename = "recents", skip_serializing)]
     legacy_recents: Vec<Recent>,
-    /// Image and video generation settings.
     #[serde(default, skip_serializing_if = "GenerateSettings::is_empty")]
     pub generate: GenerateSettings,
 
-    // Older versions kept these at the top level; they're moved into
-    // `generate` (and the key into a key file) on load.
     #[serde(default, rename = "openrouter_key", skip_serializing)]
     legacy_openrouter_key: Option<String>,
     #[serde(default, rename = "image_model", skip_serializing)]
@@ -32,17 +24,13 @@ pub struct Config {
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct GenerateSettings {
-    /// File holding the OpenRouter API key. The key itself is never written
-    /// into this config.
+    /// The key itself is never written into this config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openrouter_key_file: Option<PathBuf>,
-    /// Model used last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Aspect ratio used last, e.g. "4:3".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect_ratio: Option<String>,
-    /// The choices made for the last video.
     #[serde(default, skip_serializing_if = "VideoSettings::is_empty")]
     pub video: VideoSettings,
 }
@@ -55,7 +43,7 @@ pub struct VideoSettings {
     pub aspect_ratio: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
-    /// Length in seconds.
+    /// In seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,10 +84,8 @@ impl Config {
         config
     }
 
-    /// Bring settings from older versions into `generate`. True if anything moved.
     fn migrate(&mut self) -> bool {
         let mut moved = false;
-        // Boards used to be listed by folder path: keep their names.
         let name_of = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
         for r in std::mem::take(&mut self.legacy_recents) {
             if let Some(n) = name_of(&r.path) {
@@ -121,7 +107,6 @@ impl Config {
             g.aspect_ratio.get_or_insert(a);
             moved = true;
         }
-        // A key stored in the config itself goes out to its own file.
         if let Some(key) = self.legacy_openrouter_key.take() {
             moved = true;
             if g.openrouter_key_file.is_none()
@@ -135,7 +120,6 @@ impl Config {
         moved
     }
 
-    /// Where a key pasted into the app is saved: next to this config.
     pub fn default_key_file() -> Option<PathBuf> {
         Self::file().map(|f| f.with_file_name("openrouter.key"))
     }
@@ -151,14 +135,13 @@ impl Config {
         }
     }
 
-    /// Record that a board was opened.
     pub fn touch(&mut self, name: &str) {
         self.opened.insert(name.to_string(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));
         self.last = Some(name.to_string());
         self.save();
     }
 
-    /// A board was renamed (`to: Some`) or deleted (`to: None`).
+    /// `to`: its new name, or None if it was deleted.
     pub fn board_moved(&mut self, from: &str, to: Option<&str>) {
         let t = self.opened.remove(from);
         if let (Some(to), Some(t)) = (to, t) {
@@ -171,7 +154,6 @@ impl Config {
     }
 }
 
-/// Write a file only this user can read (for secrets such as API keys).
 pub fn write_private(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;

@@ -1,20 +1,20 @@
-// Tags, and zones: rectangles that tag what's in them.
 const { test } = require('node:test'), { setup, assert } = require('./helpers');
 const t = setup({ name: 'zones' });
-const tagsOf = async (id) => (await t.item(id)).zone_tags ?? [];   // (left out if there are none)
+const tagsOf = async (id) => (await t.item(id)).zone_tags ?? [];
 const make = (text, x, y) => t.text(text, { x, y, w: 100 });
 let film, zone, a, out;
 
 test('tags', async () => {
   const one = await t.post('/api/tags', { name: ' Mood ', color: 'blue' });
   assert.deepEqual([one.name, one.color], ['Mood', 'blue']);
-  assert.equal((await t.post('/api/tags', { name: 'mood', color: 'red' })).id, one.id);   // (the one that's there)
+  assert.equal((await t.post('/api/tags', { name: 'mood', color: 'red' })).id, one.id);
   await t.refused(400, /needs a name/, 'POST', '/api/tags', {});
   assert.equal((await t.call('POST', '/api/tags', { name: 'x', color: 'mauve' })).status, 422);
-  assert.deepEqual((({ name, color, skip }) => [name, color, skip])(await t.patch('/api/tags/' + one.id, { name: 'Tone', skip: true })), ['Tone', 'blue', true]);
+  const { name, color, skip } = await t.patch('/api/tags/' + one.id, { name: 'Tone', skip: true });
+  assert.deepEqual([name, color, skip], ['Tone', 'blue', true]);
   const i = await t.text('tagged', { x: 9000, y: 0 });
   assert.deepEqual((await t.patch('/api/items/' + i.id, { tags: [one.id, one.id, 'nope'] })).tags, [one.id]);
-  assert.deepEqual(await t.get('/api/items'), { items: [], left_out: 1 });   // (skipped, unless asked for)
+  assert.deepEqual(await t.get('/api/items'), { items: [], left_out: 1 });
   assert.deepEqual([await t.ids('tag=tone'), await t.ids('all=true'), await t.ids('untagged=true')], [[i.id], [i.id], []]);
   await t.refused(404, /no tag called "x"/, 'GET', '/api/items?tag=x');
   await t.refused(400, /not both/, 'GET', '/api/items?tag=tone&untagged=true');

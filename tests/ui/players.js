@@ -1,24 +1,105 @@
 // At most 3 players, which move from video to video.
-const { chromium } = require('./browser'); const fs = require('fs'); const B = process.env.BASE, S = __dirname + '/../files';
-const ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
-(async () => {
-  await fetch(B + '/api/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"p"}' }); const ids = [];
-  for (let i = 0; i < 12; i++) ids.push((await (await fetch(`${B}/api/images?name=c${i}.mp4&x=${(i % 4) * 440}&y=${Math.floor(i / 4) * 300}`, { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: Buffer.concat([fs.readFileSync(S + '/clip.mp4'), Buffer.from([0xec, 0x81, i])]) })).json()).id);
-  const br = await chromium.launch(); const p = await (await br.newContext({ viewport: { width: 1800, height: 1000 } })).newPage(); p.setDefaultTimeout(8000); const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
-  await p.addInitScript(() => { const c = document.createElement.bind(document); window.__v = 0; document.createElement = (t, o) => { if (t === 'video') window.__v++; return c(t, o); }; });
-  await p.goto(B); await p.evaluate(() => moodboard.scriptsReady); await p.waitForTimeout(300); await p.evaluate(() => { Object.assign(moodboard.view, { x: 30, y: 30, s: 1 }); moodboard.applyView(); });
-  await p.waitForFunction(() => moodboard.items.size === 12 && [...moodboard.items.values()].every((i) => i.poster), null, { timeout: 25000 }); await p.waitForFunction(() => !document.querySelector('#world video') && [...document.querySelectorAll('.vid-still')].every((s) => s.naturalWidth > 0), null, { timeout: 5000 }).catch(() => {});
-  const n = () => p.evaluate(() => document.querySelectorAll('#world video').length); ok('stills made for all, no player', await n() === 0 && await p.evaluate(() => [...document.querySelectorAll('.vid-still')].every((s) => s.naturalWidth > 0)), await p.evaluate(() => __v));
-  const V = (i) => `.item[data-id="${ids[i]}"] `, st = (i) => p.evaluate((s) => { const v = document.querySelector(s + 'video'), b = document.querySelector(s + '.vid'); return { has: !!v, paused: v?.paused, t: v?.currentTime, frame: !!b._frame, at: b._at, fill: parseFloat(document.querySelector(s + '.vid-bar i').style.width || 0), started: b.classList.contains('started') }; }, V(i));
-  let most = 0; const t = []; for (let i = 0; i < 12; i++) { await p.click(V(i) + '.vid-play'); await p.waitForTimeout(350); await p.hover(V(i) + '.vid'); await p.click(V(i) + '.vid-toggle'); t.push((await st(i)).t); most = Math.max(most, await n()); }
-  ok('12 played one after another: never over 3', most === 3 && t.every((x) => x > 0.1), { most, made: await p.evaluate(() => __v) }); ok('elements reused', await p.evaluate(() => __v) <= 4);
-  await p.mouse.move(1790, 990); let s = await st(0); ok('first one kept its frame, place and line', !s.has && s.frame && Math.abs(s.at - t[0]) < 0.06 && s.fill > 2 && s.started, s); await p.screenshot({ path: process.env.OUT + '/p1.png' });
-  await p.hover(V(0) + '.vid'); await p.waitForTimeout(150); s = await st(0); ok('pointing at it gives it a player again', s.has && await n() === 3); await p.click(V(0) + '.vid-toggle'); await p.waitForTimeout(250); s = await st(0); ok('goes on where it was', !s.paused && s.t >= t[0] - 0.05 && s.t < t[0] + 0.6, [t[0], s.t]);
-  // three playing: pointing at a fourth leaves them alone, playing it takes the oldest's
-  for (const i of [1, 2]) { await p.hover(V(i) + '.vid'); await p.click(V(i) + '.vid-toggle'); } await p.waitForTimeout(200); await p.hover(V(8) + '.vid'); await p.waitForTimeout(200); ok('pointing takes nothing from playing ones', (await Promise.all([0, 1, 2].map(st))).every((x) => x.has && !x.paused) && !(await st(8)).has);
-  // (8 was played before: no big play button, its line starts it)
-  await p.evaluate((s) => document.querySelector(s + '.vid-bar').focus(), V(8)); await p.keyboard.press('Space'); await p.waitForTimeout(350); const a = await Promise.all([0, 1, 2, 8].map(st)); ok('playing a fourth stops the first', !a[0].has && a[0].frame && a[1].has && a[2].has && a[3].has && !a[3].paused && await n() === 3, a.map((x) => x.has));
-  for (const i of [3, 4, 5, 6, 7]) { const b = await (await p.$(V(i) + '.vid-bar')).boundingBox(); await p.mouse.move(b.x + b.width * 0.5, b.y + b.height - 3); await p.mouse.down(); await p.waitForTimeout(250); await p.mouse.up(); } await p.waitForTimeout(200); s = await st(7); ok('dragging a line gets a player', s.has && Math.abs(s.t - 1.5) < 0.3 && await n() <= 3, s);
-  await p.evaluate((i) => moodboard.focusItem(i), ids[11]); await p.waitForTimeout(500); ok('selecting', await n() <= 3);
-  ok('no errors', !errs.length, errs.join()); process.exit(0);
-})().catch((e) => { console.log('CRASH', e.stack.slice(0, 600)); process.exit(1); });
+const { api, errors, itemSelector, newPage, ok, openBoard, readFile, run, setView, shot, upload } = require('./browser');
+
+run(async () => {
+  await api('POST', '/api/create', { name: 'p' });
+  const ids = [];
+  for (let i = 0; i < 12; i++) {
+    const different = Buffer.concat([readFile('clip.mp4'), Buffer.from([0xec, 0x81, i])]);
+    const { id } = await upload(`c${i}.mp4`, { x: (i % 4) * 440, y: Math.floor(i / 4) * 300 }, different);
+    ids.push(id);
+  }
+  const videos = ids.map((id) => itemSelector(id) + ' ');
+  const page = await newPage({ viewport: { width: 1800, height: 1000 } });
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.addInitScript(() => {
+    const createElement = document.createElement.bind(document);
+    window.playersMade = 0;
+    document.createElement = (tag, options) => {
+      if (tag === 'video') window.playersMade++;
+      return createElement(tag, options);
+    };
+  });
+  await openBoard(page);
+  await page.waitForTimeout(300);
+  await setView(page, { x: 30, y: 30, s: 1 });
+  await page.waitForFunction(() => moodboard.items.size === 12 && [...moodboard.items.values()].every((item) => item.poster),
+    null, { timeout: 25000 });
+  const onlyStills = () => !document.querySelector('#world video')
+    && [...document.querySelectorAll('.vid-still')].every((still) => still.naturalWidth > 0);
+  await page.waitForFunction(onlyStills, null, { timeout: 5000 }).catch(() => {});
+
+  const countPlayers = () => page.evaluate(() => document.querySelectorAll('#world video').length);
+  const countMade = () => page.evaluate(() => playersMade);
+  ok('stills made for all, no player', await page.evaluate(onlyStills), await countMade());
+
+  const stateOf = (i) => page.evaluate(([id, video]) => {
+    const player = document.querySelector(video + 'video'), box = document.querySelector(video + '.vid');
+    return {
+      has: !!player, paused: player?.paused, time: player?.currentTime, frame: !!box.querySelector('canvas.vid-still'), at: moodboard.videoAt(id),
+      line: parseFloat(document.querySelector(video + '.vid-bar i').style.width || 0), started: box.classList.contains('started'),
+    };
+  }, [ids[i], videos[i]]);
+  const statesOf = (...which) => Promise.all(which.map(stateOf));
+  const pointAt = (i) => page.hover(videos[i] + '.vid');
+  const toggle = (i) => page.click(videos[i] + '.vid-toggle');
+
+  let most = 0;
+  const stoppedAt = [];
+  for (let i = 0; i < 12; i++) {
+    await page.click(videos[i] + '.vid-play');
+    await page.waitForTimeout(350);
+    await pointAt(i);
+    await toggle(i);
+    stoppedAt.push((await stateOf(i)).time);
+    most = Math.max(most, await countPlayers());
+  }
+  ok('12 played one after another: never over 3', most === 3 && stoppedAt.every((time) => time > 0.1), { most, made: await countMade() });
+  ok('elements reused', await countMade() <= 4);
+
+  await page.mouse.move(1790, 990);
+  let first = await stateOf(0);
+  ok('first one kept its frame, place and line',
+    !first.has && first.frame && Math.abs(first.at - stoppedAt[0]) < 0.06 && first.line > 2 && first.started, first);
+  await shot(page, 'p1');
+  await pointAt(0);
+  await page.waitForTimeout(150);
+  ok('pointing at it gives it a player again', (await stateOf(0)).has && await countPlayers() === 3);
+  await toggle(0);
+  await page.waitForTimeout(250);
+  first = await stateOf(0);
+  ok('goes on where it was', !first.paused && first.time >= stoppedAt[0] - 0.05 && first.time < stoppedAt[0] + 0.6, [stoppedAt[0], first.time]);
+
+  for (const i of [1, 2]) {
+    await pointAt(i);
+    await toggle(i);
+  }
+  await page.waitForTimeout(200);
+  await pointAt(8);
+  await page.waitForTimeout(200);
+  ok('pointing takes nothing from playing ones',
+    (await statesOf(0, 1, 2)).every((video) => video.has && !video.paused) && !(await stateOf(8)).has);
+  // (8 was played before, so it has no big play button: its line starts it)
+  await page.evaluate((video) => document.querySelector(video + '.vid-bar').focus(), videos[8]);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(350);
+  const [oldest, second, third, fourth] = await statesOf(0, 1, 2, 8);
+  ok('playing a fourth stops the first',
+    !oldest.has && oldest.frame && second.has && third.has && fourth.has && !fourth.paused && await countPlayers() === 3,
+    [oldest, second, third, fourth].map((video) => video.has));
+
+  for (const i of [3, 4, 5, 6, 7]) {
+    const line = await (await page.$(videos[i] + '.vid-bar')).boundingBox();
+    await page.mouse.move(line.x + line.width * 0.5, line.y + line.height - 3);
+    await page.mouse.down();
+    await page.waitForTimeout(250);
+    await page.mouse.up();
+  }
+  await page.waitForTimeout(200);
+  const dragged = await stateOf(7);
+  ok('dragging a line gets a player', dragged.has && Math.abs(dragged.time - 1.5) < 0.3 && await countPlayers() <= 3, dragged);
+  await page.evaluate((id) => moodboard.focusItem(id), ids[11]);
+  await page.waitForTimeout(500);
+  ok('selecting', await countPlayers() <= 3);
+  ok('no errors', !errors.length, errors);
+});

@@ -1,11 +1,9 @@
-//! Property tests: what must always hold, tried on many random inputs and
-//! sequences of changes (`cargo test props`). Each names the bug it keeps away,
-//! where there was one. A failure proptest finds is not kept in a file: it
-//! becomes a `regression_` test here, which replays it.
+//! Property tests: `cargo test props`. A failure proptest finds isn't kept in a file:
+//! it becomes a `regression_` test here.
 
 mod common;
 
-// (in a module, so that `cargo test props` finds them by name)
+// In a module, so that `cargo test props` finds them by name.
 mod props {
     use crate::common::{self, Live, large, tempdir};
     use moodboard::app::{Store, TextKeys, find_preview_image, views::item_value, wanted};
@@ -18,9 +16,6 @@ mod props {
     use serde_json::Value;
     use std::collections::{HashMap, HashSet};
 
-    // ---------- the board, whatever is done to it ----------
-
-    /// Something done to a board, by a page, an assistant or another program.
     #[derive(Debug, Clone)]
     enum Op {
         AddText(String, u8),
@@ -40,18 +35,13 @@ mod props {
         AddZone(String, usize, i16, i16, u16, u16),
         MoveZone(usize, i16, i16, bool),
         DeleteZone(usize),
-        /// A text changed by another program, seen by the next look through the folder.
         EditOutside(usize, String),
         Rescan,
         /// A page asks what changed.
         Look,
-        /// An image or a video added (from a file's bytes).
         AddMedia(bool, u8),
-        /// A video's keyframes taken (some, or none: the server can't read it), with a poster or not.
         Frames(usize, u8, bool),
-        /// A video's poster sent by a browser.
         Poster(usize),
-        /// An image made by a generation, landing on a page.
         Generated(usize),
     }
 
@@ -59,7 +49,7 @@ mod props {
         prop_oneof![
             "[a-zA-Z ]{0,12}",
             "[a-z\\n]{0,30}\\n",
-            // (long names: cut short when kept)
+            // Around 40 characters, where names are cut short.
             "[a-c]{38,45}",
             "[a-z]{1,4}[ \\t]{0,3}",
             "\\PC{0,8}",
@@ -96,8 +86,7 @@ mod props {
         ]
     }
 
-    /// A page following the board: what it has of each item, as `/api/board` and
-    /// `?since=` told it.
+    /// What a browser page following the board has.
     #[derive(Default)]
     struct Page {
         rev: Option<u64>,
@@ -105,7 +94,6 @@ mod props {
     }
 
     impl Page {
-        /// Take in what the board sent (all of it, or what changed).
         fn take(&mut self, sent: &str) {
             let v: Value = serde_json::from_str(sent).unwrap();
             match v.get("removed") {
@@ -114,7 +102,7 @@ mod props {
                         self.items.remove(id.as_str().unwrap());
                     }
                 }
-                // (all of it)
+                // Without `removed`, it's the whole board.
                 None => self.items.clear(),
             }
             for it in v["items"].as_array().unwrap() {
@@ -127,7 +115,6 @@ mod props {
             self.take(&live.page(self.rev));
         }
 
-        /// What a page that loads the board now has: made from nothing.
         fn whole(live: &Live) -> Page {
             let mut p = Page::default();
             p.take(&live.whole());
@@ -135,7 +122,6 @@ mod props {
         }
     }
 
-    /// Everything that must hold of a board after anything at all is done to it.
     fn check(b: &Board) {
         let pages: HashSet<&str> = b.pages().iter().map(|p| p.id.as_str()).collect();
         let tags: HashSet<&str> = b.tags().iter().map(|t| t.id.as_str()).collect();
@@ -161,7 +147,6 @@ mod props {
         for t in b.tags() {
             assert!(!t.name.is_empty() && t.name.chars().count() <= 40 && t.name.trim() == t.name, "a tag's name is kept trimmed and short: {:?}", t.name);
         }
-        // The same thing on several pages: the same but for where it is.
         let mut by_file: HashMap<&str, &Item> = HashMap::new();
         for i in b.items() {
             if let Some(o) = by_file.get(i.file.as_str()) {
@@ -170,7 +155,6 @@ mod props {
             }
             by_file.insert(&i.file, i);
         }
-        // What's kept is what's on the board.
         let kept: Index = serde_json::from_slice(&std::fs::read(b.root().join(INDEX_FILE)).unwrap()).unwrap();
         assert!(kept.items == b.items() && kept.zones == b.zones() && kept.pages == b.pages() && kept.tags == b.tags(), "the index file is the board");
         assert!(kept.generations == b.generations(), "the index file has every generation");
@@ -184,7 +168,6 @@ mod props {
     const CLIP: &[u8] = include_bytes!("files/clip.mp4");
     const JPEG: &[u8] = include_bytes!("files/still.jpg");
 
-    /// The `n`th video on the board.
     fn video(b: &Board, n: usize) -> Option<Item> {
         let videos: Vec<&Item> = b.items().iter().filter(|i| i.kind == Kind::Video).collect();
         nth(&videos, n).map(|i| (*i).clone())
@@ -212,14 +195,14 @@ mod props {
                 undo.push(b.delete(&id).unwrap());
             },
             Op::Undo => if let Some(d) = undo.pop() {
-                // (it may not come back: its file or page may be gone)
+                // Its file or page may be gone.
                 let _ = b.restore(d.item, d.trashed.as_deref());
             },
             Op::ShowOn(n, p) => if let (Some(id), Some(p)) = (id(b, n), page(b, p)) {
                 let _ = b.show_on_page(&id, Place { page: Some(p), ..Default::default() });
             },
             Op::ToPage(n, p) => if let (Some(id), Some(p)) = (id(b, n), page(b, p)) {
-                // (refused if it's on that page already)
+                // Refused if it's on that page already.
                 let _ = b.update(&id, ItemPatch { page: Some(p), ..Default::default() });
             },
             Op::AddPage(name) => { let _ = b.add_page(&name); }
@@ -235,7 +218,7 @@ mod props {
             },
             Op::DeleteZone(n) => if let Some(z) = nth(b.zones(), n).map(|z| z.id.clone()) { b.delete_zone(&z).unwrap(); },
             Op::EditOutside(n, t) => if let Some(i) = b.items().iter().filter(|i| i.kind == Kind::Text).nth(n % 7) {
-                // (a different length, or a second later: as the folder tells it apart)
+                // A rescan tells a changed file by its size or modification time.
                 std::fs::write(b.root().join(&i.file), format!("{t}{}", "·".repeat(n % 5 + 1))).unwrap();
             },
             Op::Rescan => { b.rescan().unwrap(); }
@@ -257,7 +240,6 @@ mod props {
             },
             Op::Poster(n) => if let Some(v) = video(b, n) { b.set_poster(&v.id, JPEG).unwrap(); },
             Op::Generated(p) => {
-                // (as the app does: a job logged, then what it made added with its record)
                 let g = b.log_generation(Generation { prompt: format!("made {p}"), status: GenerationStatus::Running, ..Default::default() });
                 let item = b.add_media(PNG, "made.png", Place { page: page(b, p), ..Default::default() }, None).unwrap();
                 b.update_generation(&g.id, |g| (g.status, g.item) = (GenerationStatus::Ok, Some(item.id.clone())));
@@ -267,10 +249,6 @@ mod props {
         }
     }
 
-    /// Do `ops` to a new board, as the app does them (each one committed), and
-    /// check after each that the board is whole (`check`), and at each look that
-    /// a page that only ever asked what changed has what a page loading the
-    /// whole board now gets (from views made anew).
     fn run_ops(ops: &[Op]) {
         let dir = tempdir::Dir::new();
         let mut live = Live::new(Board::open(&dir.0).unwrap());
@@ -287,20 +265,18 @@ mod props {
                 assert_eq!(follower.items, Page::whole(&live).items, "a page that kept up has what a new one gets");
             }
         }
-        // (and once more at the end, from a page that was away)
         live.b.rescan().unwrap();
         live.commit();
         follower.catch_up(&live);
         let whole = Page::whole(&live);
         assert_eq!(follower.items, whole.items, "a page that was away has what a new one gets");
-        // What the page shows of each item is what's asked of it one by one.
         for it in live.b.items() {
             let one = item_value(&live.b, it);
             let seen = &whole.items[&it.id];
             for k in ["zone_tags", "text", "url", "also_on", "original", "x", "y", "w", "page", "tags", "poster"] {
                 assert_eq!(&one[k], &seen[k], "{} of {}", k, it.id);
             }
-            // (pages are told only that it was generated)
+            // Pages are told only that it was generated.
             assert_eq!(one["generation"].is_object(), seen["generated"] == true, "generated, of {}", it.id);
         }
     }
@@ -308,26 +284,17 @@ mod props {
     proptest! {
         #![proptest_config(ProptestConfig { cases: 48, failure_persistence: None, ..ProptestConfig::default() })]
 
-        /// Whatever is done, in any order, the board stays whole, and pages that
-        /// follow it with `since` keep up. (Bugs: an item's zone tags read
-        /// differently by the server and the page, a50a803; changes from outside
-        /// never sent.)
         #[test]
         fn a_board_stays_whole_and_pages_keep_up(ops in proptest::collection::vec(op(), 1..60)) {
             run_ops(&ops);
         }
 
-        /// Search, which looks only at what changed, misses nothing: whatever
-        /// is done, a look through the whole board then finds nothing new.
         #[test]
         fn search_keeps_up(ops in proptest::collection::vec(op(), 1..60)) {
             search_ops(&ops);
         }
     }
 
-    /// Do `ops` to a new board; after each, make searchable what search finds
-    /// new among the items that changed (as its worker does). -> panics if a
-    /// look through the whole board finds anything left.
     fn search_ops(ops: &[Op]) {
         let dir = tempdir::Dir::new();
         let mut live = Live::new(Board::open(&dir.0).unwrap());
@@ -338,7 +305,6 @@ mod props {
                 store.add(&k, &[0.5; 768]).unwrap();
             }
         };
-        // (the board opened: all of it)
         let found = wanted(&keys, &live.b, &store, &failed, None);
         send(&mut store, found);
         for op in ops {
@@ -351,10 +317,7 @@ mod props {
         assert!(left.is_empty(), "following the changes missed {left:?}");
     }
 
-    // Failures proptest found once, replayed for good.
-
-    /// Guards against: a text shown on a second page, then one of its places
-    /// moved: pages that kept up still had the old `also_on` of its other place.
+    /// Its other place's old `also_on` stayed on pages that kept up.
     #[test]
     fn regression_long_text_shown_then_moved_to_page() {
         use Op::*;
@@ -364,8 +327,7 @@ mod props {
         ]);
     }
 
-    /// Guards against: a text shown on another page after zones and pages came
-    /// and went: its first place's `also_on` wasn't sent to pages that kept up.
+    /// Its first place's `also_on` wasn't sent to pages that kept up.
     #[test]
     fn regression_zone_undo_page_then_show_on() {
         use Op::*;
@@ -377,17 +339,12 @@ mod props {
         ]);
     }
 
-    /// Guards against: a search store cut off 9 bytes in (inside its first
-    /// record): what was added next went after the cut-off bytes, unreadable.
+    /// Cut inside its first record: what was added next went after the cut-off bytes, unreadable.
     #[test]
     fn regression_vector_store_cut_at_9() {
         vector_store_cut(2, 9);
     }
 
-    /// A search vector store that was cut short anywhere (the app stopped
-    /// mid-write) still reads everything before the cut, and what's added
-    /// after can be read too. (Bug: what was added went after the cut-off
-    /// bytes, and nothing after them could be read again.)
     fn vector_store_cut(n: usize, cut: usize) {
         let dir = tempdir::Dir::new();
         let v = |k: usize| (0..768).map(|i| ((i + k) % 7) as f32 / 7.0).collect::<Vec<f32>>();
@@ -407,14 +364,9 @@ mod props {
         assert!(s.at.contains_key("new"));
     }
 
-    // ---------- pieces ----------
-
     proptest! {
         #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
-        /// A tag's name is kept trimmed, at most 40 characters, and the same
-        /// however often it's made so. (Bug: a long name cut short after it was
-        /// checked against the others gave two tags of one name.)
         #[test]
         fn tag_names(s in "\\PC{0,60}") {
             if let Some(n) = tag_name(&s) {
@@ -425,8 +377,7 @@ mod props {
             }
         }
 
-        /// A text's height doesn't count the line break it ends with (as the page
-        /// doesn't: a50a803), grows with its lines and is never less than one line.
+        /// The page doesn't count the line break a text ends with either.
         #[test]
         fn text_heights(t in "[a-z \\n]{0,80}", font in 6.0f64..120.0, w in 20.0f64..800.0) {
             let h = text_height(&t, font, w);
@@ -439,8 +390,6 @@ mod props {
             prop_assert!(more > h || t.ends_with('\n'));
         }
 
-        /// A file name made from anything: never empty, no path in it, no dots
-        /// that hide it, at most 50 characters, and the same made again.
         #[test]
         fn file_names(s in "\\PC{0,80}") {
             let n = sanitize(&s, "x");
@@ -450,9 +399,7 @@ mod props {
             prop_assert_eq!(sanitize(&n, "x"), n);
         }
 
-        /// Finding the picture a web page shows never fails on any page, and
-        /// finds it whatever else is in the page. (Bug: a capital İ before it made
-        /// the places found in the lowercased page wrong.)
+        /// Found: a capital İ shifted the places found in the lowercased page.
         #[test]
         fn preview_images(before in "\\PC{0,40}", after in "\\PC{0,40}", url in "https://[a-z]{1,10}\\.example/[a-z0-9]{1,8}\\.jpg") {
             let _ = find_preview_image(&format!("{before}{after}"));
@@ -462,18 +409,11 @@ mod props {
             }
         }
 
-        /// A search vector store that was cut short anywhere (the app stopped
-        /// mid-write) still reads everything before the cut, and what's added
-        /// after can be read too. (Bug: what was added went after the cut-off
-        /// bytes, and nothing after them could be read again.)
         #[test]
         fn vector_store_cut_short(n in 1usize..5, cut in 0usize..20_000) {
             vector_store_cut(n, cut);
         }
 
-        /// Keyframes: in order, each once, inside the video, never more than
-        /// asked, and never a blank frame when a shot has something else to see.
-        /// (Bug: a shot that faded in for more than 7 frames began with a blank one.)
         #[test]
         fn keyframes(frames in proptest::collection::vec((0u8..4, 0u8..255, 0.0f32..2.0), 1..90)) {
             let feats: Vec<Feat> = frames.iter().enumerate().map(|(i, &(look, level, sharp))| {
@@ -481,15 +421,15 @@ mod props {
                 let thumb: Vec<u8> = (0..64).map(|p| if blank { 0 } else { level.wrapping_add((p * (look as usize) * 13) as u8) }).collect();
                 let mut hist = [0f32; 48];
                 hist[(level / 16) as usize] = 1.0; hist[16] = 1.0; hist[32] = 1.0;
-                Feat { t: i as f64 / 6.0, sample: i as u32, thumb, hist, sharp, hash: if blank { 0 } else { (level as u64) << (look * 8) }, spread: if blank { 0.0 } else { 40.0 } }
+                let (hash, spread) = if blank { (0, 0.0) } else { ((level as u64) << (look * 8), 40.0) };
+                Feat { t: i as f64 / 6.0, sample: i as u32, thumb, hist, sharp, hash, spread }
             }).collect();
             let keep = choose(&feats);
             prop_assert!(!keep.is_empty());
             prop_assert!(keep.windows(2).all(|w| w[0] < w[1]) && *keep.last().unwrap() < feats.len());
             if feats.iter().any(|f| f.spread > 1.0) {
-                // (a shot of nothing but blanks keeps its first: those are all there is)
+                // A shot of nothing but blanks keeps its first.
                 prop_assert!(keep.iter().any(|&k| feats[k].spread > 1.0));
-                prop_assert!(feats[keep[0]].spread > 1.0 || feats.iter().take_while(|f| f.spread < 1.0).count() < feats.len());
             }
         }
     }
@@ -497,9 +437,7 @@ mod props {
     proptest! {
         #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
-        /// Two tags never have one name, however long the names given (they're
-        /// kept to 40 characters) and however a tag is renamed. (Bug: a name was
-        /// checked against the others before it was cut short.)
+        /// Found: a name was checked against the others before it was cut to 40 characters.
         #[test]
         fn one_tag_per_name(stem in "[a-zA-Z]{40}", ends in proptest::collection::vec("[a-z ]{0,6}", 2..5), rename in any::<bool>()) {
             let dir = tempdir::Dir::new();
@@ -519,9 +457,7 @@ mod props {
             check(&live.b);
         }
 
-        /// A video that fades in: no keyframe is a blank one, since the shot has
-        /// more to see. (Bug: more than 7 blank frames at its start, and the first
-        /// keyframe was blank.)
+        /// Found: after more than 7 blank frames, the first keyframe was a blank one.
         #[test]
         fn keyframes_after_a_fade_in(fade in 8usize..80, rest in 1usize..60, level in 120u8..250) {
             let n = fade + rest;
@@ -543,8 +479,6 @@ mod props {
         }
     }
 
-    /// A large board, every way at once: what a page that keeps up has is what
-    /// one that loads it whole has (with zones on many items, and on two pages).
     #[test]
     fn a_large_board_keeps_up() {
         let (_dir, b) = large(400);
@@ -567,7 +501,8 @@ mod props {
             }
         }
         let z = live.b.zones()[3].id.clone();
-        live.b.update_zone(&z, ZonePatch { x: Some(10.0), y: Some(10.0), w: Some(9000.0), h: Some(9000.0), tag: None, move_items: false, items: None }).unwrap();
+        let everywhere = ZonePatch { x: Some(10.0), y: Some(10.0), w: Some(9000.0), h: Some(9000.0), tag: None, move_items: false, items: None };
+        live.b.update_zone(&z, everywhere).unwrap();
         live.commit();
         follower.catch_up(&live);
         assert_eq!(follower.items, Page::whole(&live).items);

@@ -1,11 +1,25 @@
-// Times, lengths and prices, written for people. Pure: nothing here touches the page.
+// Times, lengths, prices and names, written for people.
+
+export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+export const sentence = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+// "Edit text" -> "edit text"; words in capitals ("AI") stay as they are.
+export const midSentence = (label) => String(label || 'change')
+  .split(' ')
+  .map((w) => (w.length > 1 && w === w.toUpperCase() ? w : w.toLowerCase()))
+  .join(' ');
+
+// "/home/ada/boards" -> "~/boards"
+export const shortPath = (p, home) => (
+  home && (p === home || p.startsWith(home + '/') || p.startsWith(home + '\\')) ? '~' + p.slice(home.length) : p
+);
 
 export function timeAgo(sec) {
   const d = Date.now() / 1000 - sec;
-  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'} ago`;
   if (d < 60) return 'just now';
-  if (d < 3600) return plural(Math.floor(d / 60), 'minute');
-  if (d < 86400) return plural(Math.floor(d / 3600), 'hour');
+  if (d < 3600) return plural(Math.floor(d / 60), 'minute') + ' ago';
+  if (d < 86400) return plural(Math.floor(d / 3600), 'hour') + ' ago';
   const days = Math.floor(d / 86400);
   if (days === 1) return 'yesterday';
   if (days < 30) return `${days} days ago`;
@@ -19,7 +33,7 @@ export const fmtDate = (sec) => new Date(sec * 1000).toLocaleString(undefined, {
 // 5.04 -> "0:05"
 export const clockTime = (s) => `${Math.floor(Math.round(s) / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
 
-// 5.04 -> "0:05.0": videos here are mostly a few seconds long
+// 5.04 -> "0:05.0"
 export function clockTenths(s) {
   const t = Math.max(0, Math.round(s * 10));
   return `${Math.floor(t / 600)}:${String(Math.floor(t / 10) % 60).padStart(2, '0')}.${t % 10}`;
@@ -35,7 +49,7 @@ export function fmtDuration(ms) {
   return `${m} min ${Math.round(s - m * 60)} s`;
 }
 
-// $0.004 -> "$0.004", $0.04 -> "$0.04", $1.2 -> "$1.20"
+// 0.004 -> "$0.004", 0.04 -> "$0.04", 1.2 -> "$1.20"
 export function fmtUsd(v) {
   if (v == null || !isFinite(v)) return '';
   if (v === 0) return '$0';
@@ -47,5 +61,3 @@ export function fmtUsd(v) {
 }
 
 export const usd = (n) => '$' + (n >= 0.1 ? n.toFixed(2) : String(Number(n.toPrecision(2))));
-
-export const sentence = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);

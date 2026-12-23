@@ -1,5 +1,4 @@
-//! The macOS app (`cargo app`): the same server, shown in a window of its own instead of a
-//! browser tab. Built only with the `app` feature, on macOS.
+//! The macOS app (`cargo app`): the same server, in a window of its own.
 
 use muda::{AboutMetadata, Menu, PredefinedMenuItem as Item, Submenu};
 use tao::{
@@ -11,8 +10,7 @@ use tao::{
 };
 use wry::{NewWindowResponse, WebViewBuilder};
 
-/// What the page opens in a new tab (links, signing in to OpenRouter) goes to the browser
-/// instead: a web view in an app opens no tabs of its own.
+/// A web view opens no tabs of its own: what the page opens in one goes to the browser.
 const LINKS_TO_BROWSER: &str = r#"(() => {
   const out = (u) => { try { u = new URL(u, location.href).href; } catch { return; } if (/^https?:/.test(u)) window.ipc.postMessage(u); };
   window.open = (u) => {
@@ -28,13 +26,11 @@ const LINKS_TO_BROWSER: &str = r#"(() => {
   }, true);
 })();"#;
 
-/// Shows the board at `url` until the window is closed, then ends the app (and so the
-/// server, if it runs in here). `runtime` runs the server meanwhile.
+/// `runtime` may be running the server: it's kept until the window closes.
 pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title("Moodboard")
-        // (the title bar stays, empty: the window is named in the menu bar and Dock)
         .with_title_hidden(true)
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(480.0, 360.0))
@@ -45,7 +41,6 @@ pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
         .with_url(url)
         .with_initialization_script(LINKS_TO_BROWSER)
         .with_ipc_handler(|r| open_in_browser(r.body()))
-        // The board's own pages stay in the window; anything else goes to the browser.
         .with_navigation_handler(move |to| {
             let here = to == home || to.starts_with(&format!("{home}/")) || to.starts_with("about:") || to.starts_with("blob:");
             if !here {
@@ -59,7 +54,6 @@ pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
         })
         .with_autoplay(true)
         .with_accept_first_mouse(true)
-        // (right-click → Inspect Element)
         .with_devtools(true)
         .build(&window)
         .expect("couldn't show the board in the window");
@@ -82,7 +76,7 @@ fn open_in_browser(url: &str) {
     }
 }
 
-/// The usual Mac menus. Without an Edit menu, copy, paste and undo don't work in a web view.
+/// Without an Edit menu, copy, paste and undo don't work in a web view.
 fn menu() -> Menu {
     let about = AboutMetadata { name: Some("Moodboard".into()), version: Some(env!("CARGO_PKG_VERSION").into()), ..Default::default() };
     let app = Submenu::with_items("Moodboard", true, &[

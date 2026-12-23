@@ -1,4 +1,4 @@
-// Runs the board's browser tests: node run.js [names...]   (see ../run.rs)
+// Runs the board's browser tests: node run.js [names...]
 require('./setup').setup();
 const { spawn } = require('child_process'); const fs = require('fs'), os = require('os'), path = require('path');
 const { build, serve: startBoard } = require('../lib/board'), openrouter = require('../lib/openrouter');
@@ -7,15 +7,22 @@ const OUT = path.join(__dirname, 'out');
 const LARGE = { large: true }, ELEMENTS = { env: { ELEMENTS: '1' } };
 const SUITES = {
   'generate-video': ELEMENTS, 'two-pages': ELEMENTS, references: ELEMENTS, 'board-pages': ELEMENTS, 'sign-in': ELEMENTS,
-  timeline: ELEMENTS, 'video-edit': ELEMENTS, 'timeline-tracks': ELEMENTS, 'timeline-select': ELEMENTS, 'timeline-play': ELEMENTS, 'timeline-live': ELEMENTS, 'timeline-net': ELEMENTS, 'timeline-sync': { ...ELEMENTS, limit: 240e3 }, fullscreen: ELEMENTS, 'drawn-nearby': ELEMENTS, players: ELEMENTS, zones: ELEMENTS, search: ELEMENTS,
+
+  'video-scrub': ELEMENTS, 'video-edit': ELEMENTS, 'timeline-tracks': ELEMENTS, 'timeline-select': ELEMENTS,
+  'timeline-play': ELEMENTS, 'timeline-live': ELEMENTS, 'timeline-net': ELEMENTS,
+  'timeline-sync': { ...ELEMENTS, limit: 120e3 },
+  fullscreen: ELEMENTS, 'drawn-nearby': ELEMENTS, players: ELEMENTS, zones: ELEMENTS, search: ELEMENTS,
   'webgpu-mouse': { ...LARGE, file: 'webgpu', arg: 'mouse' }, 'webgpu-look': { ...LARGE, file: 'webgpu', arg: 'look' },
   'webgpu-touch': { ...LARGE, file: 'webgpu', arg: 'touch' }, 'webgpu-zones': { ...LARGE, file: 'webgpu', arg: 'zones' },
   'webgpu-http': { file: 'webgpu', arg: 'http' },
   phone: { ...LARGE, ...ELEMENTS }, 'phone-memory': LARGE,
 };
-// These measure how it moves: a few at a time, after the others.
-const TIMED = ['webgpu-mouse', 'webgpu-look', 'webgpu-touch', 'webgpu-zones', 'phone', 'phone-memory', 'timeline-play', 'timeline-live', 'timeline-net', 'timeline-sync'];
-const LIMIT = 90e3;   // ms a test may take (unless it says otherwise: `limit`)
+// These measure motion: a few at a time, after the others.
+const TIMED = [
+  'webgpu-mouse', 'webgpu-look', 'webgpu-touch', 'webgpu-zones', 'phone', 'phone-memory',
+  'timeline-play', 'timeline-live', 'timeline-net', 'timeline-sync'
+];
+const LIMIT = 90e3;   // ms, unless a test has its own
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const running = new Set();
@@ -24,7 +31,7 @@ function start(cmd, args, o) { const p = spawn(cmd, args, o); running.add(p); p.
 (async () => {
   const asked = process.argv.slice(2), names = asked.length ? asked : Object.keys(SUITES);
   for (const n of names) if (!SUITES[n]) { console.error(`No test "${n}". There are: ${Object.keys(SUITES).join(', ')}`); process.exit(2); }
-  // Everything in a folder of its own: never the real boards, settings or key.
+  // Everything in its own folder: never the real boards, settings or key.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moodboard-ui-')), bin = path.join(tmp, 'moodboard');
   fs.copyFileSync(build(), bin);
   fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT);
@@ -34,7 +41,10 @@ function start(cmd, args, o) { const p = spawn(cmd, args, o); running.add(p); p.
   const or = await openrouter.start({ log: path.join(OUT, 'mock.log') });
   const serve = async (name, library) => {
     const config = path.join(tmp, name, 'config');
-    const b = await startBoard({ bin, library, config, openrouter: or.base, key: name === 'sign-in' ? '' : openrouter.KEY, log: path.join(OUT, name + '.server.log') });
+    const b = await startBoard({
+      bin, library, config, openrouter: or.base,
+      key: name === 'sign-in' ? '' : openrouter.KEY, log: path.join(OUT, name + '.server.log')
+    });
     running.add(b.process); b.process.on('exit', () => running.delete(b.process));
     return { ...b, config };
   };
@@ -54,14 +64,19 @@ function start(cmd, args, o) { const p = spawn(cmd, args, o); running.add(p); p.
     if (t.large) await fetch(s.base + '/api/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"large"}' });
     const lan = Object.values(os.networkInterfaces()).flat().find((i) => !i.internal && i.family === 'IPv4')?.address;
     if (t.arg === 'http' && !lan) { console.log(`- ${name}: skipped, no network address to open`); s.stop(); return; }
-    const env = { ...process.env, BASE: s.base, PORT: s.port, AUTH: or.base, LIBRARY: library, CONFIG: s.config, OUT: out, LAN: `http://${lan}:${s.port}`, ...t.env };
+    const env = {
+      ...process.env, BASE: s.base, PORT: s.port, AUTH: or.base,
+      LIBRARY: library, CONFIG: s.config, OUT: out, LAN: `http://${lan}:${s.port}`, ...t.env
+    };
     const at = Date.now(), p = start(process.execPath, [path.join(__dirname, (t.file || name) + '.js'), ...(t.arg ? [t.arg] : [])], { env });
     let said = '', late = false; for (const o of [p.stdout, p.stderr]) o.on('data', (d) => { said += d; });
     const timer = setTimeout(() => { late = true; p.kill('SIGKILL'); }, t.limit || LIMIT);
     const code = await new Promise((r) => p.on('close', r)); clearTimeout(timer); s.stop();
     fs.writeFileSync(path.join(OUT, name + '.txt'), said);
     const lines = said.split('\n'), good = lines.filter((l) => l.startsWith('ok ')).length, bad = lines.filter((l) => /^(FAIL|CRASH)/.test(l));
-    if (late) bad.push(`took longer than ${(t.limit || LIMIT) / 1000} s`); else if (code && !bad.length) bad.push('ended with ' + code + ': ' + said.slice(-600)); else if (!good) bad.push('checked nothing');
+    if (late) bad.push(`took longer than ${(t.limit || LIMIT) / 1000} s`);
+    else if (code && !bad.length) bad.push('ended with ' + code + ': ' + said.slice(-600));
+    else if (!good) bad.push('checked nothing');
     passed += good; failed += bad.length;
     console.log(`${bad.length ? '✗' : '✓'} ${name}: ${good} ok, ${Math.round((Date.now() - at) / 1000)} s`);
     for (const b of bad) console.log('    ' + b.slice(0, 600));

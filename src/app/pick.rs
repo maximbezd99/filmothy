@@ -1,6 +1,3 @@
-//! Choosing items: by page, by tag (their own, or from a zone they're in),
-//! and leaving out those with a tag marked `skip`.
-
 use super::AppState;
 use crate::board::{Board, Item, Kind, Page, Tag};
 use crate::error::{Error, Result};
@@ -25,12 +22,11 @@ pub struct Pick {
     pub all: bool,
 }
 
-/// The items chosen from a board.
 pub struct Picked<'a> {
     pub page: Option<Page>,
     pub tag: Option<Tag>,
     pub items: Vec<&'a Item>,
-    /// How many were left out because of a tag marked `skip`, by tag.
+    /// How many items each tag marked `skip` left out.
     pub left_out: Vec<(Tag, usize)>,
 }
 
@@ -50,7 +46,6 @@ pub fn pick<'a>(b: &'a Board, q: &Pick) -> Result<Picked<'a>> {
     let mut left_out: Vec<(Tag, usize)> = vec![];
     let mut items = vec![];
     for i in b.items().iter().filter(|i| page.as_ref().is_none_or(|p| i.page == p.id)) {
-        // Its tags: its own, and those from zones.
         let mut ids: Vec<String> = i.tags.clone();
         ids.extend(b.zone_tags(i, &b.text_of(i)));
         let has = |t: &Tag| ids.contains(&t.id);
@@ -70,8 +65,6 @@ pub fn pick<'a>(b: &'a Board, q: &Pick) -> Result<Picked<'a>> {
 }
 
 impl AppState {
-    /// The open board's items asked for, as pages get them, and how many were
-    /// left out (JSON).
     pub async fn picked_json(&self, q: &Pick) -> Result<String> {
         let mut app = self.app.lock().await;
         let open = app.open.as_mut().ok_or_else(Error::no_board)?;
@@ -79,17 +72,15 @@ impl AppState {
             let found = pick(&open.board, q)?;
             (found.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), found.left_out.iter().map(|l| l.1).sum::<usize>())
         };
-        // (choosing looked at the texts: one changed on disk is sent as it is now)
         self.commit(open)?;
         let items = open.views.items(ids.iter().map(String::as_str));
         Ok(format!(r#"{{"items":[{items}],"left_out":{left_out}}}"#))
     }
 
-    /// Ids of what can be looked at among the chosen items, top to bottom.
     pub async fn image_ids(&self, q: &Pick) -> Result<Vec<String>> {
         self.read(|b| {
             let picked = pick(b, q)?;
-            let mut seen = HashSet::new();   // (something on several pages: once)
+            let mut seen = HashSet::new();
             let mut imgs: Vec<&Item> = picked.items.into_iter()
                 .filter(|i| (i.kind == Kind::Image || i.poster.is_some()) && seen.insert(&i.file)).collect();
             imgs.sort_by_key(|i| (i.y as i64, i.x as i64));
@@ -97,7 +88,6 @@ impl AppState {
         }).await
     }
 
-    /// An image item's file, or a still from a video, for showing it to an assistant.
     pub async fn image_file(&self, id: &str) -> Result<(Item, PathBuf)> {
         self.read(|b| {
             let item = b.item(id).ok_or_else(|| Error::not_found("no such item"))?;
@@ -115,8 +105,7 @@ impl AppState {
         }).await
     }
 
-    /// A video's keyframes, as (seconds, file): at most `max`, spread evenly
-    /// (the first and the last among them).
+    /// (seconds, file), spread evenly.
     pub async fn keyframe_files(&self, item: &Item, max: usize) -> Vec<(f64, PathBuf)> {
         let Some(frames) = item.frames.as_ref() else { return vec![] };
         let n = frames.len();

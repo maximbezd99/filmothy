@@ -1,5 +1,4 @@
-//! Signing in to OpenRouter in the browser (see `app::connect`): starting,
-//! asking how it's going, and where the browser comes back to.
+//! Signing in to OpenRouter in the browser.
 
 use super::ApiResult;
 use crate::app::{Shared, pasted_code};
@@ -15,17 +14,13 @@ use serde_json::{Value, json};
 
 #[derive(Deserialize)]
 pub struct StartBody {
-    /// The address the app is open at in the browser (`location.origin`).
     origin: String,
 }
 
-/// Start signing in. Returns the address to open, and how the code comes
-/// back: `auto`, or `code` if the user has to paste it.
 pub async fn start(State(s): State<Shared>, Path(service): Path<String>, Json(b): Json<StartBody>) -> ApiResult<Json<Value>> {
     Ok(Json(s.start_sign_in(&service, &b.origin)?))
 }
 
-/// How a sign-in is going (the page that started it asks).
 pub async fn status(State(s): State<Shared>, Path(id): Path<String>) -> Json<Value> {
     Json(s.sign_in_status(&id))
 }
@@ -38,7 +33,6 @@ pub struct Answer {
     error_description: Option<String>,
 }
 
-/// Where OpenRouter sends the browser back to.
 pub async fn callback(State(s): State<Shared>, Query(a): Query<Answer>) -> (StatusCode, Html<String>) {
     let result = match (&a.code, &a.state) {
         (Some(code), Some(id)) => {
@@ -57,8 +51,10 @@ pub async fn callback(State(s): State<Shared>, Query(a): Query<Answer>) -> (Stat
         Err(e) => (StatusCode::BAD_REQUEST, "Not connected", format!("{}. Go back to Moodboard to try again.", escape(&e))),
     };
     (status, Html(format!(
-        "<!DOCTYPE html><meta charset=utf-8><meta name=viewport content='width=device-width'><meta name=color-scheme content='light dark'><title>{title}</title>\
-<body style='font:16px/1.5 system-ui;display:grid;place-content:center;height:90vh;margin:0 24px;text-align:center'><h1 style='font-size:22px;margin:0'>{title}</h1><p>{text}</p>\
+        "<!DOCTYPE html><meta charset=utf-8><meta name=viewport content='width=device-width'>\
+<meta name=color-scheme content='light dark'><title>{title}</title>\
+<body style='font:16px/1.5 system-ui;display:grid;place-content:center;height:90vh;margin:0 24px;text-align:center'>\
+<h1 style='font-size:22px;margin:0'>{title}</h1><p>{text}</p>\
 <script>history.replaceState(null,'',location.pathname);{}</script>",
         if status == StatusCode::OK { "setTimeout(()=>window.close(),800)" } else { "" }
     )))
@@ -70,11 +66,9 @@ fn escape(s: &str) -> String {
 
 #[derive(Deserialize)]
 pub struct PastedBody {
-    /// The code, or the whole address the browser ended up at.
     pasted: String,
 }
 
-/// Finish with what the user pasted.
 pub async fn paste(State(s): State<Shared>, Path(id): Path<String>, Json(b): Json<PastedBody>) -> ApiResult<Json<Value>> {
     let code = pasted_code(&b.pasted, &id)?;
     tokio::spawn(async move { s.finish_sign_in(&id, &code).await }).await.map_err(|e| Error::internal(e.to_string()))??;

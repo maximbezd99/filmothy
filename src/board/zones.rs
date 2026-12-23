@@ -1,11 +1,8 @@
-//! Zones: rectangles on a page that give their tag to what's in them.
-
 use super::{Board, Item, Zone, ZonePatch};
 use crate::error::{Error, Result};
 use std::collections::HashSet;
 
 impl Board {
-    /// Ids of the tags an item gets from the zones it's in (`text`: of a text item).
     pub fn zone_tags(&self, item: &Item, text: &str) -> Vec<String> {
         let at = item.middle(text);
         let mut tags: Vec<String> = vec![];
@@ -17,14 +14,12 @@ impl Board {
         tags
     }
 
-    /// The items in a zone, by id.
     fn items_in(&self, zone: &Zone) -> Vec<String> {
         self.index.items.iter().filter(|i| i.page == zone.page)
             .filter(|i| zone.has(i.middle(&self.text_of(i))))
             .map(|i| i.id.clone()).collect()
     }
 
-    /// What's in a zone gets a tag from it, or loses one: show those again.
     pub(super) fn changed_in(&mut self, zone: &Zone) {
         for id in self.items_in(zone) {
             let file = self.item(&id).unwrap().file.clone();
@@ -32,7 +27,6 @@ impl Board {
         }
     }
 
-    /// The tag a zone should have: by id or name, made if there's none yet.
     fn zone_tag(&mut self, key: &str) -> Result<String> {
         match self.find_tag(key) {
             Some(t) => Ok(t.id.clone()),
@@ -40,7 +34,7 @@ impl Board {
         }
     }
 
-    /// `id`: the one it had, when it's put back (undo).
+    /// `id`: the one it had, when a removed zone is put back.
     pub fn add_zone(&mut self, tag: &str, page: Option<&str>, at: [f64; 4], id: Option<String>) -> Result<Zone> {
         let [x, y, w, h] = at;
         if !at.iter().all(|v| v.is_finite()) || w < 20.0 || h < 20.0 {
@@ -82,7 +76,6 @@ impl Board {
         Ok(zone)
     }
 
-    /// Remove a zone (what's in it stays, without the zone's tag).
     pub fn delete_zone(&mut self, id: &str) -> Result<()> {
         let n = self.index.zones.iter().position(|z| z.id == id).ok_or_else(|| Error::not_found("no such zone"))?;
         let zone = self.index.zones.remove(n);

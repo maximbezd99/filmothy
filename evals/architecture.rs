@@ -1,30 +1,16 @@
-//! The server's structure, measured: what depends on what, where state lives,
-//! how big the pieces are. `cargo test --test architecture -- --nocapture`
-//! prints every measure next to its target; the test fails on any that's missed.
-//!
-//! The layers, lowest first. A module may use what's in a lower layer, never
-//! what's in its own layer's other modules or above (the board can't know about
-//! HTTP, a background worker about MCP):
-//!
-//!   0  error, media        what an error is; image and video files, without boards
-//!   1  board, config,      the board on disk and its rules; the app's settings;
-//!      openrouter          OpenRouter's API
-//!   2  app                 the open board, what can be done to it, and the
-//!                          work done in the background
-//!   3  http, mcp           the ways in: REST, files and the page; MCP
-//!   4  lib, main, run,     the crate's root; the command; starting it all;
-//!      window              the macOS app's window
-//!
-//! And no test code in src/: tests, property tests and proofs are
-//! all in tests/, against the library.
+//! The server's structure, measured against its targets:
+//! `cargo test --test architecture -- --nocapture` prints every measure.
 
+#[path = "architecture/checks.rs"]
+mod checks;
+
+use checks::lines_where;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
 
-/// The layer of each top-level module.
 const LAYERS: &[(&str, u8)] = &[
     ("error", 0),
     ("media", 0),
@@ -40,40 +26,39 @@ const LAYERS: &[(&str, u8)] = &[
     ("window", 4),
 ];
 
-/// What marks test code: tests, property tests and proofs.
 const TEST_MARKS: &[&str] = &["#[test]", "cfg(test)", "cfg(kani)", "kani::", "proptest"];
 
-/// Crates that belong to the ways in, not below them.
 const WEB_CRATES: &[&str] = &["axum", "tower_http", "utoipa::openapi", "hyper"];
 
 struct Source {
     /// Relative to src/, with `/`.
     rel: String,
-    /// The top-level module it's part of.
     module: String,
     /// Without comments.
     text: String,
-    /// As it is.
     raw: String,
 }
 
-fn sources() -> Vec<Source> {
+/// The Rust files in `dir`, their paths from `base`.
+fn sources(dir: &str, base: &str) -> Vec<Source> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for e in fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
             if p.is_dir() {
-                walk(&p, out);
+                if p.file_name().is_some_and(|n| n != "node_modules") {
+                    walk(&p, out);
+                }
             } else if p.extension().is_some_and(|x| x == "rs") {
                 out.push(p);
             }
         }
     }
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = vec![];
-    walk(&src, &mut files);
+    walk(&repo.join(dir), &mut files);
     files.sort();
     files.into_iter().map(|p| {
-        let rel = p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+        let rel = p.strip_prefix(repo.join(base)).unwrap().to_string_lossy().replace('\\', "/");
         let first = rel.split('/').next().unwrap();
         let module = first.trim_end_matches(".rs").to_string();
         let raw = fs::read_to_string(&p).unwrap();
@@ -81,7 +66,6 @@ fn sources() -> Vec<Source> {
     }).collect()
 }
 
-/// The code without its comments.
 fn without_comments(text: &str) -> String {
     let mut out = String::new();
     for l in text.lines() {
@@ -99,7 +83,6 @@ fn layer(module: &str) -> Option<u8> {
     LAYERS.iter().find(|(m, _)| *m == module).map(|(_, l)| *l)
 }
 
-/// The top-level modules a source uses (`crate::x`, or `moodboard::x` in the command).
 fn uses(s: &Source) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let t = &s.text;
@@ -137,7 +120,7 @@ fn uses(s: &Source) -> BTreeSet<String> {
         }
         from = i + 7;
     }
-    // The command (main.rs) uses the library by its name.
+    // main.rs uses the library by its name.
     if s.module == "main" {
         for (m, _) in LAYERS {
             if t.contains(&format!("moodboard::{m}")) {
@@ -150,7 +133,7 @@ fn uses(s: &Source) -> BTreeSet<String> {
     out
 }
 
-/// Lines of each function (from its `fn` line to its closing brace).
+/// (name, lines) of each.
 fn functions(s: &Source) -> Vec<(String, usize)> {
     let lines: Vec<&str> = s.text.lines().collect();
     let mut out = vec![];
@@ -163,7 +146,7 @@ fn functions(s: &Source) -> Vec<(String, usize)> {
         }
         let name: String = t.split("fn ").nth(1).unwrap_or("").chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
         let indent = l.len() - t.len();
-        // a declaration without a body (in a trait) ends at `;`
+        // A trait's declaration without a body ends at `;`.
         let mut end = n;
         let mut opened = false;
         for (k, m) in lines.iter().enumerate().skip(n) {
@@ -187,7 +170,6 @@ fn functions(s: &Source) -> Vec<(String, usize)> {
     out
 }
 
-/// Mutable state outside any value: statics (consts are fine) and thread locals.
 fn statics(s: &Source) -> Vec<String> {
     s.text.lines().enumerate().filter_map(|(n, l)| {
         let t = l.trim_start();
@@ -197,7 +179,7 @@ fn statics(s: &Source) -> Vec<String> {
     }).collect()
 }
 
-/// Strongly connected groups of more than one module (cycles), by Tarjan.
+/// Groups of modules that depend on each other, by Tarjan's algorithm.
 fn cycles(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<Vec<String>> {
     struct T<'a> {
         g: &'a BTreeMap<String, BTreeSet<String>>,
@@ -263,7 +245,8 @@ struct Measure {
 }
 
 fn measure() -> Vec<Measure> {
-    let src = sources();
+    let src = sources("src", "src");
+    let around: Vec<Source> = ["tests", "evals", "build"].iter().flat_map(|d| sources(d, "")).collect();
     let mut graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut upward = vec![];
     let mut unknown = BTreeSet::new();
@@ -281,25 +264,24 @@ fn measure() -> Vec<Measure> {
     }
     upward.sort();
     upward.dedup();
+    let inner_cycles = cycles(&checks::inner_graph(&src));
     let cycles = cycles(&graph);
 
+    let uses = |s: &Source, c: &str| s.text.contains(&format!("{c}::")) || s.text.contains(&format!("use {c}"));
     let web_below: Vec<String> = src.iter()
         .filter(|s| layer(&s.module).is_some_and(|l| l < 3))
-        .flat_map(|s| WEB_CRATES.iter().filter(|c| s.text.contains(&format!("{c}::")) || s.text.contains(&format!("use {c}"))).map(move |c| format!("{} uses {c}", s.rel)))
+        .flat_map(|s| WEB_CRATES.iter().filter(move |c| uses(s, c)).map(move |c| format!("{} uses {c}", s.rel)))
         .collect();
-    let env: Vec<String> = src.iter().filter(|s| s.module != "main")
-        .flat_map(|s| s.text.lines().enumerate().filter(|(_, l)| l.contains("env::var")).map(move |(n, _)| format!("{}:{}", s.rel, n + 1)))
-        .collect();
+    let env = lines_where(src.iter().filter(|s| s.module != "main"), |l| l.contains("env::var"));
     let statics: Vec<String> = src.iter().flat_map(statics).collect();
     let test_code: Vec<String> = src.iter()
-        .flat_map(|s| s.raw.lines().enumerate().filter(|(_, l)| TEST_MARKS.iter().any(|m| l.contains(m))).map(move |(n, _)| format!("{}:{}", s.rel, n + 1)))
+        .flat_map(|s| s.raw.lines().enumerate().map(move |(n, l)| (s, n, l)))
+        .filter(|(_, _, l)| TEST_MARKS.iter().any(|m| l.contains(m)))
+        .map(|(s, n, _)| format!("{}:{}", s.rel, n + 1))
         .collect();
-    let board_data: Vec<String> = src.iter().filter(|s| s.module != "board")
-        .flat_map(|s| s.text.lines().enumerate().filter(|(_, l)| l.contains(".index.")).map(move |(n, _)| format!("{}:{}", s.rel, n + 1)))
-        .collect();
-    let mcp_schema: Vec<String> = src.iter().filter(|s| s.module == "mcp")
-        .flat_map(|s| s.text.lines().enumerate().filter(|(_, l)| l.contains("\"type\": \"") && !l.contains("\"text\"") && !l.contains("\"image\"")).map(move |(n, _)| format!("{}:{}", s.rel, n + 1)))
-        .collect();
+    let board_data = lines_where(src.iter().filter(|s| s.module != "board"), |l| l.contains(".index."));
+    let by_hand = |l: &str| l.contains("\"type\": \"") && !l.contains("\"text\"") && !l.contains("\"image\"");
+    let mcp_schema = lines_where(src.iter().filter(|s| s.module == "mcp"), by_hand);
     let mut files: Vec<(String, usize)> = src.iter().map(|s| (s.rel.clone(), s.text.lines().count())).collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.1));
     let mut fns: Vec<(String, usize)> = src.iter().flat_map(functions).collect();
@@ -308,6 +290,13 @@ fn measure() -> Vec<Measure> {
     const MAX_FN: usize = 60;
     let big_files: Vec<String> = files.iter().filter(|f| f.1 > MAX_FILE).map(|f| format!("{} ({} lines)", f.0, f.1)).collect();
     let big_fns: Vec<String> = fns.iter().filter(|f| f.1 > MAX_FN).map(|f| format!("{} ({} lines)", f.0, f.1)).collect();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dead_paths = checks::dead_paths(src.iter().chain(&around), repo);
+    let reaching_up = checks::reaching_up(&src);
+    let many_params = checks::many_params(&src);
+    let long_lines = checks::long_lines(src.iter().chain(&around));
+    let thrown_away = checks::thrown_away(&src);
+    let same_names = checks::same_names(&src);
     vec![
         Measure { name: "mutable statics and thread locals", value: statics.len(), target: 0, detail: statics },
         Measure { name: "test code in src/", value: test_code.len(), target: 0, detail: test_code },
@@ -317,6 +306,13 @@ fn measure() -> Vec<Measure> {
         Measure { name: "web framework used below the ways in", value: web_below.len(), target: 0, detail: web_below },
         Measure { name: "board data reached outside the board", value: board_data.len(), target: 0, detail: board_data },
         Measure { name: "MCP input schemas written by hand", value: mcp_schema.len(), target: 0, detail: mcp_schema },
+        Measure { name: "cycles among a module's parts", value: inner_cycles.len(), target: 0, detail: inner_cycles.iter().map(|c| c.join(" <-> ")).collect() },
+        Measure { name: "uses reaching up two modules (super::super::)", value: reaching_up.len(), target: 0, detail: reaching_up },
+        Measure { name: "functions taking more than 6 parameters", value: many_params.len(), target: 0, detail: many_params },
+        Measure { name: "results thrown away in app/ and media/, not said why", value: thrown_away.len(), target: 0, detail: thrown_away },
+        Measure { name: "pub types named alike", value: same_names.len(), target: 0, detail: same_names },
+        Measure { name: "paths named in comments that aren't there", value: dead_paths.len(), target: 0, detail: dead_paths },
+        Measure { name: "lines over 160 characters, tests included", value: long_lines.len(), target: 0, detail: long_lines },
         Measure { name: "modules not in a layer", value: unknown.len(), target: 0, detail: unknown.into_iter().collect() },
         Measure { name: "files over 400 lines", value: big_files.len(), target: 0, detail: big_files },
         Measure { name: "functions over 60 lines", value: big_fns.len(), target: 0, detail: big_fns },

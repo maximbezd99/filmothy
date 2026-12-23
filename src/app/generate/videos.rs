@@ -1,7 +1,6 @@
-//! Making a video: a job OpenRouter takes minutes over, paid for once it's
-//! started. So the job is kept on the board (`Generation::job`) and followed
-//! by a task of its own: it survives closed tabs, other boards being opened,
-//! and restarts of the app.
+//! A job takes minutes and is paid for once it's started, so it's kept on the board
+//! (`Generation::job`) and followed by a task of its own: it survives closed tabs, other boards
+//! being opened, and restarts.
 //! Docs: https://openrouter.ai/docs/guides/overview/multimodal/video-generation
 
 pub use super::choice::VideoBody;
@@ -15,11 +14,10 @@ use crate::openrouter::videos::{Check, VideoModel, image_name};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex};
 
-/// Stop asking after this long (OpenRouter gives up on jobs long before).
+/// OpenRouter gives up on a job long before this.
 const GIVE_UP_SECS: u64 = 24 * 3600;
 
-/// Jobs being followed, by generation id: the board they're for (kept up to
-/// date when it's renamed) and how far they are, in percent, if known.
+/// By generation id: the job's board, and its progress in percent.
 #[derive(Default)]
 pub struct Followed(Mutex<HashMap<String, (PathBuf, Option<u32>)>>);
 
@@ -28,7 +26,6 @@ impl Followed {
         self.0.lock().unwrap().get(id)?.1
     }
 
-    /// A board's folder was renamed.
     pub fn board_moved(&self, from: &Path, to: &Path) {
         for (root, _) in self.0.lock().unwrap().values_mut() {
             if root == from {
@@ -39,8 +36,6 @@ impl Followed {
 }
 
 impl AppState {
-    /// Start making a video. Returns its generation record as soon as OpenRouter
-    /// has accepted the job; the video lands on the board when it's done.
     pub async fn start_video(self: &Shared, b: VideoBody) -> Result<Generation> {
         let prompt = b.prompt.trim().to_string();
         if prompt.is_empty() {
@@ -56,7 +51,7 @@ impl AppState {
             None => list.iter().find(|m| Some(&m.id) == saved.as_ref()).unwrap_or(&list[0]),
         };
         let key = self.require_key(&self.app.lock().await.config)?;
-        // Say what's wrong before preparing the images.
+        // Says what's wrong before the images are prepared.
         choose(model, &b, None)?;
         let sent_prompt = name_images(&prompt, b.references.len(), image_name(&model.id))?;
         let (references, urls) = self.video_images(&root, &b).await?;
@@ -82,17 +77,15 @@ impl AppState {
         Ok(out)
     }
 
-    /// The video model used last and the open board's folder, once it's known
-    /// the page exists, and the zone has room.
     async fn video_request(&self, b: &VideoBody) -> Result<(Option<String>, PathBuf)> {
         let app = self.app.lock().await;
         let board = &app.open.as_ref().ok_or_else(Error::no_board)?.board;
         let w = b.place.w.unwrap_or(board::Kind::Video.default_width());
+        // Checked before anything is paid for.
         board.reserve(&b.place, w, w / b.aspect_ratio.as_deref().and_then(ratio).unwrap_or(16.0 / 9.0))?;
         Ok((app.config.generate.video.model.clone(), board.root().to_path_buf()))
     }
 
-    /// The video's images, each with what it's for, and their data URLs.
     async fn video_images(&self, root: &Path, b: &VideoBody) -> Result<(Vec<GenRef>, Vec<String>)> {
         let images: Vec<(RefRole, RefInput)> = b.first_frame.iter().map(|r| (RefRole::FirstFrame, r))
             .chain(b.last_frame.iter().map(|r| (RefRole::LastFrame, r)))
@@ -118,12 +111,11 @@ impl AppState {
         app.config.save();
     }
 
-    /// Keep the job on its board, with its place there (or why it failed).
     async fn log_video(&self, root: &Path, mut record: Generation, sent: &Result<String>, place: &Place, (w, h): (f64, f64)) -> Result<Generation> {
         self.on_board(root, |b| {
             match sent {
                 Ok(polling_url) => {
-                    // (the page may have been deleted meanwhile: the video is paid for, so put it on the first one)
+                    // It's paid for: if the page is gone, it goes on the first one.
                     let (page, x, y) = b.reserve(&b.settle_anyway(place.clone(), w, h), w, h)
                         .or_else(|_| b.reserve(&Place { page: None, zone: None, ..place.clone() }, w, h))?;
                     let caption = place.caption.clone().unwrap_or_default();
@@ -138,14 +130,12 @@ impl AppState {
         }).await
     }
 
-    /// Pick up the jobs of a board that was just opened (e.g. after a restart).
     pub(crate) fn follow_videos(self: &Shared, b: &Board) {
         for g in b.generations().iter().filter(|g| g.status == GenerationStatus::Running) {
             self.follow(b.root(), g);
         }
     }
 
-    /// Those of the board open when the app starts.
     pub(crate) async fn resume_videos(self: &Shared) {
         let app = self.app.lock().await;
         if let Some(o) = app.open.as_ref() {
@@ -153,7 +143,6 @@ impl AppState {
         }
     }
 
-    /// Ask about a job now and then until it's done, on a task of its own.
     fn follow(self: &Shared, root: &Path, g: &Generation) {
         let Some(job) = g.job.clone() else { return };
         {
@@ -170,9 +159,8 @@ impl AppState {
         });
     }
 
-    /// Ask until the video is there, or it's known it won't be.
     async fn wait_for(&self, g: &Generation, job: &Job) -> (std::result::Result<Vec<u8>, String>, Option<f64>) {
-        let poll = self.settings.poll;
+        let poll = self.settings.video_poll;
         let mut wait = poll;
         loop {
             tokio::time::sleep(wait).await;
@@ -200,12 +188,10 @@ impl AppState {
         }
     }
 
-    /// How far a job is, in percent, if it's known.
     pub fn video_progress(&self, id: &str) -> Option<u32> {
         self.videos.progress(id)
     }
 
-    /// How far a job is: pages showing its placeholder hear of it.
     fn set_video_progress(&self, id: &str, progress: Option<u32>) {
         let mut f = self.videos.0.lock().unwrap();
         if let Some(e) = f.get_mut(id).filter(|e| progress.is_some() && e.1 != progress) {
@@ -214,13 +200,12 @@ impl AppState {
         }
     }
 
-    /// Put the finished video (or why there's none) on its board.
     async fn finish_video(&self, g: &Generation, result: std::result::Result<Vec<u8>, String>, cost: Option<f64>) {
-        // (renaming and deleting boards need the lock too, so this stays right)
+        // Held to the end: renaming and deleting boards need it too, so `root` stays right.
         let mut app = self.app.lock().await;
         let Some((root, _)) = self.videos.0.lock().unwrap().remove(&g.id) else { return };
         if !Board::is_board(&root) {
-            return;   // the board was deleted
+            return;
         }
         let done = self.on_board_in(&mut app, &root, |b| {
             let Some(mut rec) = b.generation(&g.id).cloned() else { return Ok(()) };
@@ -230,7 +215,7 @@ impl AppState {
                 Ok(bytes) => {
                     let place = rec.job.take().map(|j| Place {
                         x: Some(j.x), y: Some(j.y), w: Some(j.w), font: None, caption: Some(j.caption),
-                        page: b.find_page(&j.page).map(|p| p.id.clone()),   // (the page may be gone)
+                        page: b.find_page(&j.page).map(|p| p.id.clone()),
                         zone: None,
                     }).unwrap_or_default();
                     let item = b.add_media(&bytes, &name_from(&rec.prompt), place, None)?;
@@ -252,13 +237,11 @@ impl AppState {
         }
     }
 
-    /// Take a failed video's placeholder off the board (it stays in the log).
     pub async fn dismiss_video(&self, id: &str) -> Result<()> {
         self.write(|b| b.dismiss_job(id)).await
     }
 }
 
-/// What's sent to OpenRouter: the model, the prompt, the choices, the images.
 fn request(model: &VideoModel, prompt: &str, c: &Choice, refs: &[GenRef], urls: &[String]) -> Value {
     let mut req = json!({ "model": model.id, "prompt": prompt });
     if let Some(a) = &c.aspect { req["aspect_ratio"] = json!(a); }

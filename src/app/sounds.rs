@@ -1,12 +1,8 @@
-//! Sounds' lengths and waveforms, found in the background (with ffmpeg) for
-//! every sound on the open board that hasn't got them yet.
-
 use super::{AppState, Shared};
 use crate::media::ffmpeg::Running;
 use std::{io::Read, path::Path};
 use tokio::sync::Notify;
 
-/// How many bars a waveform has.
 const BARS: usize = 96;
 
 #[derive(Default)]
@@ -31,11 +27,10 @@ pub fn start(s: &Shared) {
 }
 
 impl AppState {
-    /// Find one sound's length and waveform. -> whether there was one to do.
     async fn hear_one(&self) -> bool {
         let Ok(media) = self.media() else { return false };
         let media = media.clone();
-        let Ok(Some((root, file))) = self.read(|b| Ok(b.sounds_unheard().into_iter().next().map(|f| (b.root().to_path_buf(), f)))).await else { return false };
+        let Ok(Some((root, file))) = self.read(|b| Ok(b.sound_without_wave().map(|f| (b.root().to_path_buf(), f)))).await else { return false };
         let path = root.join(&file);
         let heard = tokio::task::spawn_blocking(move || {
             let seconds = media.ff.probe(&path).ok().and_then(|p| p.seconds);
@@ -46,11 +41,11 @@ impl AppState {
     }
 }
 
-/// How loud a sound is along its length: the loudest moment of each of `BARS` stretches, 0–255.
+/// `BARS` peaks, 255 being the loudest.
 fn waveform(ff: &crate::media::ffmpeg::Ffmpeg, file: &Path) -> Result<Vec<u8>, String> {
     let mut c = ff.command();
     c.arg("-i").arg(file).args(["-vn", "-ac", "1", "-ar", "2000", "-f", "f32le", "pipe:1"]);
-    let mut run = Running::start(c, true)?;
+    let mut run = Running::with_output(c)?;
     let mut bytes = vec![];
     run.out.as_mut().unwrap().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     run.finish()?;

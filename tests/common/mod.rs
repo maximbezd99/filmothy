@@ -1,13 +1,8 @@
-//! What the Rust tests share: folders that clean up after themselves, large
-//! boards, and a board kept as the app keeps it.
-
 #![allow(dead_code)]
 
 use moodboard::app::views::Views;
 use moodboard::board::{Board, Changes, ItemPatch};
 
-/// A board of `n` items in a new folder: 55% images, 35% texts, 10% videos
-/// (without keyframes), in 20 zones.
 pub fn large(n: usize) -> (tempdir::Dir, Board) {
     let dir = tempdir::Dir::new();
     for d in ["images", "videos", "texts"] {
@@ -37,14 +32,11 @@ pub fn large(n: usize) -> (tempdir::Dir, Board) {
     (dir, b)
 }
 
-/// Every item's id, in the board's order.
 pub fn ids(b: &Board) -> Vec<String> {
     b.items().iter().map(|i| i.id.clone()).collect()
 }
 
-/// A board as the app keeps it: after each change, it's saved if its index
-/// changed, the revision moves on, and the views are brought up to date
-/// (`AppState::write` and `commit`).
+/// A board kept as `AppState::write` keeps it.
 pub struct Live {
     pub b: Board,
     pub views: Views,
@@ -56,7 +48,6 @@ impl Live {
         Live { views: Views::new(&b, 1), b, rev: 1 }
     }
 
-    /// What a change did, made known. -> what changed.
     pub fn commit(&mut self) -> Changes {
         let changes = self.b.take_changes();
         if changes.index {
@@ -69,25 +60,22 @@ impl Live {
         changes
     }
 
-    /// The board for the web page, all of it or what changed after `since`.
     pub fn page(&self, since: Option<u64>) -> String {
         self.views.page(&self.b, self.rev, since, vec![])
     }
 
-    /// The whole board for the web page, from nothing: views made anew.
+    /// From views made anew, not the ones kept up to date.
     pub fn whole(&self) -> String {
         Views::new(&self.b, self.rev).page(&self.b, self.rev, None, vec![])
     }
 }
 
 pub mod tempdir {
-    /// A folder that's removed when it's dropped.
     pub struct Dir(pub std::path::PathBuf);
 
     impl Dir {
         pub fn new() -> Dir {
             use std::sync::atomic::{AtomicU64, Ordering};
-            // (only to tell this test's folders apart)
             static N: AtomicU64 = AtomicU64::new(0);
             let p = std::env::temp_dir().join(format!("moodboard-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
             std::fs::create_dir_all(&p).unwrap();

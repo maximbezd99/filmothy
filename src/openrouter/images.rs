@@ -1,4 +1,3 @@
-//! Image models and generating an image with OpenRouter's Images API.
 //! Docs: https://openrouter.ai/docs/guides/overview/multimodal/image-generation
 
 use super::Client;
@@ -10,7 +9,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use utoipa::ToSchema;
 
-/// Generation can take a while (minutes for the slowest models).
+/// The slowest models take minutes.
 const GENERATE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// An image model offered by OpenRouter.
@@ -50,13 +49,11 @@ pub struct ImagePrice {
     pub varies: bool,
 }
 
-/// Output tokens for a typical ~1 megapixel image, for models billed by token.
+/// For a typical ~1 megapixel image.
 fn tokens_per_image(model: &str) -> f64 {
     if model.starts_with("openai/") { 4160.0 } else { 1290.0 }
 }
 
-/// The cheapest price for one image across the model's providers. Prices
-/// without a size/quality tier win; otherwise the lowest tier, marked `varies`.
 fn price_from_endpoints(model: &str, body: &Value) -> Option<ImagePrice> {
     let entries: Vec<&Value> = body["endpoints"].as_array()?.iter()
         .flat_map(|e| e["pricing"].as_array().into_iter().flatten())
@@ -97,9 +94,7 @@ fn read_model(m: &Value) -> Option<ImageModel> {
     })
 }
 
-/// What an image generation came back with: the image, or why not; and what's
-/// known of the request either way.
-pub struct Answer {
+pub struct ImageAnswer {
     pub image: Result<Vec<u8>, Error>,
     pub cost: Option<f64>,
     pub provider: Option<String>,
@@ -107,13 +102,12 @@ pub struct Answer {
 }
 
 impl Client {
-    /// Image models that take a text prompt, newest first, with their prices.
     pub async fn image_models(&self) -> Result<Vec<ImageModel>, Error> {
         let fail = |e: reqwest::Error| Error::upstream(format!("couldn't load the model list from OpenRouter: {e}"));
         let body: Value = self.http.get(self.url("/images/models")).send().await.map_err(fail)?
             .error_for_status().map_err(fail)?.json().await.map_err(fail)?;
         let mut list: Vec<ImageModel> = body["data"].as_array().into_iter().flatten()
-            // (only models that take a text prompt, not e.g. background removers)
+            // Some take no prompt, such as background removers.
             .filter(|m| m["architecture"]["input_modalities"].as_array().is_none_or(|a| a.iter().any(|v| v == "text")))
             .filter_map(read_model)
             .collect();
@@ -122,7 +116,6 @@ impl Client {
         Ok(list)
     }
 
-    /// Look up prices for all models at once (each model's endpoints are a separate request).
     async fn fill_prices(&self, list: &mut [ImageModel]) {
         let limit = std::sync::Arc::new(tokio::sync::Semaphore::new(12));
         let mut tasks = tokio::task::JoinSet::new();
@@ -142,8 +135,8 @@ impl Client {
         }
     }
 
-    /// Ask for one image. `references`: data URLs of images to work from.
-    pub async fn generate_image(&self, key: &str, model: &str, prompt: &str, aspect: Option<&str>, references: &[String]) -> Answer {
+    /// `references`: data URLs.
+    pub async fn generate_image(&self, key: &str, model: &str, prompt: &str, aspect: Option<&str>, references: &[String]) -> ImageAnswer {
         let mut req = json!({ "model": model, "prompt": prompt });
         if let Some(a) = aspect {
             req["aspect_ratio"] = json!(a);
@@ -153,7 +146,7 @@ impl Client {
                 .map(|u| json!({ "type": "image_url", "image_url": { "url": u } }))
                 .collect::<Vec<_>>());
         }
-        let failed = |e: Error| Answer { image: Err(e), cost: None, provider: None, openrouter_id: None };
+        let failed = |e: Error| ImageAnswer { image: Err(e), cost: None, provider: None, openrouter_id: None };
         let resp = match self.http.post(self.url("/images")).bearer_auth(key).header("X-Title", "Moodboard")
             .timeout(GENERATE_TIMEOUT).json(&req).send().await
         {
@@ -166,10 +159,9 @@ impl Client {
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or(Value::Null);
         let image = if status.is_success() { self.image_in(&body).await } else { Err(refused(status.as_u16(), &body)) };
-        Answer { image, cost: body["usage"]["cost"].as_f64(), provider, openrouter_id }
+        ImageAnswer { image, cost: body["usage"]["cost"].as_f64(), provider, openrouter_id }
     }
 
-    /// The image in a successful answer: in it, or at a link.
     async fn image_in(&self, body: &Value) -> Result<Vec<u8>, Error> {
         let out = &body["data"][0];
         let bytes = if let Some(b64) = out["b64_json"].as_str() {
@@ -187,7 +179,6 @@ impl Client {
     }
 }
 
-/// Why OpenRouter said no, for the user.
 pub(super) fn refused(code: u16, body: &Value) -> Error {
     let msg = body["error"]["message"].as_str().unwrap_or("").trim().to_string();
     Error::upstream(match code {

@@ -1,5 +1,4 @@
-//! A map with a quick hash (FxHash) for what's looked up by the thousand: the
-//! board's files and ids, short strings, on every look through the folder.
+//! FxHash: quicker than the standard one for short strings, looked up by the thousand on every scan.
 
 use std::{collections::HashMap, hash::BuildHasherDefault};
 

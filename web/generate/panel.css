@@ -1,0 +1,94 @@
+.gen {
+  position: absolute; z-index: 21;
+  will-change: transform;   /* as .float's */
+  left: 50%; bottom: 22px; transform: translateX(-50%);
+  width: min(620px, calc(100% - 36px));
+  background: var(--float);
+  border: 1px solid var(--hairline);
+  border-radius: 22px;
+  box-shadow: var(--shadow-lg);
+  padding: 14px 12px 10px 16px;
+}
+@media (pointer: coarse) { .gen { background: var(--surface); } }
+
+.gen-close {
+  position: absolute; top: -11px; left: -11px; z-index: 2;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0;
+  border: 1px solid var(--hairline); border-radius: 999px;
+  background: var(--surface); color: var(--ink-2);
+  box-shadow: var(--shadow-sm);
+  transition: color .15s, transform .1s;
+}
+.gen-close:hover { color: var(--ink); }
+.gen-close:active { transform: scale(.94); }
+@media (pointer: coarse) { .gen-close { width: 32px; height: 32px; top: -13px; left: -13px; } }
+
+#gen-prompt {
+  display: block; width: 100%;
+  border: 0; background: none; outline: none; resize: none;
+  font: inherit; font-size: 15px; line-height: 1.45; color: var(--ink);
+  max-height: 180px; padding: 0 4px 0 0;
+}
+#gen-prompt::placeholder { color: var(--muted); }
+.gen-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.gen-row .grow { flex: 1; }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; max-width: 300px; padding: 0 12px;
+  border: 1px solid var(--hairline); border-radius: 999px;
+  background: var(--bg); color: var(--ink-2);
+  font-size: 13px; font-weight: 500;
+}
+.chip:hover { color: var(--ink); }
+.chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip::after {
+  content: ""; flex: none; width: 6px; height: 6px; margin: -3px 0 0 2px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg); opacity: .6;
+}
+.chip-price { flex: none; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.chip-price:empty { display: none; }
+
+.aspects { display: flex; gap: 2px; }
+.aspect {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border: 0; border-radius: 999px;
+  background: none; color: var(--muted);
+}
+.aspect:hover { background: var(--hover); color: var(--ink-2); }
+.aspect.on { background: var(--hover); color: var(--ink); }
+.aspect i { display: block; border: 1.5px solid currentColor; border-radius: 2.5px; }
+#gen-aspects:empty { display: none; }
+
+.gen-mode { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--bg); flex: none; }
+.gen-mode button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 28px; padding: 0; border: 0; border-radius: 999px;
+  background: none; color: var(--muted);
+}
+.gen-mode button:hover { color: var(--ink); }
+.gen-mode button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+.gen-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.gen-select { appearance: none; -webkit-appearance: none; cursor: pointer; font-family: inherit; }
+.gen-select:disabled, .gen-sound:disabled { opacity: .6; cursor: default; }
+.gen-select option { background: var(--surface); color: var(--ink); }
+.gen-sound::after { display: none; }
+.gen-sound.on { color: var(--ink); }
+@media (pointer: coarse) { .gen-mode button { width: 42px; height: 34px; } }
+
+@media (max-width: 640px) {
+  .gen {
+    width: calc(100% - 24px);
+    bottom: max(12px, env(safe-area-inset-bottom));
+    padding: 14px 10px 10px 14px;
+  }
+  #gen-prompt { font-size: 16px; }   /* iPhones zoom in on a field with smaller text */
+  .gen-row { flex-wrap: wrap; row-gap: 8px; }
+  .gen-model-wrap { flex: 1 1 100%; min-width: 0; display: flex; }
+  .gen-model-wrap .chip { max-width: 100%; min-width: 0; }
+  .gen-opts:not([hidden]) ~ .gen-row .grow { display: none; }
+  .gen-opts:not([hidden]) ~ .gen-row .gen-model-wrap { flex: 0 1 auto; }
+  .gen-opts:not([hidden]) ~ .gen-row #gen-go { margin-left: auto; }
+}

@@ -1,5 +1,4 @@
-//! The `moodboard` command: starts the app (or uses the one running), or
-//! speaks MCP over stdin/stdout. The environment is read here, and only here.
+//! The environment is read here, and only here.
 
 use moodboard::mcp::{self, Target};
 use moodboard::run::{Env, is_running, open_browser, start_server};
@@ -7,24 +6,19 @@ use std::{path::PathBuf, time::Duration};
 
 const DEFAULT_PORT: u16 = 7878;
 
-/// What the app is started with: `library` from the command line (or
-/// MOODBOARD_LIBRARY), the rest from the environment.
 fn env(library: Option<PathBuf>) -> Env {
     let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     Env {
-        // macOS ~/Library/Application Support/moodboard/boards, Linux ~/.local/share/moodboard/boards,
-        // Windows %LOCALAPPDATA%\moodboard\boards
         library: library.filter(|l| !l.as_os_str().is_empty())
             .or_else(|| dirs::data_local_dir().map(|d| d.join("moodboard").join("boards")))
             .unwrap_or_else(|| PathBuf::from("moodboard-boards")),
-        // (shorter in tests against a stand-in server)
-        poll: Duration::from_millis(var("MOODBOARD_POLL_MS").and_then(|v| v.parse().ok()).unwrap_or(10_000)),
+        // Tests against a stand-in server make it shorter.
+        video_poll: Duration::from_millis(var("MOODBOARD_POLL_MS").and_then(|v| v.parse().ok()).unwrap_or(10_000)),
         openrouter_key: var("OPENROUTER_API_KEY"),
         openrouter_base: var("OPENROUTER_BASE_URL"),
         log_files: std::env::var_os("MOODBOARD_LOG_FILES").is_some(),
     }
 }
-
 
 /// A local mood board.
 #[derive(clap::Parser)]
@@ -72,7 +66,6 @@ enum Command {
     },
 }
 
-/// Built as the macOS app (`cargo app`): the board opens in a window of its own.
 const IN_A_WINDOW: bool = cfg!(all(feature = "app", target_os = "macos"));
 
 fn main() {
@@ -83,10 +76,13 @@ fn main() {
         moodboard::window::show(url, runtime);
     }
     #[cfg(not(all(feature = "app", target_os = "macos")))]
-    let _ = (window, runtime);
+    {
+        let _ = window;
+        // Dropped, it would wait for whatever ffmpeg is doing.
+        runtime.shutdown_timeout(Duration::from_millis(500));
+    }
 }
 
-/// Where the ffmpeg in use is, and its version (`cargo app` copies it into the app).
 fn say_ffmpeg(dir: bool) {
     match moodboard::media::ffmpeg::Ffmpeg::find() {
         Ok(f) if dir => println!("{}", f.ffmpeg.parent().unwrap_or(&f.ffmpeg).display()),
@@ -98,10 +94,9 @@ fn say_ffmpeg(dir: bool) {
     }
 }
 
-/// Does what was asked for. -> the address to show in the app's window, if it has one.
 async fn run() -> Option<String> {
     use clap::Parser;
-    // (leaving out what older macOS adds when an app is opened from the Finder)
+    // Older macOS adds a `-psn_…` argument when an app is opened from the Finder.
     let cli = Cli::parse_from(std::env::args().filter(|a| !a.starts_with("-psn_")));
     let env = env(cli.library);
     let (mut port, open, board) = (cli.port, !cli.no_open, cli.board);
@@ -153,5 +148,6 @@ async fn run() -> Option<String> {
     }
     eprintln!("  (Ctrl+C to stop)");
     let _ = tokio::signal::ctrl_c().await;
+    state.stop_all_renders();
     None
 }

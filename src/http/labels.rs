@@ -1,5 +1,3 @@
-//! Tags, zones and pages of the open board.
-
 use super::{ApiResult, ok};
 use crate::app::{ErrorOut, OkOut, Shared};
 use crate::board::{Page, Tag, TagColor, Zone, ZonePatch};
@@ -10,8 +8,6 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use utoipa::ToSchema;
-
-// ---------- tags ----------
 
 #[derive(Deserialize, ToSchema)]
 pub struct TagBody {
@@ -63,8 +59,6 @@ pub async fn delete_tag(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -
     s.delete_tag(&id).await?;
     Ok(ok())
 }
-
-// ---------- zones ----------
 
 #[derive(Deserialize, ToSchema)]
 pub struct ZoneBody {
@@ -128,8 +122,6 @@ pub async fn delete_zone(State(s): State<Shared>, UrlPath(id): UrlPath<String>) 
     s.delete_zone(&id).await?;
     Ok(ok())
 }
-
-// ---------- pages ----------
 
 #[derive(Deserialize, ToSchema)]
 pub struct PageBody {

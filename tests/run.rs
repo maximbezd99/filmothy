@@ -1,32 +1,16 @@
-//! `cargo test` runs all the tests: the API and MCP ones (tests/api) and the browser ones
-//! (tests/ui). Both use the board from outside, as a running server, with their own folders,
-//! ports and a stand-in for OpenRouter: they never touch your boards, settings or key, and cost
-//! nothing. `cargo test api` or `cargo test ui` runs one of them.
-//!
-//! The Rust tests are beside this one, against the library: tests/props.rs (`cargo test props`),
-//! and tests/proofs.rs (`cargo kani --tests`). The code's structure is measured by
-//! evals/architecture.rs (`cargo test --test architecture -- --nocapture`).
-//!
-//! They need Node 18 or newer. What else the browser tests need is set up on their first run
-//! (tests/ui/setup.js): their Node packages, and a headless browser of about 110 MB that
-//! Playwright keeps in its own folder. By themselves: `node --test tests/api/*.test.js`; in
-//! tests/ui, `node run.js`, or `node run.js zones phone` for some. What the browser tests said
-//! is in tests/ui/out/.
+//! Runs the Node tests: `cargo test api` (tests/api), `cargo test ui` (tests/ui). They need Node 18 or newer.
+//! By themselves: `node --test tests/api/*.test.js`; in tests/ui, `node run.js`, or `node run.js zones phone` for some.
 
 use std::{path::Path, process::Command, sync::Mutex};
 
-/// One at a time: the browser tests measure how smoothly the board moves, and what each
-/// says stays together.
+/// The browser tests measure how smoothly the board moves: nothing else may run meanwhile.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn node(dir: &str, args: &[&str]) {
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    // What they say goes straight to the terminal (cargo only holds back what tests print
-    // themselves), so it can be followed as they run.
     let status = Command::new("node")
         .args(args)
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))
-        // (already built by cargo: the tests don't build it again)
         .env("MOODBOARD_BIN", env!("CARGO_BIN_EXE_moodboard"))
         .status()
         .unwrap_or_else(|e| panic!("couldn't run node ({e}): these tests need Node 18 or newer"));

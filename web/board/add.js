@@ -1,169 +1,180 @@
-// Adding images, videos, links and text: the dock's buttons, pasting, and dropping
-// files on the window. What's added goes where the pointer was last, or in the middle.
+// Adding things: the dock's buttons, pasting, and dropping on the window.
 
-import { api } from '../core/api.js';
+import { api, dataBlob } from '../core/api.js';
+import { hooks } from '../core/hooks.js';
+import { toWorld, viewCenter } from '../core/screen.js';
 import { state } from '../core/state.js';
-import { $, isTyping, toast } from '../ui/dom.js';
-import { updateEmpty, upsert } from './draw.js';
-import { createText, newText, recordAdded } from './edit.js';
-import { select } from './select.js';
-import { toWorld, viewCenter } from './view.js';
+import { $, hideToast, isTyping, toast } from '../ui/dom.js';
+import { modalOpen } from '../ui/modal.js';
+import { updateEmpty } from './draw.js';
+import { createText, newText, showAdded } from './edit.js';
 
-// (some systems don't know the type of a .mov)
-export const isMedia = (f) => /^(image|audio)\//.test(f.type) || /^video\/(mp4|quicktime)$/.test(f.type) || /\.(mp4|m4v|mov|mp3|wav|m4a|aac|ogg|oga|opus|flac)$/i.test(f.name || '');
-const kindOf = (f) => (/^image\//.test(f.type) ? 'image' : /^audio\//.test(f.type) || /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac)$/i.test(f.name || '') ? 'sound' : 'video');
+const SOUND_NAMES = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac)$/i;
+const VIDEO_NAMES = /\.(mp4|m4v|mov)$/i;   // some systems don't know the type of a .mov
+const LARGEST = 200 * 1024 * 1024;
+const SLOW = 8e6;   // bytes that take a while to send
+const LABELS = { image: 'Add image', video: 'Add video', audio: 'Add sound' };
 
-const dropPoint = () => state.lastPointer || viewCenter();
+function kindOf(f) {
+  const name = f.name || '';
+  if (/^image\//.test(f.type)) return 'image';
+  if (/^audio\//.test(f.type) || SOUND_NAMES.test(name)) return 'audio';
+  return /^video\/(mp4|quicktime)$/.test(f.type) || VIDEO_NAMES.test(name) ? 'video' : null;
+}
+const isMedia = (f) => kindOf(f) !== null;
 
-export async function uploadFiles(files, at) {
+async function uploadFiles(files, at) {
   const media = [...files].filter(isMedia);
   if (!media.length) return toast('Only images, videos and sounds can be added this way');
-  let i = 0;
-  for (const f of media) {
-    const kind = kindOf(f);
-    const x = Math.round(at.x - (kind === 'image' ? 150 : kind === 'video' ? 200 : 180) + i * 36), y = Math.round(at.y - (kind === 'sound' ? 44 : 100) + i * 36);
-    i++;
-    if (f.size > 200 * 1024 * 1024) { toast(`${f.name} is too large (200 MB at most)`); continue; }
-    if (f.size > 8e6) toast(`Adding ${f.name || 'it'}…`, 60000);
-    try {
-      const it = await api('POST', `/api/images?name=${encodeURIComponent(f.name || 'pasted')}&x=${x}&y=${y}&page=${encodeURIComponent(state.currentPage || '')}`, f);
-      if (f.size > 8e6) $('#toast').classList.remove('show');
-      upsert(it);
-      select(it.id);
-      recordAdded(it, { image: 'Add image', video: 'Add video', sound: 'Add sound' }[kind]);
-    } catch (err) { toast(`Couldn’t add ${f.name || 'that image'}: ${err.message}`); }
-  }
+  for (const [i, f] of media.entries()) await upload(f, { x: at.x + i * 36, y: at.y + i * 36 });
   updateEmpty();
+}
+
+async function upload(f, at) {
+  if (f.size > LARGEST) return toast(`${f.name} is too large (200 MB at most)`);
+  const kind = kindOf(f), slow = f.size > SLOW;
+  const x = Math.round(at.x - { image: 150, video: 200, audio: 180 }[kind]), y = Math.round(at.y - (kind === 'audio' ? 44 : 100));
+  if (slow) toast(`Adding ${f.name || 'it'}…`, 60000);
+  try {
+    const q = new URLSearchParams({ name: f.name || 'pasted', x, y, page: state.currentPage || '' });
+    const it = await api('POST', '/api/images?' + q, f);
+    if (slow) hideToast();
+    showAdded(it, LABELS[kind]);
+  } catch (err) { toast(`Couldn’t add ${f.name || 'that image'}: ${err.message}`); }
+}
+
+// For a paste into a field: media files go on the board all the same.
+export function addPasted(e) {
+  const files = [...(e.clipboardData?.files || [])].filter(isMedia);
+  if (!files.length) return false;
+  e.preventDefault();
+  if (state.locked) toast('Unlock to add things', 1600); else uploadFiles(files, viewCenter());
+  return true;
 }
 
 async function addFromUrl(url, at) {
   if (/^data:image\//i.test(url)) {
-    const blob = await (await fetch(url)).blob();
+    const blob = await dataBlob(url);
     const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/\+.*/, '');
     return uploadFiles([new File([blob], 'pasted.' + ext, { type: blob.type })], at);
   }
   toast('Adding…', 60000);
   const it = await api('POST', '/api/images/url', { url, x: Math.round(at.x - 150), y: Math.round(at.y - 100), page: state.currentPage });
-  $('#toast').classList.remove('show');
-  upsert(it);
-  select(it.id);
-  updateEmpty();
-  recordAdded(it, { video: 'Add video', audio: 'Add sound' }[it.kind] || 'Add image');
+  hideToast();
+  showAdded(it, LABELS[it.kind] || 'Add image');
 }
 
-// Add a link as an image or video if it is one (or has a preview image), otherwise as text.
-async function addLinkOrText(url, at) {
+async function addLink(url, at) {
   try {
     await addFromUrl(url, at);
   } catch (err) {
-    if (/not an image/.test(err.message)) {
-      toast('No image or video found at that link, so it was added as text');
-      await createText(url, at);
-    } else {
-      toast('Couldn’t add that link: ' + err.message);
-    }
+    if (!/not an image/.test(err.message)) return toast('Couldn’t add that link: ' + err.message);
+    toast('No image or video found at that link, so it was added as text');
+    await createText(url, at);
   }
 }
 
-function imgSrcFromHtml(html) {
+async function addTimeline() {
+  const c = viewCenter();
+  try {
+    const at = { x: Math.round(c.x - 400), y: Math.round(c.y - 300) };
+    showAdded(await api('POST', '/api/timelines', { name: 'Timeline', ...at, page: state.currentPage }), 'Add timeline');
+    toast('Drag images, videos, texts and sounds onto its tracks.', 4000);
+  } catch (err) { toast('Couldn’t add a timeline: ' + err.message); }
+}
+
+const isUrl = (s) => /^(https?:\/\/|data:image\/)\S+$/i.test(s);
+
+function pictureIn(html) {
   if (!html) return null;
   const src = new DOMParser().parseFromString(html, 'text/html').querySelector('img')?.getAttribute('src');
   return src && /^(https?:|data:image\/)/i.test(src) ? src : null;
 }
 
-const isUrl = (s) => /^(https?:\/\/|data:image\/)\S+$/i.test(s);
+const addWords = (text, at) => (isUrl(text) ? addLink(text, at) : createText(text, at));
+
+function paste(e) {
+  if (!state.board || isTyping(e) || modalOpen()) return;
+  if (state.locked) return toast('Unlock to add things', 1600);
+  const at = state.lastPointer || viewCenter(), data = e.clipboardData;
+  const files = [...data.files].filter(isMedia);
+  e.preventDefault();
+  if (files.length) return uploadFiles(files, at);
+  const text = data.getData('text/plain').trim(), src = pictureIn(data.getData('text/html'));
+  if (text) addWords(text, at); else if (src) addLink(src, at);
+}
+
+function drop(e) {
+  const data = e.dataTransfer;
+  // On the generate panel: put it where it can be seen.
+  const at = e.target.closest?.('#gen') ? viewCenter() : toWorld(e.clientX, e.clientY);
+  if (data.files.length) return uploadFiles(data.files, at);
+  const src = pictureIn(data.getData('text/html'));
+  if (src) return addLink(src, at);
+  const uri = data.getData('text/uri-list').split(/\r?\n/).find((l) => l && !l.startsWith('#'));
+  if (uri) return addLink(uri.trim(), at);
+  const text = data.getData('text/plain').trim();
+  if (text) addWords(text, at);
+}
+
+function followDrops() {
+  const overlay = $('#drop-overlay');
+  let depth = 0;   // each element dragged over enters and leaves
+  const end = () => { depth = 0; overlay.hidden = true; };
+  window.addEventListener('dragenter', (e) => {
+    if (!state.board || state.locked) return;
+    e.preventDefault();
+    depth++;
+    overlay.hidden = false;
+  });
+  window.addEventListener('dragleave', () => { if (--depth <= 0) end(); });
+  window.addEventListener('dragover', (e) => { if (state.board) e.preventDefault(); });
+  window.addEventListener('drop', (e) => {
+    if (!state.board) return;
+    e.preventDefault();
+    if (state.locked) return toast('Unlock to add things', 1600);
+    end();
+    drop(e);
+  });
+}
 
 export function showLinkInput(show) {
   $('#link-form').hidden = !show;
-  // (the field takes the place of the buttons in a row at the bottom; beside the column, it's next to them)
+  // In a row at the bottom, the field takes the buttons' place.
   $('.dock-buttons').hidden = show && matchMedia('(max-width: 640px), (max-height: 700px)').matches;
-  if (show) {
-    $('#link-input').value = '';
-    $('#link-input').focus();
-  }
+  if (!show) return;
+  $('#link-input').value = '';
+  $('#link-input').focus();
 }
 
-// drag & drop
-let dragDepth = 0;
-const overlay = $('#drop-overlay');
-
-// The dock's buttons, pasting, and dropping files on the window.
-export function install() {
-  $('#add-text').onclick = () => {
-    const c = viewCenter();
-    newText({ x: c.x - 160, y: c.y - 20 });
+function followLinkInput() {
+  const input = $('#link-input'), hide = () => showLinkInput(false);
+  $('#add-url').onclick = () => showLinkInput(true);
+  $('#link-form').onsubmit = (e) => {
+    e.preventDefault();
+    const url = input.value.trim();
+    hide();
+    if (url) addLink(url, viewCenter());
   };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); hide(); } });
+  input.addEventListener('blur', () => { setTimeout(() => { if (!input.value.trim()) hide(); }, 150); });
+  hooks.pageCleared.push(hide);
+  hooks.locked.push((locked) => { if (locked) hide(); });
+  hooks.unfinished.push(() => !$('#link-form').hidden && input.value !== '');
+}
+
+export function install() {
+  $('#add-text').onclick = () => { const c = viewCenter(); newText({ x: c.x - 160, y: c.y - 20 }); };
   $('#add-image').onclick = () => $('#file-input').click();
   $('#add-sound').onclick = () => $('#sound-input').click();
-  $('#add-timeline').onclick = async () => {
-    const c = viewCenter();
-    try {
-      const it = await api('POST', '/api/timelines', { name: 'Timeline', x: Math.round(c.x - 400), y: Math.round(c.y - 300), page: state.currentPage });
-      upsert(it);
-      select(it.id);
-      updateEmpty();
-      recordAdded(it, 'Add timeline');
-      toast('Drag images, videos, texts and sounds onto its tracks.', 4000);
-    } catch (err) { toast('Couldn’t add a timeline: ' + err.message); }
-  };
+  $('#add-timeline').onclick = addTimeline;
   for (const input of ['#file-input', '#sound-input']) {
     $(input).onchange = async (e) => {
       await uploadFiles(e.target.files, viewCenter());
       e.target.value = '';
     };
   }
-  $('#add-url').onclick = () => showLinkInput(true);
-  $('#link-form').onsubmit = (e) => {
-    e.preventDefault();
-    const url = $('#link-input').value.trim();
-    showLinkInput(false);
-    if (url) addLinkOrText(url, viewCenter());
-  };
-  $('#link-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); showLinkInput(false); }
-  });
-  $('#link-input').addEventListener('blur', () => {
-    setTimeout(() => { if (!$('#link-input').value.trim()) showLinkInput(false); }, 150);
-  });
-  // paste
-  document.addEventListener('paste', (e) => {
-    if (!state.board || isTyping(e) || !$('#modal-root').hidden) return;
-    if (state.locked) return toast('Unlock to add things', 1600);
-    const at = dropPoint();
-    const files = [...e.clipboardData.files].filter(isMedia);
-    e.preventDefault();
-    if (files.length) return uploadFiles(files, at);
-    const text = e.clipboardData.getData('text/plain').trim();
-    const htmlSrc = imgSrcFromHtml(e.clipboardData.getData('text/html'));
-    if (isUrl(text)) addLinkOrText(text, at);
-    else if (!text && htmlSrc) addLinkOrText(htmlSrc, at);
-    else if (text) createText(text, at);
-  });
-  window.addEventListener('dragenter', (e) => {
-    if (!state.board || state.locked) return;
-    e.preventDefault();
-    dragDepth++;
-    overlay.hidden = false;
-  });
-  window.addEventListener('dragleave', () => {
-    if (--dragDepth <= 0) { dragDepth = 0; overlay.hidden = true; }
-  });
-  window.addEventListener('dragover', (e) => { if (state.board) e.preventDefault(); });
-  window.addEventListener('drop', (e) => {
-    if (!state.board) return;
-    e.preventDefault();
-    if (state.locked) return toast('Unlock to add things', 1600);
-    dragDepth = 0;
-    overlay.hidden = true;
-    const dt = e.dataTransfer;
-    // (dropped on the generate panel: put it where it can be seen)
-    const at = e.target.closest?.('#gen') ? viewCenter() : toWorld(e.clientX, e.clientY);
-    if (dt.files.length) return uploadFiles(dt.files, at);
-    const htmlSrc = imgSrcFromHtml(dt.getData('text/html'));
-    if (htmlSrc) return addLinkOrText(htmlSrc, at);
-    const uri = dt.getData('text/uri-list').split(/\r?\n/).find((l) => l && !l.startsWith('#'));
-    if (uri) return addLinkOrText(uri.trim(), at);
-    const text = dt.getData('text/plain').trim();
-    if (text) isUrl(text) ? addLinkOrText(text, at) : createText(text, at);
-  });
+  followLinkInput();
+  document.addEventListener('paste', paste);
+  followDrops();
 }

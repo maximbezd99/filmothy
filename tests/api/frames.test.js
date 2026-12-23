@@ -1,12 +1,10 @@
-// Keyframes: the server reads H.264 videos and keeps stills where the picture changes;
-// the first that isn't blank is the video's poster. Videos it can't read are left to the browser.
 const { test } = require('node:test'), { setup, file, mp4, wait, assert } = require('./helpers');
 const t = setup({ name: 'frames' });
 
 const looked = t.looked;
 
-// shots.mp4: H.264 High with B-frames, 3 s: black (0.5 s), a moving test card, colour bars from 2 s.
-// (After a cut the sharpest of the next few frames is taken: here the card at 0.75 s.)
+// shots.mp4: black for 0.5 s, a moving test card, colour bars from 2 s.
+// After a cut the sharpest of the next few frames is taken: here the card at 0.75 s.
 let shots;
 test('an H.264 video: its keyframes, and the first that isn’t black as its poster', async () => {
   const added = await t.upload(file('shots.mp4'), 'name=shots.mp4&x=0&y=0&caption=Shots');
@@ -37,7 +35,7 @@ test('the same video on another page has them too', async () => {
 });
 
 test('a video it can’t read gets none, and takes the still a browser sends', async () => {
-  const v = await looked((await t.upload(mp4(), 'name=headers-only.mp4')).id);   // (no pictures in it)
+  const v = await looked((await t.upload(mp4(), 'name=headers-only.mp4')).id);
   assert.deepEqual([v.frames, v.poster], [[], undefined]);
   assert.equal((await t.post(`/api/items/${v.id}/poster`, file('still.jpg'))).poster, `.posters/${v.id}.jpg`);
   assert.deepEqual((await t.get('/api/board')).items.find((i) => i.id === v.id).frames, []);
@@ -58,7 +56,6 @@ test('MCP: get_item says when the picture changes, view_images shows those still
   const two = (await t.tool('view_images', { ids: [shots.id], limit: 2 })).content;
   assert.match(two[0].text, /2 of its 3 keyframes/);
   assert.deepEqual(two.filter((c) => c.type === 'text').slice(1).map((c) => c.text), [`${shots.id} at 0.00s`, `${shots.id} at 2.00s`]);
-  // Listed, not asked for by id: one still, the poster.
   const listed = (await t.tool('view_images', {})).content;
   assert.ok(listed.some((c) => c.type === 'text' && c.text.startsWith(`Still from video ${shots.id}`)));
 });

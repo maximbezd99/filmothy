@@ -44,6 +44,10 @@ opt-level = 3
 name = "architecture"
 path = "evals/architecture.rs"
 
+[[test]]
+name = "web"
+path = "evals/web.rs"
+
 # Timelines' renders measured against their targets (evals/): right frames, in sync, quick.
 [[test]]
 name = "timeline"
@@ -56,6 +60,7 @@ name = "agent_timeline"
 path = "evals/agent_timeline.rs"
 
 # The preview's cost, measured against its targets (evals/): CPU, memory, how soon it shows.
+# Left out of `cargo test`: run it with `cargo test --release --test preview -- --ignored`.
 [[test]]
 name = "preview"
 path = "evals/preview.rs"

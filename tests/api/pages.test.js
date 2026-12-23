@@ -1,4 +1,3 @@
-// Pages, and the same item on several of them.
 const { test } = require('node:test'), fs = require('fs'), { setup, png, assert } = require('./helpers');
 const t = setup({ name: 'pages' });
 let second, third, a, c;
@@ -9,7 +8,7 @@ test('add and rename pages', async () => {
   await t.refused(400, /needs a name/, 'POST', '/api/pages', { name: ' ' });
   await t.refused(400, /already a page/, 'POST', '/api/pages', { name: 'second' });
   await t.refused(400, /already a page/, 'PATCH', '/api/pages/' + third, { name: 'Second' });
-  assert.equal((await t.patch('/api/pages/Third', { name: 'THIRD' })).name, 'THIRD');   // (found by name too)
+  assert.equal((await t.patch('/api/pages/Third', { name: 'THIRD' })).name, 'THIRD');
   await t.patch('/api/pages/' + third, { name: 'Third' });
   await t.refused(404, /no such page/, 'PATCH', '/api/pages/nope', { name: 'x' });
 });
@@ -22,11 +21,13 @@ test('show an item on another page: its own place, the rest shared', async () =>
   await t.patch('/api/items/' + c.id, { x: 900, w: 50, caption: 'both', priority: 'disabled', text: 'new' });
   const now = await t.item(a.id);
   assert.deepEqual([now.x, now.w, now.caption, now.priority, now.text], [5, a.w, 'both', 'disabled', 'new']);
-  assert.equal((await t.get('/api/boards'))[0].count, 1);   // (counted once)
+  assert.equal((await t.get('/api/boards'))[0].count, 1);
 });
 
 test('once per page, however it gets there', async () => {
-  for (const [id, page] of [[a.id, 'Second'], [c.id, 'Second'], [a.id, 'Default']]) await t.refused(400, /already on/, 'POST', `/api/items/${id}/show`, { page });
+  for (const [id, page] of [[a.id, 'Second'], [c.id, 'Second'], [a.id, 'Default']]) {
+    await t.refused(400, /already on/, 'POST', `/api/items/${id}/show`, { page });
+  }
   await t.refused(400, /already on the page/, 'PATCH', '/api/items/' + a.id, { page: 'Second' });
   await t.refused(400, /no page called/, 'POST', `/api/items/${a.id}/show`, { page: 'Nope' });
   await t.refused(404, /no such item/, 'POST', '/api/items/nope/show', { page: 'Third' });
@@ -50,7 +51,7 @@ test('the file goes with the last one, and undo brings both back', async () => {
   await t.post('/api/items/restore', last);
   const back = await t.post('/api/items/restore', { item: first.item });
   assert.deepEqual([back.caption, back.x], ['later', 5]);
-  assert.equal((await t.item(c.id)).original.id, a.id);   // a reference again
+  assert.equal((await t.item(c.id)).original.id, a.id);
 });
 
 test('list by page', async () => {

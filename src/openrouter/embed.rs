@@ -1,23 +1,17 @@
-//! Vectors from an embedding model (Gemini Embedding 2), which puts pictures
-//! and words about the same thing close together: what search is made of.
-
 use super::Client;
 use serde_json::{Value, json};
 use std::time::Duration;
 
 pub const MODEL: &str = "google/gemini-embedding-2";
-/// Numbers kept of each vector (of 3,072): searches are as good with these
-/// (measured), at a quarter of the room.
+/// Of the model's 3,072: searches are as good with these (measured), at a quarter of the room.
 pub const DIMS: usize = 768;
 
-/// Why a vector couldn't be had: `stop` if no other will come either (the key
-/// was turned down, no credit left).
+/// `stop`: no other will come either, as the key was turned down or there's no credit left.
 pub struct Failed {
     pub stop: bool,
     pub msg: String,
 }
 
-/// What one try came to: vectors, a refusal, or trouble worth trying again.
 enum Try {
     Got(Vec<Vec<f32>>),
     No(Failed),
@@ -25,8 +19,7 @@ enum Try {
 }
 
 impl Client {
-    /// Vectors for several inputs in one request (OpenRouter takes up to many at
-    /// once: 16 pictures take hardly longer than one), each of length 1.
+    /// Each vector has length 1. 16 pictures in one request take hardly longer than one.
     pub async fn embed(&self, key: &str, inputs: Vec<Value>) -> Result<Vec<Vec<f32>>, Failed> {
         let n = inputs.len();
         let body = json!({ "model": MODEL, "input": inputs });

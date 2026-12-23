@@ -1,26 +1,5 @@
-//! Keyframes: the stills the server takes from a video, where its picture
-//! changes. They're the video's poster on the board, and what AI assistants
-//! (and search) look at instead of the video itself.
-//!
-//! Videos are decoded here, in pure Rust: H.264, which is what most cameras
-//! and video generators make. Others (HEVC, which iPhones record, or AV1) get
-//! no keyframes, and the first browser that shows one sends its poster instead.
-//!
-//! How frames are chosen, without any model (the usual pieces of keyframe
-//! extraction):
-//! 1. Every frame is decoded and measured on a tiny copy: a 64×36 grey
-//!    picture, a colour histogram, how sharp it is, and a 64-bit fingerprint.
-//! 2. Cuts: a jump in the difference between neighbouring frames that is far
-//!    above the differences around it (an adaptive threshold, as in
-//!    PySceneDetect's AdaptiveDetector).
-//! 3. Within a shot, a frame is kept when it's different enough from the last
-//!    one kept (Zhang, Low & Smoliar, 1997). Fast action passes that often,
-//!    several times a second; a still shot keeps only its first frame.
-//!    Never closer than `MIN_GAP`, and slow changes are sampled every `MAX_GAP`.
-//! 4. Of the frames around each chosen moment the sharpest is taken (motion blur).
-//! 5. Near-copies of a frame already kept are dropped (cross-cutting A, B, A, B).
-//! 6. At most `PER_SECOND` frames a second on average: past that, the bar in
-//!    step 3 is raised until the most distinct frames are left.
+//! A video's keyframes: its poster, and what assistants and search look at instead of the video.
+//! Decoded here, H.264 only: for other videos, the first browser to show one sends a poster.
 
 mod choose;
 mod decode;
@@ -34,14 +13,10 @@ use image::codecs::jpeg::JpegEncoder;
 use measure::measure;
 use std::{fs, path::{Path, PathBuf}};
 
-/// The stills are this big at most (pixels, longest edge).
 const STILL_EDGE: u32 = 1280;
 
-/// Choose a video's keyframes and write them as JPEGs into `dir`, as
-/// `<ms>.jpg`. Errors say why it can't be read. Takes a while: run it off the
-/// async threads.
+/// Blocking. -> each still's time in seconds and its file, and which one is the poster.
 pub fn take(video: &Path, dir: &Path) -> Result<(Vec<(f64, PathBuf)>, usize), String> {
-    // First pass: measure every frame.
     let mut src = open(video)?;
     let mut feats = vec![];
     let decoded = decode(&mut src, |s, t, f| {
@@ -56,10 +31,8 @@ pub fn take(video: &Path, dir: &Path) -> Result<(Vec<(f64, PathBuf)>, usize), St
     let keep = choose(&feats);
     let poster = choose::poster_of(&feats, &keep);
 
-    // Second pass: only the frames kept, as pictures.
     let wanted: std::collections::HashMap<u32, f64> = keep.iter().map(|&i| (feats[i].sample, feats[i].t - t0)).collect();
-    // (into a new folder that then takes the place of the old one, so the
-    // stills shown until now stay until the new ones are there)
+    // Made in a new folder that then takes the old one's place: the old stills are shown until then.
     let done = dir;
     let dir = &done.with_file_name(format!("{}.new", done.file_name().unwrap_or_default().to_string_lossy()));
     let _ = fs::remove_dir_all(dir);
@@ -96,4 +69,3 @@ pub fn take(video: &Path, dir: &Path) -> Result<(Vec<(f64, PathBuf)>, usize), St
     let out = out.into_iter().map(|(t, p)| (t, done.join(p.file_name().unwrap()))).collect();
     Ok((out, poster))
 }
-

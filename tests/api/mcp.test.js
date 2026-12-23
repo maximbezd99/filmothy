@@ -1,7 +1,6 @@
-// MCP: the protocol, and every tool. What tools do underneath is the same as in the API, so
-// here it's about what an assistant sees: names instead of ids, short answers, clear refusals.
+// Tools do the same as the API underneath, so here it's about what an assistant sees.
 const { test } = require('node:test'), { spawn } = require('child_process'), path = require('path'), readline = require('readline');
-const { setup, file, png, mp4, wait, assert } = require('./helpers'), { BIN, envFor, freePort } = require('../lib/board');
+const { setup, file, png, mp4, wait, assert } = require('./helpers'), { BIN, envFor } = require('../lib/board');
 const t = setup({ name: 'Board' });
 const ask = (method, params, id = 1) => t.rpc({ jsonrpc: '2.0', id, method, params }).then((r) => r.body);
 let tools, text, pic, clip;
@@ -10,7 +9,7 @@ test('the protocol', async () => {
   const hello = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
   assert.deepEqual([hello.id, hello.result.protocolVersion, hello.result.serverInfo.name], [1, '2025-06-18', 'moodboard']);
   assert.match(hello.result.instructions, /mood board/);
-  assert.match((await ask('initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, /^20\d\d-/);   // (the newest it knows)
+  assert.match((await ask('initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, /^20\d\d-/);
   assert.deepEqual((await ask('ping')).result, {});
   assert.equal((await ask('resources/list')).error.code, -32601);
   const said = await t.rpc({ jsonrpc: '2.0', method: 'notifications/initialized' });
@@ -27,8 +26,9 @@ test('tools say what they take', async () => {
   for (const { name, description, inputSchema: s, annotations } of tools) {
     assert.ok(description.length > 10 && s.type === 'object' && annotations, name);
     for (const r of s.required || []) assert.ok(s.properties[r], `${name}: ${r} is required but not described`);
-    // Each thing that's required is asked for, by name.
-    if (s.required?.length && !name.startsWith('generate_')) { const r = await t.tool(name, {}); assert.ok(r.isError && /missing/.test(r.content[0].text), name + ': ' + r.content[0].text); }
+    if (!s.required?.length || name.startsWith('generate_')) continue;
+    const r = await t.tool(name, {});
+    assert.ok(r.isError && /missing/.test(r.content[0].text), name + ': ' + r.content[0].text);
   }
   t.called.clear();
   await t.mcpRefused(/unknown tool `nope`/, 'nope'); t.called.clear();
@@ -46,9 +46,10 @@ test('boards', async () => {
 test('add and look at items', async () => {
   const long = 'word '.repeat(100).trim();
   text = await t.mcp('add_text', { text: long, x: 0, y: 0, width: 300, font_size: 20 });
-  pic = await t.mcp('add_image_from_base64', { data: 'data:image/png;base64,' + png(80, 40).toString('base64'), filename: 'sea.png', caption: 'Sea', x: 400, y: 0 });
+  const data = 'data:image/png;base64,' + png(80, 40).toString('base64');
+  pic = await t.mcp('add_image_from_base64', { data, filename: 'sea.png', caption: 'Sea', x: 400, y: 0 });
   assert.deepEqual([pic.kind, pic.x, pic.width, pic.height, pic.caption], ['image', 400, 300, 150, 'Sea']);
-  clip = (await t.upload(mp4(), 'name=clip.mp4&x=800&y=0')).id;   // (one the server can't read: its still comes from a browser)
+  clip = (await t.upload(mp4(), 'name=clip.mp4&x=800&y=0')).id;   // one the server can't read: its still comes from a browser
   const page = await t.mcp('get_page');
   const brief = page.items.find((i) => i.id === text.id);
   assert.ok(page.page === 'Default' && page.items.length === 3 && brief.text.length <= 201 && brief.text_truncated);
@@ -59,13 +60,13 @@ test('add and look at items', async () => {
   await t.mcpRefused(/not valid base64/, 'add_image_from_base64', { data: '***' });
   await t.mcpRefused(/not a supported image/, 'add_image_from_base64', { data: 'aGVsbG8=' });
   await t.mcpRefused(/URL/, 'add_image_from_url', { url: 'nope' });
-  const linked = await t.mcp('add_image_from_url', { url: `${t.base}/files/${(await t.item(pic.id)).file}`, x: 0, y: 900 });   // (its own picture, for a link)
+  const linked = await t.mcp('add_image_from_url', { url: `${t.base}/files/${(await t.item(pic.id)).file}`, x: 0, y: 900 });
   await t.mcp('delete_item', { id: linked.id });
 });
 
 test('view images', async () => {
   const kinds = (r) => r.content.map((c) => c.type);
-  assert.deepEqual(kinds(await t.tool('view_images')), ['text', 'image']);   // (the video has no still yet)
+  assert.deepEqual(kinds(await t.tool('view_images')), ['text', 'image']);
   assert.match((await t.tool('view_images', { ids: [clip, text.id] })).content.map((c) => c.text).join(), /no still to show yet.*not an image/s);
   await t.looked(clip);
   await t.post(`/api/items/${clip}/poster`, file('still.jpg'));
@@ -78,8 +79,9 @@ test('view images', async () => {
 });
 
 test('change items', async () => {
-  const i = await t.mcp('update_item', { id: text.id, text: 'short', x: 12.4, width: 200, priority: 'disabled', tags: ['New tag', 'Second'], bring_to_front: true });
-  assert.deepEqual([i.text, i.x, i.width, i.priority, i.tags], ['short', 12, 200, 'disabled', ['New tag', 'Second']]);   // (tags by name, made if needed)
+  const changes = { text: 'short', x: 12.4, width: 200, priority: 'disabled', tags: ['New tag', 'Second'], bring_to_front: true };
+  const i = await t.mcp('update_item', { id: text.id, ...changes });
+  assert.deepEqual([i.text, i.x, i.width, i.priority, i.tags], ['short', 12, 200, 'disabled', ['New tag', 'Second']]);
   assert.ok(i.z > (await t.item(clip)).z);
   assert.equal((await t.mcp('update_item', { id: pic.id, caption: '' })).caption ?? '', '');
   await t.mcpRefused(/disabled or default/, 'update_item', { id: text.id, priority: 'urgent' });
@@ -139,29 +141,32 @@ test('generate', async () => {
   await t.mcpRefused(/it takes 4, 6, 8 seconds/, 'generate_video', { prompt: 'x', model: veo.id, duration: 5 });
   const g = await t.mcp('generate_video', { prompt: 'waves', model: veo.id, first_frame: pic.id, duration: 6 });
   assert.deepEqual([g.status, g.video_seconds], ['running', 6]);
-  const d = await t.mcp('check_generation', { id: g.id });   // (waits for it)
+  const d = await t.mcp('check_generation', { id: g.id });
   assert.deepEqual([d.status, d.media, d.cost_usd], ['ok', 'video', .5]);
   const f = await t.mcp('check_generation', { id: (await t.mcp('generate_video', { prompt: 'FAIL ' + 'long '.repeat(60), model: veo.id })).id });
   assert.deepEqual([f.status, f.error], ['failed', 'Generated video rejected by content moderation.']);
   assert.deepEqual(await t.mcp('dismiss_generation', { id: f.id }), { dismissed: f.id });
   const list = await t.mcp('list_generations', { limit: 1 });
-  assert.deepEqual([list.count, list.failed, list.total_cost_usd, list.generations.map((x) => x.id), list.generations[0].prompt.length <= 121], [3, 1, .54, [f.id], true]);
+  const { count, failed, total_cost_usd: cost, generations } = list;
+  assert.deepEqual([count, failed, cost, generations.map((x) => x.id), generations[0].prompt.length <= 121], [3, 1, .54, [f.id], true]);
   assert.match(list.more, /newest 1 of 3/);
   await t.mcpRefused(/no generation nope/, 'check_generation', { id: 'nope' });
 });
 
-// (search has a file of its own: search.test.js)
-// (the timeline tools are used in timelines.test.js)
+// Used in search.test.js and timelines.test.js.
 const ELSEWHERE = ['search', 'create_timeline', 'get_timeline', 'edit_timeline', 'view_timeline', 'timeline_levels', 'render_timeline', 'check_render'];
 test('every tool was used here', () => assert.deepEqual(tools.map((x) => x.name).filter((n) => !t.called.has(n) && !ELSEWHERE.includes(n)), []));
 
-// ---------- over stdin and stdout ----------
-
 async function stdio(port, env, use) {
-  const p = spawn(BIN, ['mcp', '--port', port], { env, stdio: ['pipe', 'pipe', 'ignore'] }), lines = readline.createInterface({ input: p.stdout })[Symbol.asyncIterator]();
+  const p = spawn(BIN, ['mcp', '--port', port], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  const lines = readline.createInterface({ input: p.stdout })[Symbol.asyncIterator]();
   const say = (m) => p.stdin.write((typeof m === 'string' ? m : JSON.stringify(m)) + '\n');
   try { await use(say, async () => JSON.parse((await Promise.race([lines.next(), wait(8000).then(() => { throw Error('no answer'); })])).value)); }
-  finally { p.stdin.end(); if (!(await Promise.race([new Promise((r) => p.on('exit', () => r(true))), wait(3000)]))) { p.kill('SIGKILL'); assert.fail('it doesn’t end with its input'); } }
+  finally {
+    p.stdin.end();
+    const ended = await Promise.race([new Promise((r) => p.on('exit', () => r(true))), wait(3000)]);
+    if (!ended) { p.kill('SIGKILL'); assert.fail('it doesn’t end with its input'); }
+  }
 }
 const listBoards = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'list_boards' } };
 
@@ -172,8 +177,9 @@ test('stdio: uses the app that’s running', () => stdio(t.server.port, envFor({
 }));
 
 test('stdio: starts by itself if it isn’t', async () => {
-  const library = path.join(t.tmp, 'alone'), env = { ...envFor({ config: path.join(t.tmp, 'alone-config'), openrouter: t.openrouter.base }), MOODBOARD_LIBRARY: library };
-  await stdio(await freePort(), env, async (say, hear) => {
+  const library = path.join(t.tmp, 'alone'), config = path.join(t.tmp, 'alone-config');
+  const env = { ...envFor({ config, openrouter: t.openrouter.base }), MOODBOARD_LIBRARY: library };
+  await stdio(0, env, async (say, hear) => {
     say({ ...listBoards, params: { name: 'create_board', arguments: { name: 'Alone' } } }); await hear();
     say(listBoards); assert.deepEqual(JSON.parse((await hear()).result.content[0].text), [{ name: 'Alone', items: 0, open: true }]);
   });

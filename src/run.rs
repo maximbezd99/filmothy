@@ -1,26 +1,16 @@
-//! Starting the app: the state, the workers, the web server.
-
 use crate::app::{AppState, Settings, Shared};
 use crate::config::Config;
 use crate::{http, mcp};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-/// What the app is started with, from the command line and the environment.
 pub struct Env {
-    /// The folder holding every board.
     pub library: PathBuf,
-    /// How often a video being made is asked about.
-    pub poll: Duration,
-    /// An OpenRouter key, if there's none in a key file.
+    pub video_poll: Duration,
     pub openrouter_key: Option<String>,
-    /// Another address for OpenRouter's API.
     pub openrouter_base: Option<String>,
-    /// Say which files are served.
     pub log_files: bool,
 }
 
-/// Start the web server in the background, with the board called `board` (or
-/// the one open last) open, and return the app.
 pub async fn start_server(port: u16, board: Option<String>, open: bool, env: Env) -> Shared {
     let listener = bind(port).await;
     let port = listener.local_addr().unwrap().port();
@@ -31,8 +21,8 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool, env: Env
         .expect("http client");
     let ui = http::ui::Ui::default();
     let settings = Settings {
-        library: env.library, poll: env.poll, env_key: env.openrouter_key, openrouter_base: env.openrouter_base,
-        log_files: env.log_files, ui_version: ui.version(),
+        library: env.library, video_poll: env.video_poll, env_key: env.openrouter_key, openrouter_base: env.openrouter_base,
+        log_files: env.log_files, ui_version: ui.version.clone(),
     };
     let state = Arc::new(AppState::new(settings, Config::load(), http, port));
     state.open_first(board).await;
@@ -55,7 +45,7 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool, env: Env
 
 async fn bind(port: u16) -> tokio::net::TcpListener {
     for p in port..port.saturating_add(20) {
-        // Every network interface, so other devices (e.g. over Tailscale) can reach it.
+        // Every network interface, so other devices can reach it.
         if let Ok(l) = tokio::net::TcpListener::bind(("0.0.0.0", p)).await {
             return l;
         }
@@ -64,7 +54,6 @@ async fn bind(port: u16) -> tokio::net::TcpListener {
     std::process::exit(1)
 }
 
-/// Is a Moodboard app already serving on this port?
 pub async fn is_running(port: u16) -> bool {
     let client = reqwest::Client::builder().timeout(Duration::from_millis(800)).build().unwrap();
     match client.post(format!("http://127.0.0.1:{port}/api/sync")).send().await {

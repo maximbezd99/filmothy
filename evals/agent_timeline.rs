@@ -1,19 +1,10 @@
-//! Timelines as an assistant edits them, measured: everyday editing tasks done over
-//! MCP against a running app, each checked to make exactly the timeline asked for,
-//! and counted in calls (reads and edits) against a target. And a set of wrong
-//! edits, each of whose errors must say which edit it was, and what would work.
-//! `cargo test --test agent_timeline -- --nocapture` prints every task next to its
-//! target (and how many calls it took before handles, swap_clips, ripple, item,
-//! revert_to and since); the test fails on any task done wrong or over its target.
-//!
-//! The media are made here by ffmpeg: five numbered shots of 8 s, an interview of
-//! 6 s, music of 40 s, a click; and a title card (a text).
+//! Everyday timeline edits over MCP, each done right and in few calls, and wrong ones refused helpfully:
+//! `cargo test --test agent_timeline -- --nocapture` prints each next to its target.
 
 use moodboard::media::ffmpeg::Ffmpeg;
 use serde_json::{Value, json};
-use std::{fs, path::{Path, PathBuf}, process::{Child, Command}, time::Duration};
+use std::{fs, io::{BufRead, BufReader, Read}, path::{Path, PathBuf}, process::{Child, Command}, time::Duration};
 
-/// A folder of its own, gone afterwards.
 struct Dir(PathBuf);
 impl Drop for Dir {
     fn drop(&mut self) {
@@ -21,7 +12,6 @@ impl Drop for Dir {
     }
 }
 
-/// The app, running on a port of its own, stopped afterwards.
 struct App(Child, String);
 impl Drop for App {
     fn drop(&mut self) {
@@ -31,17 +21,18 @@ impl Drop for App {
 }
 
 fn start(dir: &Path) -> App {
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let child = Command::new(env!("CARGO_BIN_EXE_moodboard"))
-        .args(["--no-open", "--port", &port.to_string(), "--library", dir.join("library").to_str().unwrap()])
+    let mut child = Command::new(env!("CARGO_BIN_EXE_moodboard"))
+        .args(["--no-open", "--port", "0", "--library", dir.join("library").to_str().unwrap()])
         .env("XDG_CONFIG_HOME", dir.join("config")).env("OPENROUTER_API_KEY", "").env("OPENROUTER_BASE_URL", "http://127.0.0.1:9")
-        .env_remove("MOODBOARD_LIBRARY").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+        .env_remove("MOODBOARD_LIBRARY").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
         .spawn().unwrap();
-    App(child, format!("http://127.0.0.1:{port}"))
+    let mut said = BufReader::new(child.stderr.take().unwrap());
+    let base = said.by_ref().lines().map_while(Result::ok)
+        .find_map(|l| l.strip_prefix("Moodboard running at ").map(String::from)).expect("the app starts");
+    std::thread::spawn(move || std::io::copy(&mut said, &mut std::io::sink()));
+    App(child, base)
 }
 
-/// Talking to the app: its API (to set things up, or as the user in the page would), and MCP
-/// (as the assistant: every call counted).
 struct Agent {
     http: reqwest::Client,
     base: String,
@@ -62,7 +53,6 @@ impl Agent {
         v
     }
 
-    /// A tool called. -> its answer (the JSON it says), or its error.
     async fn tool(&mut self, name: &str, args: Value) -> Result<Value, String> {
         self.rpc += 1;
         if name == "get_timeline" { self.reads += 1 } else { self.edits += 1 }
@@ -73,7 +63,7 @@ impl Agent {
         if res["isError"] == json!(true) {
             return Err(text(0));
         }
-        // (get_timeline: the summary, then the rest as JSON)
+        // get_timeline answers with a summary, then the rest as JSON.
         match serde_json::from_str::<Value>(&text(0)) {
             Ok(v) => Ok(v),
             Err(_) => { let mut v: Value = serde_json::from_str(&text(1)).unwrap(); v["summary"] = json!(text(0)); Ok(v) }
@@ -86,18 +76,16 @@ impl Agent {
         n
     }
 
-    /// A timeline as the API gives it (not counted: it's the eval looking).
     async fn timeline(&self, id: &str) -> Value {
         self.api("GET", &format!("/api/timelines/{id}"), None, None).await
     }
 
-    /// A timeline made for a task (not counted). -> its id.
     async fn made(&self, ops: Value) -> String {
         self.api("POST", "/api/timelines", Some(json!({ "name": "task", "size": "640x360", "ops": ops })), None).await["id"].as_str().unwrap().to_string()
     }
 }
 
-/// A track's clips, as (item, start, end, volume): what the eval checks.
+/// (item, start, end, volume) of each clip.
 fn track(v: &Value, name: &str) -> Vec<(String, f64, f64, f64)> {
     let t = v["timeline"]["tracks"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("no track {name}: {v}"));
     t["clips"].as_array().unwrap().iter().map(|c| {
@@ -106,25 +94,30 @@ fn track(v: &Value, name: &str) -> Vec<(String, f64, f64, f64)> {
     }).collect()
 }
 
-/// Times and items of a track, briefly.
+/// (item, start, end) of each clip.
 fn spans(v: &Value, name: &str) -> Vec<(String, f64, f64)> {
     track(v, name).into_iter().map(|(i, s, e, _)| (i, s, e)).collect()
 }
 
 fn make_media(ff: &Ffmpeg, dir: &Path) {
-    let run = |args: &[&str]| { let o = ff.command().args(args).output().unwrap(); assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr)); };
+    let run = |args: &[&str]| {
+        let o = ff.command().args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    let film = |picture: &str, tone: &str, name: &str| {
+        let inputs = ["-f", "lavfi", "-i", picture, "-f", "lavfi", "-i", tone, "-shortest"];
+        let coded = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"];
+        run(&[&inputs[..], &coded, &[dir.join(name).to_str().unwrap()]].concat());
+    };
     for i in 1..=5 {
-        let p = dir.join(format!("shot{i}.mp4"));
-        let tone = format!("sine=f={}:d=8", 200 * i);
-        run(&["-f", "lavfi", "-i", "testsrc=s=160x90:r=30:d=8", "-f", "lavfi", "-i", &tone, "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", p.to_str().unwrap()]);
+        film("testsrc=s=160x90:r=30:d=8", &format!("sine=f={}:d=8", 200 * i), &format!("shot{i}.mp4"));
     }
-    let p = dir.join("interview.mp4");
-    run(&["-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=6", "-f", "lavfi", "-i", "sine=f=150:d=6", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", p.to_str().unwrap()]);
+    film("testsrc2=s=160x90:r=30:d=6", "sine=f=150:d=6", "interview.mp4");
     run(&["-f", "lavfi", "-i", "sine=f=330:d=40", dir.join("music.wav").to_str().unwrap()]);
     run(&["-f", "lavfi", "-i", "sine=f=1000:d=0.3", dir.join("click.wav").to_str().unwrap()]);
 }
 
-/// The items: shot1…shot5, interview, music, click, title.
+/// In order: shot1 to shot5, interview, music, click, title.
 async fn add_media(a: &Agent, dir: &Path) -> Vec<String> {
     let mut ids = vec![];
     for name in ["shot1.mp4", "shot2.mp4", "shot3.mp4", "shot4.mp4", "shot5.mp4", "interview.mp4", "music.wav", "click.wav"] {
@@ -140,16 +133,14 @@ async fn add_media(a: &Agent, dir: &Path) -> Vec<String> {
     ids
 }
 
-/// A task's result: what it was, calls taken (reads, edits), its target, before, and what went wrong.
+/// `calls`: (reads, edits).
 struct Row {
     task: &'static str,
     calls: (usize, usize),
     target: usize,
-    before: &'static str,
     wrong: Vec<String>,
 }
 
-/// What's wrong, if `got` isn't `want`.
 fn same<T: PartialEq + std::fmt::Debug>(what: &str, got: T, want: T) -> Vec<String> {
     if got == want { vec![] } else { vec![format!("{what}: got {got:?}, want {want:?}")] }
 }
@@ -177,14 +168,16 @@ fn agent_edits() {
         let ids = add_media(&a, &media).await;
         let rows = tasks::all(&mut a, &ids).await;
         let errors = errors::all(&mut a, &ids).await;
-        println!("\n{:<58} {:>13} {:>7} {:<44} result", "task", "calls (r+e)", "target", "before");
+        println!("\n{:<58} {:>13} {:>7} result", "task", "calls (r+e)", "target");
         for r in &rows {
             let n = r.calls.0 + r.calls.1;
             let ok = r.wrong.is_empty() && n <= r.target;
-            println!("{:<58} {:>13} {:>7} {:<44} {}", r.task, format!("{n} ({}+{})", r.calls.0, r.calls.1), format!("<= {}", r.target), r.before, if ok { "pass" } else { "FAIL" });
+            let (calls, target) = (format!("{n} ({}+{})", r.calls.0, r.calls.1), format!("<= {}", r.target));
+            println!("{:<58} {calls:>13} {target:>7} {}", r.task, if ok { "pass" } else { "FAIL" });
             for w in &r.wrong { println!("    {w}"); }
         }
-        println!("\nwrong edits whose error says which edit and what would work: {} of {}", errors.len() - errors.iter().filter(|e| e.is_some()).count(), errors.len());
+        let clear = errors.iter().filter(|e| e.is_none()).count();
+        println!("\nwrong edits whose error says which edit and what would work: {clear} of {}", errors.len());
         for e in errors.iter().flatten() { println!("    {e}"); }
         let failed: Vec<&str> = rows.iter().filter(|r| !r.wrong.is_empty() || r.calls.0 + r.calls.1 > r.target).map(|r| r.task).collect();
         assert!(failed.is_empty() && errors.iter().all(Option::is_none), "missed: {failed:?}; errors not actionable: {}", errors.iter().flatten().count());

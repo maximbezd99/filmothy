@@ -1,51 +1,413 @@
 // Everything drawn with WebGPU, on a large board (see seed.js): node webgpu.js <mouse|look|touch|zones|http>
-const { chromium } = require('./browser'); const B = process.env.BASE, part = process.argv[2];
-const ok = (n, v, x = '') => console.log(v ? 'ok  ' : 'FAIL', n, JSON.stringify(x)); const api = async (m, u, b) => (await fetch(B + u, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) })).json();
-(async () => { const b = await chromium.launch(); const errs = []; const PG = (await api('GET', '/api/board')).pages?.[0].id; const open = async (o) => { const p = await (await b.newContext({ viewport: { width: 1200, height: 750 }, deviceScaleFactor: 2, ...o })).newPage(); p.setDefaultTimeout(8000); p.on('pageerror', (e) => errs.push(e.message)); await p.goto(B); await p.evaluate(() => moodboard.scriptsReady); await p.waitForFunction(() => moodboard.scene.stats().cards > 5); return p; };
- const still = (p) => p.waitForFunction(() => { const s = moodboard.scene.stats(); return !s.making && !s.todo && !moodboard.movingTimer; }, null, { timeout: 45000 });
- const on = (p, id, dy = 20) => p.evaluate(([i, dy]) => { const b = moodboard.boxes.get(i); return [(b.x0 + b.x1) / 2 * moodboard.view.s + moodboard.view.x + moodboard.vpRect.left, (b.y0 + dy) * moodboard.view.s + moodboard.view.y + moodboard.vpRect.top]; }, [id, dy]);
- const see = (p, id, s = .8) => p.evaluate(([i, s]) => { const b = moodboard.boxes.get(i); Object.assign(moodboard.view, { s, x: 600 - (b.x0 + b.x1) / 2 * s, y: 330 - b.y0 * s }); moodboard.applyView(); }, [id, s]);
- const n = (p) => p.evaluate(() => moodboard.nodes.size);
- // How much two pictures differ: per pixel and color, of 255.
- const differ = (p, a, b) => p.evaluate(async (two) => { const [x, y] = await Promise.all(two.map(async (s) => { const i = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob()), c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); return c.getImageData(0, 0, i.width, i.height).data; })); let d = 0; for (let k = 0; k < x.length; k++) d += Math.abs(x[k] - y[k]); return +(d / (x.length * .75)).toFixed(2); }, [a.toString('base64'), b.toString('base64')]);
- if (part === 'mouse') { const p = await open(); await p.evaluate((i) => moodboard.showPage(i), PG); await p.mouse.move(5, 400); 
-  const T = await api('POST', '/api/texts', { text: 'hello there', x: 90000, y: 90000, w: 300, page: PG }); await p.waitForFunction((i) => moodboard.items.has(i), T.id); await see(p, T.id); await still(p); ok('nothing at rest has an element', await n(p) === 0, await p.evaluate(() => [moodboard.scene.stats(), moodboard.drawnArea]));
-  ok('drawn as a card', await p.evaluate((i) => moodboard.scene.drawn.has(i), T.id));
-  let q = await on(p, T.id); await p.mouse.move(...q); ok('pointed at: an element over its card', await p.evaluate((i) => moodboard.nodes.has(i) && moodboard.nodes.size === 1 && moodboard.nodes.get(i).classList.contains('card') && moodboard.scene.drawn.has(i), T.id)); await p.mouse.move(20, 400); ok('and gone again', await n(p) === 0);
-  await p.mouse.move(...q); await p.mouse.down(); await p.mouse.move(q[0] + 40, q[1] + 24, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(300); const m = (await api('GET', '/api/board')).items.find((i) => i.id === T.id); ok('dragged and saved', m.x === 90050 && m.y === 90030, [m.x, m.y]);
-  await p.mouse.move(20, 400); ok('selected keeps it', await n(p) === 1); q = await on(p, T.id); await p.waitForTimeout(400); await p.mouse.dblclick(...q); ok('editing: the element itself', await p.evaluate((i) => moodboard.nodes.get(i)._real && !moodboard.scene.drawn.has(i) && moodboard.editing, T.id) !== null && await p.evaluate((i) => moodboard.nodes.get(i)._real && !moodboard.scene.drawn.has(i), T.id)); await p.keyboard.type('changed words'); 
-  const gap = await p.evaluate(async (i) => { moodboard.editing.blur(); let gaps = 0, both = 0, swapped = -1; for (let k = 0; k < 40; k++) { await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); const d = moodboard.nodes.get(i)?._real, c = moodboard.scene.drawn.has(i); if (!d && !c) gaps++; if (d && c) both++; if (c && swapped < 0) swapped = k; } return { gaps, both, swapped }; }, T.id); ok('after editing: never missing, never double', !gap.gaps && !gap.both && gap.swapped >= 0, gap); 
-  const h = await on(p, T.id); const hb = await (await p.$('.item.selected .handle')).boundingBox(); await p.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2); await p.mouse.down(); await p.mouse.move(hb.x - 80, hb.y, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(400); const r = (await api('GET', '/api/board')).items.find((i) => i.id === T.id); ok('resized by its handle', r.w < 260 && r.text === 'changed words', [r.w, r.text]);
-  await p.keyboard.press('Escape'); await p.mouse.move(20, 400); await p.waitForTimeout(400); ok('let go: no elements', await n(p) === 0);
-  await p.evaluate((i) => { window.__at = 0; const t0 = performance.now(); window.__go = (w) => { const f = () => { if (moodboard.items.get(i)?.text === w && moodboard.scene.fresh(moodboard.items.get(i))) __at = performance.now(); else setTimeout(f, 4); }; f(); }; }, T.id); await p.evaluate(() => __go('by an agent')); const t0 = Date.now(); await api('PATCH', '/api/items/' + T.id, { text: 'by an agent' }); await p.waitForFunction(() => __at > 0); ok('an agent’s change shows', Date.now() - t0 < 400, Date.now() - t0 + ' ms'); ok('without elements', await n(p) === 0);
-  const top = await api('POST', '/api/texts', { text: 'on top of it', x: r.x + 10, y: r.y + 5, w: 200, page: PG }); await p.waitForFunction((i) => moodboard.scene.drawn.has(i), top.id); await p.mouse.move(...await on(p, top.id)); ok('the upper one is pointed at', await p.evaluate(() => moodboard.hovered) === top.id); await p.mouse.move(20, 400);
-  await api('DELETE', '/api/items/' + top.id); await p.waitForFunction((i) => !moodboard.items.has(i), top.id); await p.waitForTimeout(100); ok('removed at once', !(await p.evaluate((i) => moodboard.scene.drawn.has(i), top.id)));
-  // redraw once per frame
-  await see(p, await p.evaluate(() => [...moodboard.items.keys()][300]), .33); await still(p); const f = await p.evaluate(async () => { let draws = 0, frames = 0, muts = 0; const g = GPUQueue.prototype, s = g.submit; g.submit = function (...a) { draws++; return s.apply(this, a); }; const o = new MutationObserver((l) => { muts += l.length; }); o.observe(moodboard.world, { childList: true, subtree: true }); for (let i = 0; i < 40; i++) { for (let k = 0; k < 4; k++) moodboard.viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: 12, clientX: 600, clientY: 400, bubbles: true, cancelable: true })); await new Promise(requestAnimationFrame); frames++; } g.submit = s; return { draws, frames, muts, y: moodboard.view.y }; }); ok('four events a frame, one redraw', f.draws <= f.frames * 1.2 && f.muts === 0, f);
-  // pointer resting on a video
-  const V = await p.evaluate(() => [...moodboard.items.values()].find((i) => i.kind === 'video' && i.poster && i.w > 300).id); await see(p, V, .6); await p.waitForTimeout(300); await p.mouse.move(...await on(p, V, 90)); await p.waitForTimeout(250); ok('a video that’s pointed at has its player', await p.evaluate((i) => !!moodboard.nodes.get(i)?.querySelector('video') && moodboard.nodes.get(i)._real, V)); await p.mouse.wheel(0, 10); await p.waitForTimeout(400); ok('also after scrolling under the pointer', await p.evaluate((i) => !!moodboard.nodes.get(i)?.querySelector('video'), V));
-  await p.mouse.click(...await p.evaluate((i) => { const r = moodboard.nodes.get(i).querySelector('.vid-play').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, V)); await p.waitForTimeout(500); ok('plays', await p.evaluate((i) => !!moodboard.nodes.get(i)?.querySelector('.vid.started'), V)); await p.mouse.move(20, 400); await p.waitForTimeout(200); ok('a started one stays', await p.evaluate((i) => !!moodboard.nodes.get(i), V));
-  // the graphics card goes away
-  await p.evaluate(() => moodboard.scene.lose()); await p.waitForTimeout(1500); await p.waitForFunction(() => !moodboard.scene.stats().lost && moodboard.scene.drawn.size > 0, null, { timeout: 8000 }).then(() => ok('the graphics card lost: drawn again', true), () => ok('the graphics card lost: drawn again', false));
-  ok('no errors', !errs.length, errs); }
- if (part === 'look') { const p = await open(); await p.evaluate((i) => moodboard.showPage(i), PG); for (const s of [.25, .6, 1]) { await p.evaluate((s) => { Object.assign(moodboard.view, { s, x: 100.3, y: s === 1 ? -1500.5 : 60.7 }); moodboard.applyView(); }, s); await p.waitForTimeout(400); await still(p); await p.waitForTimeout(200); const one = await p.screenshot({ path: `${process.env.OUT}/${s}-cards.png` }); await p.evaluate(() => { moodboard.scene.__n = moodboard.scene.needs; moodboard.scene.needs = () => true; moodboard.draw(true); }); await p.waitForTimeout(2500); const c = await p.evaluate(() => [moodboard.nodes.size, [...moodboard.scene.drawn].length]); const two = await p.screenshot({ path: `${process.env.OUT}/${s}-elements.png` }); ok('all shown as elements, at ' + s, c[0] > 0 && !c[1], c); if (one.length && two.length) { const d = await differ(p, one, two); ok('cards look like the elements, at ' + s, d < 4, d); } else console.log('note no pictures to compare, at', s); const bad = await p.evaluate(() => [...moodboard.nodes].map(([i, e]) => [e.offsetHeight, moodboard.scene.heightOfCard(moodboard.items.get(i)), moodboard.words(moodboard.items.get(i)).slice(0, 40)]).filter((x) => Math.abs(x[0] - x[1]) > 2)); ok('heights as the page has them', !bad.length, bad.slice(0, 3)); await p.evaluate(() => { moodboard.scene.needs = moodboard.scene.__n; moodboard.draw(true); }); } ok('no errors', !errs.length, errs); }
- if (part === 'touch') { const p = await open({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 }, deviceScaleFactor: 3 }); const V = await p.evaluate(() => { const i = [...moodboard.all.values()].find((i) => i.kind === 'video' && i.poster && i.w > 300); moodboard.showPage(i.page || moodboard.board.pages[0].id); return i.id; }); await p.waitForTimeout(1500); await see(p, V, .5); await p.evaluate(() => { moodboard.view.x -= 405; moodboard.applyView(); }); await p.waitForTimeout(300); await still(p); ok('no elements', await n(p) === 0);
-  const c = await p.evaluate((i) => { const it = moodboard.items.get(i); return [(it.x + it.w / 2) * moodboard.view.s + moodboard.view.x, (it.y + moodboard.pictureHeight(it) / 2) * moodboard.view.s + moodboard.view.y]; }, V); await p.touchscreen.tap(...c); await p.waitForTimeout(700); ok('a tap on ▶ plays', await p.evaluate((i) => !!moodboard.nodes.get(i)?.querySelector('.vid.started'), V), c);
-  for (const lock of [true, false]) { await p.evaluate((l) => { moodboard.select(null); moodboard.setLocked(l); }, lock); const I = await p.evaluate(() => [...moodboard.items.values()].find((i) => i.kind === 'image' && i.id !== moodboard.selectedId && i.w > 200)?.id || [...moodboard.items.values()].find((i) => i.kind === 'text').id); await see(p, I, .5); await p.evaluate(() => { moodboard.view.x -= 405; moodboard.applyView(); }); await p.waitForTimeout(400); await p.touchscreen.tap(...(await on(p, I, 30))); await p.waitForTimeout(300); ok('a tap selects, locked ' + lock, await p.evaluate(() => moodboard.selectedId) === I); }
-  ok('no errors', !errs.length, errs); }
- if (part === 'zones') {
-  const big = (p) => p.evaluate(() => { let most = 0, what = ''; for (const e of moodboard.viewport.querySelectorAll('*')) { const r = e.getBoundingClientRect(), a = r.width * r.height / (moodboard.vpRect.width * moodboard.vpRect.height); if (a > most) { most = a; what = e.id || e.className; } } return [+most.toFixed(1), what]; });
-  const lab = (p) => p.evaluate(() => { const z = moodboard.pageZones().find((z) => { const x = z.x * moodboard.view.s + moodboard.view.x + 20, y = z.y * moodboard.view.s + moodboard.view.y - 18; return x > 60 && x < moodboard.vpRect.width - 60 && y > 90 && y < moodboard.vpRect.height - 120 && !moodboard.itemAt(moodboard.toWorld(x + moodboard.vpRect.left, y + moodboard.vpRect.top)); }); return z && { id: z.id, x: z.x * moodboard.view.s + moodboard.view.x + 20 + moodboard.vpRect.left, y: z.y * moodboard.view.s + moodboard.view.y - 18 + moodboard.vpRect.top, zx: z.x }; });
-  for (const touch of [false, true]) { const p = await open(touch ? { hasTouch: true, isMobile: true, viewport: { width: 440, height: 736 }, deviceScaleFactor: 3 } : {}); const T = touch ? 'touch: ' : 'mouse: '; await p.evaluate((i) => moodboard.showPage(i), PG); await p.waitForTimeout(1500); await p.evaluate(() => { moodboard.setLocked(false); Object.assign(moodboard.view, { s: .33, x: 100, y: 150 }); moodboard.applyView(); }); await still(p);
-   ok(T + 'no zone in the page at rest', await p.evaluate(() => document.querySelectorAll('.zone.on').length) === 0); const bb = []; for (const s of [.25, .5, 1, 3]) { await p.evaluate((s) => { Object.assign(moodboard.view, { s, x: 100, y: -300 }); moodboard.applyView(); }, s); bb.push(await big(p)); } ok(T + 'nothing larger than the screen, at any zoom', bb.every((b) => b[0] <= 1.3), bb);
-   await p.evaluate(() => { Object.assign(moodboard.view, { s: .33, x: 100, y: 150 }); moodboard.applyView(); }); await p.waitForTimeout(400); let L = await lab(p);
-   if (!touch) { await p.mouse.move(L.x, L.y); ok(T + 'pointed at: its name is there', await p.evaluate(() => document.querySelector('.zone.on')?.dataset.zone) === L.id); const E = await p.evaluate(() => { for (let x = 30; x < 900; x += 7) for (const y of [300, 400, 500]) if (!moodboard.zoneAt(x, y) && !moodboard.itemAt(moodboard.toWorld(x, y))) return [x, y, moodboard.zoneAt(20, 400)]; }); await p.mouse.move(E[0], E[1]); ok(T + 'and gone again', await p.evaluate(() => document.querySelectorAll('.zone.on').length) === 0, E); await p.mouse.click(L.x, L.y); } else await p.touchscreen.tap(L.x, L.y);
-   await p.waitForTimeout(400); ok(T + 'its name opens its menu', await p.evaluate((i) => moodboard.selectedZone === i && !!moodboard.lbMenu, L.id), await p.evaluate(() => [moodboard.selectedZone, !!moodboard.lbMenu])); const bz = []; for (const s of [.25, 1, 3]) { await p.evaluate((s) => { Object.assign(moodboard.view, { s }); moodboard.applyView(); }, s); bz.push(await big(p)); } ok(T + 'also selected never much larger', bz.every((b) => b[0] <= 8), bz);
-   await p.evaluate(() => { moodboard.lbClose(); moodboard.selectZone(null); Object.assign(moodboard.view, { s: .33, x: 100, y: 150 }); moodboard.applyView(); }); await p.waitForTimeout(400); L = await lab(p); const cdp = await p.context().newCDPSession(p);
-   if (!touch) { await p.mouse.move(L.x, L.y); await p.mouse.down(); await p.mouse.move(L.x + 33, L.y, { steps: 5 }); await p.mouse.up(); } else { const t = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts }); await t('touchStart', [{ x: L.x, y: L.y }]); for (let i = 1; i <= 5; i++) { await t('touchMove', [{ x: L.x + i * 6.6, y: L.y }]); await p.waitForTimeout(30); } await t('touchEnd', []); }
-   await p.waitForTimeout(600); const z = (await api('GET', '/api/board')).zones.find((z) => z.id === L.id); ok(T + 'dragged by its name', Math.abs(z.x - L.zx - 100) <= 2, z.x - L.zx); await api('PATCH', '/api/zones/' + L.id, { x: L.zx }); await p.waitForTimeout(400);
-   // pinch on a phone-sized screen
-   if (touch) { const t = (type, d) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: d ? [{ x: 220 - d, y: 400, id: 0 }, { x: 220 + d, y: 400, id: 1 }] : [] }); await p.evaluate(() => { moodboard.selectZone(null); Object.assign(moodboard.view, { s: .51, x: -108, y: -4005 }); moodboard.applyView(); }); await p.waitForTimeout(500); let most = 0; await t('touchStart', 180); for (let d = 180; d > 60; d -= 8) { await t('touchMove', d); most = Math.max(most, (await big(p))[0]); } await t('touchEnd'); await p.waitForTimeout(700); ok(T + 'the pinch that crashed: nothing large', most <= 1.3 && (await p.evaluate(() => moodboard.view.s)) < .4, most); } await p.context().close(); }
-  ok('no errors', !errs.length, errs); }
- if (part === 'http') { const p = await (await b.newContext()).newPage(); await p.goto(process.env.LAN); await p.waitForTimeout(1200); ok('says what to do', /tailscale serve --bg/.test(await p.textContent('body')), (await p.textContent('body')).slice(0, 400)); await p.screenshot({ path: process.env.OUT + '/http.png' }); }
- process.exit(0); })().catch((e) => { console.log('CRASH', e.message.slice(0, 500)); process.exit(1); });
+const {
+  api, centerOf, drag, errors, newPage, ok, openBoard, run, setView, shot, touchWith, waitTillStill,
+} = require('./browser');
+
+const DESKTOP = { viewport: { width: 1200, height: 750 }, deviceScaleFactor: 2 };
+const phoneOf = (width, height) => ({ viewport: { width, height }, deviceScaleFactor: 3, hasTouch: true, isMobile: true });
+
+async function open(options) {
+  const page = await newPage(options);
+  await openBoard(page);
+  await page.waitForFunction(() => moodboard.scene.stats().cards > 5);
+  return page;
+}
+
+const showFirstPage = (page) => page.evaluate(() => moodboard.showPage(moodboard.board.pages[0].id));
+const pointAway = (page) => page.mouse.move(20, 400);
+const countElements = (page) => page.evaluate(() => moodboard.nodes.size);
+const isDrawnAsCard = (page, id) => page.evaluate((id) => moodboard.scene.drawn.has(id), id);
+const savedItem = async (id) => (await api('GET', '/api/board')).items.find((item) => item.id === id);
+
+// Where an item is on the screen: the middle of its width, `down` board px from its top.
+const placeOf = (page, id, down = 20) => page.evaluate(([id, down]) => {
+  const { boxes, view, vpRect } = moodboard, box = boxes.get(id);
+  return [(box.x0 + box.x1) / 2 * view.s + view.x + vpRect.left, (box.y0 + down) * view.s + view.y + vpRect.top];
+}, [id, down]);
+
+// Puts an item's top at (x, 330) on the screen.
+const bringTo = (page, id, s, x = 600) => page.evaluate(([id, s, x]) => {
+  const box = moodboard.boxes.get(id);
+  Object.assign(moodboard.view, { s, x: x - (box.x0 + box.x1) / 2 * s, y: 330 - box.y0 * s });
+  moodboard.applyView();
+}, [id, s, x]);
+
+// How much two pictures differ, of 255, per pixel and color.
+const difference = (page, one, two) => page.evaluate(async (pictures) => {
+  const [a, b] = await Promise.all(pictures.map(async (base64) => {
+    const picture = await createImageBitmap(await (await fetch('data:image/png;base64,' + base64)).blob());
+    const context = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+    context.drawImage(picture, 0, 0);
+    return context.getImageData(0, 0, picture.width, picture.height).data;
+  }));
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return +(sum / (a.length * .75)).toFixed(2);
+}, [one.toString('base64'), two.toString('base64')]);
+
+async function checkEditing(page, id) {
+  ok('nothing at rest has an element', await countElements(page) === 0,
+    await page.evaluate(() => [moodboard.scene.stats(), moodboard.drawnArea]));
+  ok('drawn as a card', await isDrawnAsCard(page, id));
+  let place = await placeOf(page, id);
+  await page.mouse.move(...place);
+  ok('pointed at: an element over its card', await page.evaluate((id) => {
+    const { nodes, scene } = moodboard;
+    return nodes.has(id) && nodes.size === 1 && nodes.get(id).classList.contains('card') && scene.drawn.has(id);
+  }, id));
+  await pointAway(page);
+  ok('and gone again', await countElements(page) === 0);
+  await drag(page, place, [place[0] + 40, place[1] + 24], 4);
+  await page.waitForTimeout(300);
+  const moved = await savedItem(id);
+  ok('dragged and saved', moved.x === 90050 && moved.y === 90030, [moved.x, moved.y]);
+  await pointAway(page);
+  ok('selected keeps it', await countElements(page) === 1);
+
+  place = await placeOf(page, id);
+  await page.waitForTimeout(400);
+  await page.mouse.dblclick(...place);
+  ok('editing: the element itself', await page.evaluate((id) => {
+    const { editing, nodes, scene } = moodboard;
+    return !!editing && !nodes.get(id).classList.contains('card') && !scene.drawn.has(id);
+  }, id));
+  await page.keyboard.type('changed words');
+  const swap = await page.evaluate(async (id) => {
+    moodboard.editing.blur();
+    let missing = 0, double = 0, swappedAfter = -1;
+    for (let frame = 0; frame < 40; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+      const node = moodboard.nodes.get(id), asElement = node && !node.classList.contains('card'), asCard = moodboard.scene.drawn.has(id);
+      if (!asElement && !asCard) missing++;
+      if (asElement && asCard) double++;
+      if (asCard && swappedAfter < 0) swappedAfter = frame;
+    }
+    return { missing, double, swappedAfter };
+  }, id);
+  ok('after editing: never missing, never double', !swap.missing && !swap.double && swap.swappedAfter >= 0, swap);
+
+  const handle = await (await page.$('.item.selected .handle')).boundingBox();
+  await drag(page, [handle.x + handle.width / 2, handle.y + handle.height / 2], [handle.x - 80, handle.y], 5);
+  await page.waitForTimeout(400);
+  const resized = await savedItem(id);
+  ok('resized by its handle', resized.w < 260 && resized.text === 'changed words', [resized.w, resized.text]);
+  await page.keyboard.press('Escape');
+  await pointAway(page);
+  await page.waitForTimeout(400);
+  ok('let go: no elements', await countElements(page) === 0);
+}
+
+async function checkAgentsChanges(page, id) {
+  await page.evaluate((id) => {
+    window.shown = false;
+    const look = () => {
+      const item = moodboard.items.get(id);
+      if (item?.text === 'by an agent' && moodboard.scene.fresh(item)) shown = true;
+      else setTimeout(look, 4);
+    };
+    look();
+  }, id);
+  const changedAt = Date.now();
+  await api('PATCH', '/api/items/' + id, { text: 'by an agent' });
+  await page.waitForFunction(() => shown);
+  const took = Date.now() - changedAt;
+  ok('an agent’s change shows', took < 400, took + ' ms');
+  ok('without elements', await countElements(page) === 0);
+
+  const { x, y } = await savedItem(id);
+  const upper = await api('POST', '/api/texts', { text: 'on top of it', x: x + 10, y: y + 5, w: 200 });
+  await page.waitForFunction((id) => moodboard.scene.drawn.has(id), upper.id);
+  await page.mouse.move(...await placeOf(page, upper.id));
+  ok('the upper one is pointed at', await page.evaluate(() => moodboard.hovered) === upper.id);
+  await pointAway(page);
+  await api('DELETE', '/api/items/' + upper.id);
+  await page.waitForFunction((id) => !moodboard.items.has(id), upper.id);
+  await page.waitForTimeout(100);
+  ok('removed at once', !(await isDrawnAsCard(page, upper.id)));
+}
+
+async function checkRedraws(page) {
+  await bringTo(page, await page.evaluate(() => [...moodboard.items.keys()][300]), .33);
+  await waitTillStill(page);
+  const scrolled = await page.evaluate(async () => {
+    let draws = 0, frames = 0, changes = 0;
+    const queue = GPUQueue.prototype, submit = queue.submit;
+    queue.submit = function (...args) {
+      draws++;
+      return submit.apply(this, args);
+    };
+    const observer = new MutationObserver((list) => { changes += list.length; });
+    observer.observe(moodboard.world, { childList: true, subtree: true });
+    const wheel = { deltaY: 12, clientX: 600, clientY: 400, bubbles: true, cancelable: true };
+    for (let i = 0; i < 40; i++) {
+      for (let k = 0; k < 4; k++) moodboard.viewport.dispatchEvent(new WheelEvent('wheel', wheel));
+      await new Promise(requestAnimationFrame);
+      frames++;
+    }
+    queue.submit = submit;
+    return { draws, frames, changes, y: moodboard.view.y };
+  });
+  ok('four events a frame, one redraw', scrolled.draws <= scrolled.frames * 1.2 && scrolled.changes === 0, scrolled);
+}
+
+async function checkVideo(page) {
+  const id = await page.evaluate(() =>
+    [...moodboard.items.values()].find((item) => item.kind === 'video' && item.poster && item.w > 300).id);
+  const hasElement = (selector) => page.evaluate(([id, selector]) => !!moodboard.nodes.get(id)?.querySelector(selector), [id, selector]);
+  await bringTo(page, id, .6);
+  await page.waitForTimeout(300);
+  await page.mouse.move(...await placeOf(page, id, 90));
+  await page.waitForTimeout(250);
+  const isItself = () => page.evaluate((id) => !moodboard.nodes.get(id).classList.contains('card'), id);
+  ok('a video that’s pointed at has its player', await hasElement('video') && await isItself());
+  await page.mouse.wheel(0, 10);
+  await page.waitForTimeout(400);
+  ok('also after scrolling under the pointer', await hasElement('video'));
+  await page.mouse.click(...await centerOf(page, `.item[data-id="${id}"] .vid-play`));
+  await page.waitForTimeout(500);
+  ok('plays', await hasElement('.vid.started'));
+  await pointAway(page);
+  await page.waitForTimeout(200);
+  ok('a started one stays', await page.evaluate((id) => moodboard.nodes.has(id), id));
+}
+
+async function mouse() {
+  const page = await open(DESKTOP);
+  await showFirstPage(page);
+  await page.mouse.move(5, 400);
+  const { id } = await api('POST', '/api/texts', { text: 'hello there', x: 90000, y: 90000, w: 300 });
+  await page.waitForFunction((id) => moodboard.items.has(id), id);
+  await bringTo(page, id, .8);
+  await waitTillStill(page);
+
+  await checkEditing(page, id);
+  await checkAgentsChanges(page, id);
+  await checkRedraws(page);
+  await checkVideo(page);
+
+  await page.evaluate(() => moodboard.scene.lose());
+  await page.waitForTimeout(1500);
+  const drawnAgain = await page.waitForFunction(() => !moodboard.scene.stats().lost && moodboard.scene.drawn.size > 0, null, { timeout: 8000 })
+    .then(() => true, () => false);
+  ok('the graphics card lost: drawn again', drawnAgain);
+}
+
+async function look() {
+  const page = await open(DESKTOP);
+  await showFirstPage(page);
+  for (const s of [.25, .6, 1]) {
+    await setView(page, { s, x: 100.3, y: s === 1 ? -1500.5 : 60.7 });
+    await page.waitForTimeout(400);
+    await waitTillStill(page);
+    await page.waitForTimeout(200);
+    const cards = await shot(page, s + '-cards');
+    await page.evaluate(() => {
+      window.needs = moodboard.scene.needs;
+      moodboard.scene.needs = () => true;
+      moodboard.draw(true);
+    });
+    await page.waitForTimeout(2500);
+    const shown = await page.evaluate(() => ({ elements: moodboard.nodes.size, cards: [...moodboard.scene.drawn].length }));
+    const elements = await shot(page, s + '-elements');
+    ok('all shown as elements, at ' + s, shown.elements > 0 && !shown.cards, shown);
+    if (cards.length && elements.length) {
+      const differs = await difference(page, cards, elements);
+      ok('cards look like the elements, at ' + s, differs < 4, differs);
+    } else console.log('note no pictures to compare, at', s);
+    const wrong = await page.evaluate(() => [...moodboard.nodes].map(([id, node]) => {
+      const item = moodboard.items.get(id);
+      return { element: node.offsetHeight, card: moodboard.scene.heightOfCard(item), words: moodboard.words(item).slice(0, 40) };
+    }).filter(({ element, card }) => Math.abs(element - card) > 2));
+    ok('heights as the page has them', !wrong.length, wrong.slice(0, 3));
+    await page.evaluate(() => {
+      moodboard.scene.needs = needs;
+      moodboard.draw(true);
+    });
+  }
+}
+
+async function touch() {
+  const page = await open(phoneOf(390, 800)), middle = 195;
+  const video = await page.evaluate(() => {
+    const item = [...moodboard.all.values()].find((item) => item.kind === 'video' && item.poster && item.w > 300);
+    moodboard.showPage(item.page || moodboard.board.pages[0].id);
+    return item.id;
+  });
+  await page.waitForTimeout(1500);
+  await bringTo(page, video, .5, middle);
+  await page.waitForTimeout(300);
+  await waitTillStill(page);
+  ok('no elements', await countElements(page) === 0);
+  const center = await page.evaluate((id) => {
+    const { items, pictureHeight, view } = moodboard, item = items.get(id);
+    return [(item.x + item.w / 2) * view.s + view.x, (item.y + pictureHeight(item) / 2) * view.s + view.y];
+  }, video);
+  await page.touchscreen.tap(...center);
+  await page.waitForTimeout(700);
+  ok('a tap on ▶ plays', await page.evaluate((id) => !!moodboard.nodes.get(id)?.querySelector('.vid.started'), video), center);
+
+  for (const locked of [true, false]) {
+    await page.evaluate((locked) => {
+      moodboard.select(null);
+      moodboard.setLocked(locked);
+    }, locked);
+    const id = await page.evaluate(() => {
+      const items = [...moodboard.items.values()];
+      const image = items.find((item) => item.kind === 'image' && item.id !== moodboard.selectedId && item.w > 200);
+      return (image || items.find((item) => item.kind === 'text')).id;
+    });
+    await bringTo(page, id, .5, middle);
+    await page.waitForTimeout(400);
+    await page.touchscreen.tap(...await placeOf(page, id, 30));
+    await page.waitForTimeout(300);
+    ok('a tap selects, locked ' + locked, await page.evaluate(() => moodboard.selectedId) === id);
+  }
+}
+
+// The largest element over the board, in screens.
+const largestElement = (page) => page.evaluate(() => {
+  const { viewport, vpRect } = moodboard;
+  let largest = { screens: 0 };
+  for (const element of viewport.querySelectorAll('*')) {
+    const box = element.getBoundingClientRect(), screens = +(box.width * box.height / (vpRect.width * vpRect.height)).toFixed(1);
+    if (screens > largest.screens) largest = { screens, name: element.id || element.className };
+  }
+  return largest;
+});
+
+async function largestAt(page, zooms, view) {
+  const found = [];
+  for (const s of zooms) {
+    await setView(page, { ...view, s });
+    found.push(await largestElement(page));
+  }
+  return found;
+}
+
+// A zone whose name is on the screen with no item over it, and where to press that.
+const findZoneName = (page) => page.evaluate(() => {
+  const { view, vpRect, itemAt, toWorld } = moodboard;
+  for (const zone of moodboard.pageZones()) {
+    const x = zone.x * view.s + view.x + 20, y = zone.y * view.s + view.y - 18, place = [x + vpRect.left, y + vpRect.top];
+    const isInside = x > 60 && x < vpRect.width - 60 && y > 90 && y < vpRect.height - 120;
+    if (isInside && !itemAt(toWorld(...place))) return { id: zone.id, place, zoneX: zone.x };
+  }
+});
+
+const findEmptyPlace = (page) => page.evaluate(() => {
+  for (let x = 30; x < 900; x += 7) {
+    for (const y of [300, 400, 500]) if (!moodboard.zoneAt(x, y) && !moodboard.itemAt(moodboard.toWorld(x, y))) return [x, y];
+  }
+});
+
+async function dragWithFinger(page, touch, [x, y], dx) {
+  await touch('touchStart', [[x, y]]);
+  for (let i = 1; i <= 5; i++) {
+    await touch('touchMove', [[x + i * dx / 5, y]]);
+    await page.waitForTimeout(30);
+  }
+  await touch('touchEnd', []);
+}
+
+async function checkPinch(page, touch, name) {
+  await page.evaluate(() => moodboard.selectZone(null));
+  await setView(page, { s: .51, x: -108, y: -4005 });
+  await page.waitForTimeout(500);
+  const fingers = (apart) => [[220 - apart, 400], [220 + apart, 400]];
+  let most = 0;
+  await touch('touchStart', fingers(180));
+  for (let apart = 180; apart > 60; apart -= 8) {
+    await touch('touchMove', fingers(apart));
+    most = Math.max(most, (await largestElement(page)).screens);
+  }
+  await touch('touchEnd', []);
+  await page.waitForTimeout(700);
+  ok(name + 'the pinch that crashed: nothing large', most <= 1.3 && await page.evaluate(() => moodboard.view.s) < .4, most);
+}
+
+async function checkZones(withTouch) {
+  const page = await open(withTouch ? phoneOf(440, 736) : DESKTOP), name = withTouch ? 'touch: ' : 'mouse: ';
+  const touch = touchWith(await page.context().newCDPSession(page));
+  const overview = { s: .33, x: 100, y: 150 };
+  const countShown = () => page.evaluate(() => document.querySelectorAll('.zone.on').length);
+  await showFirstPage(page);
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => moodboard.setLocked(false));
+  await setView(page, overview);
+  await waitTillStill(page);
+  ok(name + 'no zone in the page at rest', await countShown() === 0);
+  const atRest = await largestAt(page, [.25, .5, 1, 3], { x: 100, y: -300 });
+  ok(name + 'nothing larger than the screen, at any zoom', atRest.every(({ screens }) => screens <= 1.3), atRest);
+
+  await setView(page, overview);
+  await page.waitForTimeout(400);
+  let zone = await findZoneName(page);
+  if (withTouch) await page.touchscreen.tap(...zone.place);
+  else {
+    await page.mouse.move(...zone.place);
+    ok(name + 'pointed at: its name is there', await page.evaluate(() => document.querySelector('.zone.on')?.dataset.zone) === zone.id);
+    const empty = await findEmptyPlace(page);
+    await page.mouse.move(...empty);
+    ok(name + 'and gone again', await countShown() === 0, empty);
+    await page.mouse.click(...zone.place);
+  }
+  await page.waitForTimeout(400);
+  const selected = await page.evaluate(() => ({ zone: moodboard.selectedZone, menu: !!moodboard.popover }));
+  ok(name + 'its name opens its menu', selected.zone === zone.id && selected.menu, selected);
+  const whileSelected = await largestAt(page, [.25, 1, 3]);
+  ok(name + 'also selected never much larger', whileSelected.every(({ screens }) => screens <= 8), whileSelected);
+
+  await page.evaluate(() => {
+    moodboard.closePopover();
+    moodboard.selectZone(null);
+  });
+  await setView(page, overview);
+  await page.waitForTimeout(400);
+  zone = await findZoneName(page);
+  const [x, y] = zone.place;
+  if (withTouch) await dragWithFinger(page, touch, zone.place, 33);
+  else await drag(page, zone.place, [x + 33, y], 5);
+  await page.waitForTimeout(600);
+  const saved = (await api('GET', '/api/board')).zones.find(({ id }) => id === zone.id), moved = saved.x - zone.zoneX;
+  ok(name + 'dragged by its name', Math.abs(moved - 100) <= 2, moved);
+  await api('PATCH', '/api/zones/' + zone.id, { x: zone.zoneX });
+  await page.waitForTimeout(400);
+  if (withTouch) await checkPinch(page, touch, name);
+  await page.context().close();
+}
+
+async function checkNamesFreed() {
+  const page = await open(DESKTOP), countNames = () => page.evaluate(() => moodboard.scene.stats().names);
+  const [{ x, y, page: on }] = (await api('GET', '/api/board')).items;
+  await page.evaluate((id) => moodboard.showPage(id), on);
+  await bringTo(page, (await api('GET', '/api/board')).items[0].id, .5);
+  await waitTillStill(page);
+  const before = await countNames(), zone = await api('POST', '/api/zones', { tag: 'short-lived', page: on, x, y, w: 600, h: 400 });
+  const reaches = (count) => page.waitForFunction((n) => moodboard.scene.stats().names === n, count).then(() => true, () => false);
+  const made = await reaches(before + 1);
+  await api('DELETE', '/api/zones/' + zone.id);
+  ok('a deleted zone’s name leaves the graphics card', made && await reaches(before), [before, made, await countNames()]);
+  await page.context().close();
+}
+
+async function zones() {
+  await checkNamesFreed();
+  await checkZones(false);
+  await checkZones(true);
+}
+
+async function http() {
+  const page = await newPage({}, 30000);
+  await page.goto(process.env.LAN);
+  await page.waitForTimeout(1200);
+  const text = await page.textContent('body');
+  ok('says what to do', /tailscale serve --bg/.test(text), text.slice(0, 400));
+  await shot(page, 'http');
+}
+
+run(async () => {
+  const part = process.argv[2];
+  if (part === 'http') return http();
+  await { mouse, look, touch, zones }[part]();
+  ok('no errors', !errors.length, errors);
+});

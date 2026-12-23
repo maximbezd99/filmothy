@@ -1,17 +1,12 @@
-//! Making the board searchable in the background: one worker, woken when the
-//! board or the key changes, sends what has no vector yet, many at once.
-
 use super::index::{Source, embed_batch, wanted};
 use crate::app::{AppState, Shared};
 use crate::openrouter::embed::Failed;
 use std::{io, path::{Path, PathBuf}};
 
-/// Requests to OpenRouter at once…
 const AT_ONCE: usize = 32;
-/// …each with this many pictures or texts (16 pictures: ~1.3 s, one: ~0.8 s).
+/// 16 pictures take ~1.3 s, one ~0.8 s.
 const BATCH: usize = 16;
 
-/// Start the worker: from then on what's added is made searchable.
 pub fn start(s: &Shared) {
     let s = s.clone();
     tokio::spawn(async move {
@@ -22,16 +17,13 @@ pub fn start(s: &Shared) {
     });
 }
 
-/// Why a round stopped early.
 enum Stop {
-    /// Nothing more can be sent (no key, no credit, can't keep them): say so.
     Problem(String),
-    /// The board was closed, deleted or another opened: start over.
+    /// The board was closed, deleted or another opened.
     Moved,
 }
 
 impl AppState {
-    /// One round: send everything that has no vector yet.
     async fn make_searchable(&self) {
         let Some((root, key, todo)) = self.to_send().await else { return };
         if todo.is_empty() {
@@ -47,14 +39,11 @@ impl AppState {
         });
         match stop {
             Some(Stop::Problem(m)) => eprintln!("Search: stopped: {m}"),
-            // (another board: look through it; what was added meanwhile is in the todo already)
             Some(Stop::Moved) => self.search.wake(),
             None => {}
         }
     }
 
-    /// The open board's folder, the key, and what's to be sent; none if
-    /// there's no board, or no key (then that's the problem).
     async fn to_send(&self) -> Option<(PathBuf, String, Vec<(String, Source)>)> {
         let app = self.app.lock().await;
         let b = &app.open.as_ref()?.board;
@@ -71,7 +60,6 @@ impl AppState {
         Some((b.root().to_path_buf(), key, todo))
     }
 
-    /// Send `todo` in batches, many at once, keeping each vector as it comes.
     async fn send_all(&self, root: &Path, key: String, todo: Vec<(String, Source)>) -> Option<Stop> {
         let mut todo = todo.into_iter().peekable();
         let mut running = tokio::task::JoinSet::new();
@@ -95,12 +83,10 @@ impl AppState {
         }
     }
 
-    /// Keep a vector that came (or say why not).
     fn keep(&self, root: &Path, k: String, v: Result<Vec<f32>, Failed>) -> Option<Stop> {
         match v {
             Ok(v) => match self.search.with_store(root, |st| st.add(&k, &v)) {
                 Ok(()) => None,
-                // (the board was deleted or moved)
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Some(Stop::Moved),
                 Err(e) => {
                     eprintln!("Search: couldn't keep a vector: {e}");

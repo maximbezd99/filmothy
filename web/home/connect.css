@@ -1,0 +1,45 @@
+.modal.sign { position: relative; max-width: 400px; }
+.sign .modal-title { padding-right: 32px; }
+.sign-x { position: absolute; top: 29px; right: 20px; }
+.sign-foot { display: flex; flex-direction: column; gap: 4px; margin-top: 22px; }
+.sign-foot .btn { width: 100%; height: 42px; justify-content: center; text-align: center; white-space: nowrap; text-decoration: none; }
+.sign-foot .btn.ghost { font-size: 13.5px; }
+.sign-foot .btn.ghost:last-child { margin-bottom: -12px; }
+.sign-steps { margin: 12px 0 16px; padding-left: 20px; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.sign-steps li { margin: 6px 0; }
+.sign-error { margin: 10px 0 0; font-size: 13.5px; color: var(--danger); }
+.sign-error:empty { display: none; }
+
+.connect-row { margin-top: 18px; }
+.connect-row label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.copy-field {
+  display: flex; align-items: center; gap: 4px;
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 4px 4px 4px 14px;
+}
+.copy-field code {
+  flex: 1; min-width: 0;
+  background: none; padding: 0;
+  font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--ink);
+  white-space: nowrap; overflow-x: auto;
+  scrollbar-width: none;
+}
+.copy-field .icon-btn { width: 32px; height: 32px; flex: none; }
+
+.key-help { font-size: 13px; color: var(--muted); margin-top: 12px; }
+.key-help a { color: var(--ink-2); }
+
+.key-line {
+  display: flex; align-items: center; gap: 4px;
+  background: var(--bg); border-radius: 10px;
+  min-height: 40px; padding: 4px 4px 4px 14px;
+}
+.key-status { flex: 1; min-width: 0; font-size: 14px; color: var(--ink); padding: 3px 0; }
+.key-status.muted { color: var(--muted); }
+.key-status.error { color: var(--danger); }
+.key-file {
+  font-size: 12px; color: var(--muted); margin-top: 1px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}

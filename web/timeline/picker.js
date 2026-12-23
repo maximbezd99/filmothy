@@ -1,27 +1,17 @@
-// A track's "+": what's on this page that can go on it (videos, pictures and texts; or sounds and
-// videos), newest first, with a filter. Where the one picked will go is outlined on the track as
-// it's pointed at: at the playhead (or, over a clip, at its nearer end, moving later ones along).
-// Then the playhead moves to its end, so picking several puts them one after another.
+// A track's "+": what's on this page that can go on it, put in at the playhead.
 
 import { filesUrl, imageUrl } from '../core/api.js';
-import { state } from '../core/state.js';
-import { onPage } from '../board/open.js';
+import { onPage, state } from '../core/state.js';
 import { el } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
+import * as popover from '../ui/popover.js';
 import { edit } from './edit.js';
-import { fits, lengthOf, placing } from './model.js';
-import { label, scale } from './panel.js';
+import { scale } from './layout.js';
+import { fits, lengthOf, lengthText, nameOf, placing } from './model.js';
 
 const KINDS = ['video', 'image', 'text', 'audio'];
-let open = null, ghost = null;
+let ghost = null;
 
-export function closePicker() {
-  open?.remove();
-  ghost?.remove();
-  open = ghost = null;
-}
-
-// Where `it` would go on `track`: outlined there (and scrolled to).
 function outline(ctl, track, it) {
   ghost?.remove();
   ghost = null;
@@ -36,9 +26,14 @@ function outline(ctl, track, it) {
 }
 
 export function pick(ctl, anchor, track) {
-  if (open) return closePicker();
   if (!track || track.locked) return;
-  const box = open = el('div', 'tl-pick float');
+  popover.open(anchor, { cls: 'tl-pick float', gap: 4, margin: 8 }, (box, panel) => {
+    panel.onClose = () => { ghost?.remove(); ghost = null; if (panel.cancelled) ctl.panel.focus({ preventScroll: true }); };
+    fillPicker(ctl, box, track);
+  });
+}
+
+function fillPicker(ctl, box, track) {
   const find = el('input', 'tl-pick-find', { placeholder: 'Find by name or text', spellcheck: false, autocomplete: 'off' });
   const list = el('div', 'tl-pick-list');
   const where = el('div', 'tl-pick-where');
@@ -47,23 +42,27 @@ export function pick(ctl, anchor, track) {
   let shown = [], at = 0;
   const fill = () => {
     const q = find.value.trim().toLowerCase();
-    shown = all.filter((it) => !q || label(it).toLowerCase().includes(q) || (it.text || '').toLowerCase().includes(q));
+    shown = all.filter((it) => !q || nameOf(it).toLowerCase().includes(q) || (it.text || '').toLowerCase().includes(q));
     at = Math.min(at, Math.max(0, shown.length - 1));
     list.replaceChildren(...shown.map((it, i) => {
       const r = row(it, i === at, () => put(ctl, it, track));
       r.onpointerenter = () => { at = i; for (const n of list.children) n.classList.toggle('on', n === r); outline(ctl, track, it); };
       return r;
     }));
-    if (!shown.length) list.append(el('div', 'tl-pick-none', all.length ? 'Nothing by that name here.' : `Nothing on this page can go on this track yet: ${track.kind === 'audio' ? 'sounds and videos' : 'videos, pictures and texts'} can. Add some to the board first.`));
+    const can = track.kind === 'audio' ? 'sounds and videos' : 'videos, pictures and texts';
+    if (!shown.length) list.append(el('div', 'tl-pick-none', all.length
+      ? 'Nothing by that name here.'
+      : `Nothing on this page can go on this track yet: ${can} can. Add some to the board first.`));
     outline(ctl, track, shown[at]);
   };
-  where.innerHTML = '';
-  where.append(el('b', '', `Add to ${track.name}`), ` at ${ctl.clock?.textContent.split(' / ')[0] || '0:00.00'} (the playhead), where the dashed outline shows.`);
+  where.append(
+    el('b', '', `Add to ${track.name}`),
+    ` at ${ctl.clock?.textContent.split(' / ')[0] || '0:00.00'} (the playhead), where the dashed outline shows.`
+  );
   find.oninput = () => { at = 0; fill(); };
   find.onkeydown = (e) => {
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); closePicker(); ctl.panel.focus({ preventScroll: true }); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       at = Math.max(0, Math.min(shown.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)));
       fill();
@@ -71,14 +70,7 @@ export function pick(ctl, anchor, track) {
     } else if (e.key === 'Enter' && shown[at]) { e.preventDefault(); put(ctl, shown[at], track); }
   };
   fill();
-  document.body.append(box);
-  const r = anchor.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
-  box.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
-  box.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
-  box.addEventListener('pointerdown', (e) => e.stopPropagation());
-  box.addEventListener('wheel', (e) => e.stopPropagation());
-  setTimeout(() => addEventListener('pointerdown', closePicker, { once: true }), 0);
-  find.focus();
+  find.focus({ preventScroll: true });
 }
 
 function row(it, on, choose) {
@@ -89,18 +81,18 @@ function row(it, on, choose) {
   else if (it.kind === 'audio') pic.innerHTML = icon('music', 16);
   else if (it.kind === 'text') pic.textContent = 'T';
   const len = lengthOf(it);
-  const about = { video: 'video', image: 'picture', text: 'text', audio: 'sound' }[it.kind] + (it.kind === 'video' || it.kind === 'audio' ? ` · ${fmt(len)}` : ` · shown ${fmt(len)}`);
-  r.append(pic, el('span', 'tl-pick-name', label(it)), el('span', 'tl-pick-about', about));
+  const about = { video: 'video', image: 'picture', text: 'text', audio: 'sound' }[it.kind]
+    + (it.kind === 'video' || it.kind === 'audio'
+      ? ` · ${lengthText(len, 1, ' s')}`
+      : ` · shown ${lengthText(len, 1, ' s')}`);
+  r.append(pic, el('span', 'tl-pick-name', nameOf(it)), el('span', 'tl-pick-about', about));
   r.onclick = choose;
   return r;
 }
 
-const fmt = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : `${+s.toFixed(1)} s`);
-
-// Item `it` on a track at the playhead; then the playhead at its end (so the next one picked goes
-// after it). It isn't selected: nothing is, unless clicked.
+// Leaves the playhead at its end, so that the next one picked goes after it.
 async function put(ctl, it, track) {
-  closePicker();
+  popover.close();
   const tl = ctl.it.timeline, plan = placing(tl, track, it, ctl.player.t);
   const did = await edit(ctl.id, [plan.op], 'Add clip');
   if (!did) return;

@@ -1,52 +1,55 @@
-//! A timeline played as it's made (media::render::live): its pictures or its sound from a
-//! time on, handed on in pieces as they're made, for the page's preview to play.
-//!
-//! Only so many are made at once (Lives): a page asking again for the same part of the same
-//! timeline replaces what it asked for before, and past the limits the oldest stops. One that
-//! isn't taken from for a long while (its page gone without a word) stops too.
+//! A timeline's pictures or sound, sent to a page's preview as they're made.
+//! Only so many are made at once: a page asking again for the same part replaces what it asked
+//! for before, and past the limits the oldest stops.
 
 use super::AppState;
 use crate::error::{Error, Result};
-use crate::media::render::{AUDIO_LEAD, AUDIO_TYPE, RATE, live_audio, live_video, sound_start, video_type, Quality};
+use crate::media::render::{AUDIO_LEAD, AUDIO_TYPE, LiveRequest, Quality, RATE, live_audio, live_video, sound_start, video_type};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::{Receiver, channel};
 use tokio::sync::watch;
 
-/// Which part: the pictures, or the sound (mixed).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LivePart {
     Video,
     Audio,
 }
 
-/// Streams made at once, of one timeline (two pages' pictures and sound) and in all.
+impl LivePart {
+    fn name(self) -> &'static str {
+        match self {
+            LivePart::Video => "pictures",
+            LivePart::Audio => "sound",
+        }
+    }
+}
+
+/// Two pages', with pictures and sound each.
 const PER_TIMELINE: usize = 4;
 const IN_ALL: usize = 8;
-/// A piece not taken for this long: whoever asked is gone (a page lets go after 30 s paused).
+/// Not taken from for this long, its page is gone: one lets go after 30 s paused.
 const UNTAKEN: Duration = Duration::from_secs(60);
 
-/// The streams being made, oldest first.
 #[derive(Default)]
 pub struct Lives(Arc<Mutex<Made>>);
 
 #[derive(Default)]
 struct Made {
     next: u64,
+    /// Oldest first.
     on: Vec<Live>,
 }
 
 struct Live {
     n: u64,
     timeline: String,
-    /// Who asked (a page's own id) and for what: asked again, this one stops.
+    /// A page's own id and what it asked for: asked again, this one stops.
     who: Option<(String, LivePart)>,
     stop: watch::Sender<bool>,
 }
 
 impl Lives {
-    /// A new stream of `timeline`'s `part`, for `who`: the one it replaces, and the oldest past
-    /// the limits, told to stop. -> its number, and the word to stop.
     fn open(&self, timeline: &str, who: Option<String>, part: LivePart) -> (u64, watch::Receiver<bool>) {
         let mut m = self.0.lock().unwrap();
         let who = who.map(|w| (w, part));
@@ -71,7 +74,6 @@ impl Lives {
     }
 }
 
-/// Takes stream `n` off the list when it ends, however it ends.
 struct Ends(Arc<Mutex<Made>>, u64);
 
 impl Drop for Ends {
@@ -82,22 +84,18 @@ impl Drop for Ends {
 }
 
 impl AppState {
-    /// Timeline `id`'s pictures or sound, from `t` seconds on, at `quality` (as a preview, at most
-    /// 1920 wide, or as the export), for `who` (a page's own id, if it gave one). -> what they are,
-    /// where they start and the pieces as they're made (LiveOut). They're made only as fast as
-    /// they're taken; when the receiver is let go of, or this is replaced, making them stops.
     pub async fn timeline_live(&self, id: &str, part: LivePart, t: f64, quality: Quality, who: Option<String>) -> Result<LiveOut> {
         let media = self.media()?.clone();
         let (plan, _, scratch) = self.plan_for(id).await?;
         if !t.is_finite() || t < 0.0 {
             return Err(Error::invalid("t is a time in seconds, 0 or more"));
         }
-        let from = plan.frame(t);
+        let from = plan.frame_showing(t);
         if from >= plan.frames {
             return Err(Error::invalid(format!("{t} s is at or past the end ({:.3} s)", plan.time(plan.frames))));
         }
-        let quality = match quality { Quality::Preview(w) => Quality::Preview(w.clamp(16, 1920)), q => q };
-        let size = quality.size(&plan);
+        let req = LiveRequest::new(from, quality);
+        let size = req.size(&plan);
         let kind = match part { LivePart::Video => video_type(size), LivePart::Audio => AUDIO_TYPE.to_string() };
         let starts = match part {
             LivePart::Video => plan.time(from),
@@ -107,9 +105,9 @@ impl AppState {
         let (n, mut stop) = self.lives.open(id, who, part);
         let ends = Ends(self.lives.0.clone(), n);
         let rt = tokio::runtime::Handle::current();
+        let id = id.to_string();
         tokio::task::spawn_blocking(move || {
             let _ends = ends;
-            // (handed on as it's taken; not once it's to stop, or when nobody's taken any for long)
             let mut take = |piece: Vec<u8>| rt.block_on(async {
                 tokio::select! {
                     sent = tx.send(piece) => sent.is_ok(),
@@ -117,23 +115,28 @@ impl AppState {
                     _ = tokio::time::sleep(UNTAKEN) => false,
                 }
             });
-            let _ = std::fs::create_dir_all(&scratch);
-            let _ = match part {
-                LivePart::Video => live_video(&media, &plan, (from, quality), &scratch, &mut take),
-                LivePart::Audio => live_audio(&media, &plan, (from, quality), &mut take),
+            let made = match part {
+                LivePart::Video => std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())
+                    .and_then(|_| live_video(&media, &plan, req, &scratch, &mut take)),
+                LivePart::Audio => live_audio(&media, &plan, req, &mut take),
             };
+            let said = match made {
+                Ok(missing) => missing,
+                Err(e) => vec![e],
+            };
+            for why in said {
+                eprintln!("Timeline {id}, its {} from {t} s: {why}", part.name());
+            }
         });
         Ok(LiveOut { kind, starts, size: (part == LivePart::Video).then_some(size), pieces: rx })
     }
 }
 
-/// A timeline's pictures or sound as they're made (`timeline_live`).
 pub struct LiveOut {
-    /// What they are (a Media Source type).
+    /// A Media Source type.
     pub kind: String,
-    /// The moment on the timeline they start at (s).
+    /// Seconds into the timeline.
     pub starts: f64,
-    /// The pictures' size.
     pub size: Option<(u32, u32)>,
     pub pieces: Receiver<Vec<u8>>,
 }

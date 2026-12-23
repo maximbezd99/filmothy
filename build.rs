@@ -1,6 +1,4 @@
-//! Lists the web UI's files (everything in `web/` but `package.json`), so the
-//! app serves each at its path: `web/board/view.js` at `/board/view.js`, and
-//! `web/index.html` at `/`. And makes ffmpeg available (see build/ffmpeg.rs).
+//! Lists `web/`'s files for the app to serve, and makes ffmpeg available.
 
 use std::{env, fs, path::Path};
 
@@ -14,7 +12,10 @@ fn main() {
     let mut files = vec![];
     walk(&web, &web, &mut files);
     files.sort();
-    let mut out = String::from("/// The UI's files, built into the app: where each is served, its type and content.\npub const UI: &[(&str, &str, &str)] = &[\n");
+    let mut out = String::from(
+        "/// The UI's files, built into the app: where each is served, its type and content.\n\
+         pub const UI: &[(&str, &str, &str)] = &[\n",
+    );
     for rel in files {
         let mime = match Path::new(&rel).extension().and_then(|e| e.to_str()) {
             Some("html") => "text/html; charset=utf-8",

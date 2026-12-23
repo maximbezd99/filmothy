@@ -1,5 +1,3 @@
-//! The open board's generation log, as it's answered with.
-
 use super::views::{file_url, files_url};
 use super::{AppState, GenerationOut, GenerationsOut};
 use crate::board::GenerationStatus;

@@ -1,162 +1,225 @@
-// Timelines on the board: the preview shows what the server renders, and what's done on the
-// tracks (dropping items on them, moving, trimming, splitting, muting, undoing) becomes edits;
-// an assistant's edits show at once. And sounds, with their shape and a play button.
-const { chromium } = require('./browser'); const fs = require('fs');
-const B = process.env.BASE, S = __dirname + '/../files', ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
-const api = async (method, url, body) => {
-  const r = await fetch(B + url, { method, headers: body && !Buffer.isBuffer(body) ? { 'content-type': 'application/json' } : {}, body: body && !Buffer.isBuffer(body) ? JSON.stringify(body) : body });
-  return r.headers.get('content-type')?.includes('json') ? r.json() : Buffer.from(await r.arrayBuffer());
-};
-function wav(secs) {
-  const n = secs * 8000, b = Buffer.alloc(44 + n * 2);
-  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
-  b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
-  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 3) * 9000 * (1 + Math.sin(i / 4000))), 44 + i * 2);
-  return b;
+// A timeline edited by hand and by an assistant: the picture at the playhead, dropping, moving and
+// trimming clips, splitting, muting, and the wheel over its tracks.
+const { api, errors, ok, readFile, run, shot, wait } = require('./browser'), { wav } = require('../lib/media');
+const { uploadAll, open, focus, timeline } = require('./timeline-kit');
+
+const CLIP = 3;   // s: how long clip.mp4 is
+const SAVED = 700, SETTLED = 400;   // ms: for an edit to be there; for a gesture to be over
+
+// Runs in the page. How alike the server's frames at `t` and 0.1 s either side are to a screenshot of
+// the preview: PSNR in dB, after the linear colour map that fits best, as a browser may decode an
+// untagged video with another colour matrix.
+async function likeness([shot, id, t]) {
+  const screenshot = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob());
+  const { width: w, height: h } = screenshot;
+  const pixels = (img) => {
+    const g = new OffscreenCanvas(w, h).getContext('2d');
+    g.drawImage(img, 0, 0, w, h);
+    return g.getImageData(0, 0, w, h).data;
+  };
+  const frame = async (at) => {
+    const img = new Image();
+    img.src = `/api/timelines/${id}/frame?t=${at}&width=${w}`;
+    await img.decode();
+    return pixels(img);
+  };
+  // Gauss-Jordan elimination, for 4 unknowns.
+  const solve = (matrix, b) => {
+    const m = matrix.map((row, r) => [...row, b[r]]);
+    for (let c = 0; c < 4; c++) {
+      let best = c;
+      for (let r = c + 1; r < 4; r++) if (Math.abs(m[r][c]) > Math.abs(m[best][c])) best = r;
+      [m[c], m[best]] = [m[best], m[c]];
+      for (let r = 0; r < 4; r++) {
+        if (r === c) continue;
+        const f = m[r][c] / m[c][c];
+        for (let k = c; k < 5; k++) m[r][k] -= f * m[c][k];
+      }
+    }
+    return m.map((row, r) => row[4] / row[r]);
+  };
+  const seen = pixels(screenshot);
+  const psnr = (made) => {
+    const xx = Array.from({ length: 4 }, () => new Float64Array(4)), xy = Array.from({ length: 3 }, () => new Float64Array(4));
+    for (let i = 0; i < seen.length; i += 4) {
+      const x = [made[i], made[i + 1], made[i + 2], 1];
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) xx[r][c] += x[r] * x[c];
+        for (let channel = 0; channel < 3; channel++) xy[channel][r] += x[r] * seen[i + channel];
+      }
+    }
+    const maps = xy.map((b) => solve(xx, b));
+    let error = 0;
+    for (let i = 0; i < seen.length; i += 4) {
+      maps.forEach(([r, g, b, one], channel) => {
+        error += (seen[i + channel] - (r * made[i] + g * made[i + 1] + b * made[i + 2] + one)) ** 2;
+      });
+    }
+    return Math.round(10 * Math.log10(255 * 255 / (error / (seen.length * 0.75))) * 10) / 10;
+  };
+  return { at: psnr(await frame(t)), before: psnr(await frame(Math.max(0, t - 0.1))), after: psnr(await frame(t + 0.1)) };
 }
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-(async () => {
-  await api('POST', '/api/create', { name: 'edit' });
-  const v = await api('POST', '/api/images?name=clip.mp4&x=1400&y=450', fs.readFileSync(S + '/clip.mp4'));
-  const words = await api('POST', '/api/texts', { text: 'Hello', x: 1400, y: 100 });
-  const tone = await api('POST', '/api/images?name=tone.wav&x=1400&y=300', wav(2));
-  for (let i = 0; i < 100 && !(await api('GET', '/api/items/' + v.id)).seconds; i++) await wait(100);
-  for (let i = 0; i < 100 && !(await api('GET', '/api/items/' + tone.id)).wave; i++) await wait(100);
-  const tl = await api('POST', '/api/timelines', { name: 'Cut', size: undefined, aspect: '16:9', x: 500, y: 0, ops: [{ op: 'add_clip', item: v.id }, { op: 'add_clip', item: tone.id }] });
-  const get = () => api('GET', '/api/timelines/' + tl.id);
-  const T = `.item[data-id="${tl.id}"] `;
-
-  const br = await chromium.launch(), errs = [];
-  const p = await (await br.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); p.setDefaultTimeout(8000);
-  p.on('pageerror', (e) => errs.push(e.message));
-
-  await p.goto(B); await p.evaluate(() => moodboard.scriptsReady); await p.waitForSelector(T + '.tl-lane');
-  await p.evaluate(() => moodboard.fit()); await p.waitForTimeout(1200);
-  ok('tracks drawn', (await p.locator(T + '.tl-head').count()) === 2 && (await p.locator(T + '.tl-clip').count()) === 2);
-  const bars = await p.locator(`.item[data-id="${tone.id}"] .aud-wave i`).count();
-  ok('a sound shows its shape', bars === 96, bars);
-
-  // The preview, paused, is the frame the server renders (as near as a browser's decoder and a JPEG allow).
-  const ruler = await p.locator(T + '.tl-ruler').boundingBox(), clipBox = await p.locator(T + '.tl-clip').first().boundingBox();
-  const k = clipBox.width / 3;   // px a second (the video is 3 s)
-  const at = (s) => ruler.x + s * k;
-  // (compared after a linear colour fit: a browser may decode an untagged video with another colour
-  // matrix than the server, which isn't what's checked here; it is the frame, where it is, its size)
+async function picture({ p, T, H, tl, at, rulerY }) {
   const found = [];
   for (const s of [0.5, 1.5, 2.5]) {
-    await p.mouse.click(at(s), ruler.y + 8); await p.waitForTimeout(900);
-    const n = await p.evaluate((sel) => document.querySelector(sel + '.tl')._ctl.player.t, T);   // (where the click put the playhead)
-    const shot = (await p.locator(T + '.tl-view').screenshot()).toString('base64');
-    found.push(await p.evaluate(async ([shot, id, n]) => {
-      const mine0 = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob()), w = mine0.width, h = mine0.height;
-      const read = (img) => { const g = new OffscreenCanvas(w, h).getContext('2d'); g.drawImage(img, 0, 0, w, h); return g.getImageData(0, 0, w, h).data; };
-      const frame = async (t) => { const img = new Image(); img.src = `/api/timelines/${id}/frame?t=${t}&width=${w}`; await img.decode(); return read(img); };
-      const mine = read(mine0);
-      // PSNR of mine against `theirs` mapped by the best affine colour map (least squares, per channel)
-      const fitted = (theirs) => {
-        const A = Array.from({ length: 4 }, () => new Float64Array(4)), Bv = Array.from({ length: 3 }, () => new Float64Array(4));
-        for (let i = 0; i < mine.length; i += 4) {
-          const x = [theirs[i], theirs[i + 1], theirs[i + 2], 1];
-          for (let r = 0; r < 4; r++) { for (let c = 0; c < 4; c++) A[r][c] += x[r] * x[c]; for (let ch = 0; ch < 3; ch++) Bv[ch][r] += x[r] * mine[i + ch]; }
-        }
-        const solve = (M, b) => { const m = M.map((row, r) => [...row, b[r]]); for (let c = 0; c < 4; c++) { let p = c; for (let r = c + 1; r < 4; r++) if (Math.abs(m[r][c]) > Math.abs(m[p][c])) p = r; [m[c], m[p]] = [m[p], m[c]]; for (let r = 0; r < 4; r++) if (r !== c) { const f = m[r][c] / m[c][c]; for (let k = c; k < 5; k++) m[r][k] -= f * m[c][k]; } } return m.map((row, r) => row[4] / row[r]); };
-        const W = Bv.map((b) => solve(A, b));
-        let se = 0;
-        for (let i = 0; i < mine.length; i += 4) for (let ch = 0; ch < 3; ch++) { const v = W[ch][0] * theirs[i] + W[ch][1] * theirs[i + 1] + W[ch][2] * theirs[i + 2] + W[ch][3]; se += (mine[i + ch] - v) ** 2; }
-        return Math.round(10 * Math.log10(255 * 255 / (se / (mine.length * 0.75))) * 10) / 10;
-      };
-      return { at: fitted(await frame(n)), before: fitted(await frame(Math.max(0, n - 0.1))), after: fitted(await frame(n + 0.1)) };
-    }, [shot, tl.id, n]));
+    await p.mouse.click(at(s), rulerY);
+    await wait(900);
+    const { t } = await H.status(), shot = (await p.locator(T + '.tl-view').screenshot()).toString('base64');
+    found.push(await p.evaluate(likeness, [shot, tl.id, t]));
   }
-  ok('the preview is the server\'s frame at the playhead (PSNR, dB: at least 25, and 6 better than 0.1 s either side)', found.every((f) => f.at >= 25 && f.at > Math.max(f.before, f.after) + 6), found);
+  ok('the preview is the server\'s frame at the playhead (PSNR, dB: at least 25, and 6 better than 0.1 s either side)',
+    found.every((f) => f.at >= 25 && f.at > Math.max(f.before, f.after) + 6), found);
   const clock = await p.locator(T + '.tl-clock').textContent();
   ok('the clock says where', /^0:02\.15 \//.test(clock), clock);
+}
 
-  // Drop a text onto V1 after the video: a clip.
-  const tn = await p.evaluate((id) => { const r = moodboard.nodes.get(id).getBoundingClientRect(); return [r.x + 15, r.y + 10]; }, words.id);
+async function drop({ p, T, at, get }, words) {
+  const from = await p.evaluate((id) => { const r = moodboard.nodes.get(id).getBoundingClientRect(); return [r.x + 15, r.y + 10]; }, words.id);
   const lane = await p.locator(T + '.tl-lane').first().boundingBox();
-  await p.mouse.move(...tn); await p.mouse.down();
-  for (let i = 1; i <= 15; i++) await p.mouse.move(tn[0] + (at(3.2) - tn[0]) * i / 15, tn[1] + (lane.y + 12 - tn[1]) * i / 15);
+  await p.mouse.move(...from);
+  await p.mouse.down();
+  await p.mouse.move(at(3.2), lane.y + 12, { steps: 15 });
   ok('a track lights up under what\'s dragged', await p.locator(T + '.tl-lane.drop').count() === 1);
-  await p.mouse.up(); await p.waitForTimeout(800);
-  let now = await get();
-  const added = now.clips.find((c) => c.item === words.id);
+  await p.mouse.up();
+  await wait(SAVED);
+  const added = (await get()).clips.find((c) => c.item === words.id);
   ok('dropped onto the track: a clip', added && added.track_name === 'V1' && Math.abs(added.start - 3.2) < 0.15, added);
   const back = await p.evaluate((id) => { const it = moodboard.all.get(id); return [it.x, it.y]; }, words.id);
-  ok('the text stays where it was', back[0] === 1400 && back[1] === 100, back);
+  ok('the text stays where it was', back[0] === words.x && back[1] === words.y, back);
+  return added;
+}
 
-  // Move it later, then trim its end.
-  const box = async (id) => p.locator(`${T}.tl-clip[data-clip="${id}"]`).boundingBox();
-  let b = await box(added.id);
-  await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down(); await p.mouse.move(b.x + b.width / 2 + k, b.y + b.height / 2, { steps: 6 }); await p.mouse.up(); await p.waitForTimeout(700);
-  now = await get(); let c = now.clips.find((x) => x.id === added.id);
-  ok('moved a second later', Math.abs(c.start - added.start - 1) < 0.1, [added.start, c.start]);
-  b = await box(added.id);
-  await p.mouse.move(b.x + b.width - 2, b.y + b.height / 2); await p.mouse.down(); await p.mouse.move(b.x + b.width - 2 - k, b.y + b.height / 2, { steps: 6 }); await p.mouse.up(); await p.waitForTimeout(700);
-  now = await get(); const c2 = now.clips.find((x) => x.id === added.id);
-  ok('trimmed a second off its end', Math.abs(c2.end - c2.start - 2) < 0.1, c2);
-  // (a title can be made longer at its start too)
-  b = await box(added.id);
-  await p.mouse.move(b.x + 2, b.y + b.height / 2); await p.mouse.down(); await p.mouse.move(b.x + 2 - k / 2, b.y + b.height / 2, { steps: 6 }); await p.mouse.up(); await p.waitForTimeout(700);
-  const c3 = (await get()).clips.find((x) => x.id === added.id);
-  ok('and half a second added at its start', Math.abs(c3.start - (c2.start - 0.5)) < 0.1 && Math.abs(c3.end - c2.end) < 0.01, c3);
+async function moveAndTrim({ p, T, k, get }, added) {
+  // Drags a clip by `seconds`, held at `grip(box)` px from its left edge; -> the clip as it is then.
+  const drag = async (grip, seconds) => {
+    const b = await p.locator(`${T}.tl-clip[data-clip="${added.id}"]`).boundingBox(), x = b.x + grip(b), y = b.y + b.height / 2;
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    await p.mouse.move(x + seconds * k, y, { steps: 6 });
+    await p.mouse.up();
+    await wait(SAVED);
+    return (await get()).clips.find((c) => c.id === added.id);
+  };
+  const moved = await drag((b) => b.width / 2, 1);
+  ok('moved a second later', Math.abs(moved.start - added.start - 1) < 0.1, [added.start, moved.start]);
+  const shorter = await drag((b) => b.width - 2, -1);
+  ok('trimmed a second off its end', Math.abs(shorter.end - shorter.start - 2) < 0.1, shorter);
+  const longer = await drag(() => 2, -0.5);
+  ok('and half a second added at its start',
+    Math.abs(longer.start - (shorter.start - 0.5)) < 0.1 && Math.abs(longer.end - shorter.end) < 0.01, longer);
+}
 
-  // Split the video at the playhead (S), remove a part (Delete), undo that.
-  await p.mouse.click(at(1), ruler.y + 8);
-  b = await box(now.clips.find((x) => x.item === v.id).id);
-  await p.mouse.click(b.x + 5, b.y + b.height / 2); await p.keyboard.press('s'); await p.waitForTimeout(700);
-  now = await get();
-  ok('split in two at the playhead', now.clips.filter((x) => x.item === v.id).map((x) => [x.start, x.end]).join() === '0,1,1,3', now.clips.map((x) => [x.name, x.start, x.end]));
-  await p.keyboard.press('Delete'); await p.waitForTimeout(700);
-  ok('the selected part removed', (await get()).clips.filter((x) => x.item === v.id).length === 1);
-  await p.keyboard.press('Control+z'); await p.waitForTimeout(900);
-  ok('and back again (undo)', (await get()).clips.filter((x) => x.item === v.id).length === 2);
+async function splitAndMute({ p, T, tl, at, rulerY, get }, clip) {
+  const parts = async () => (await get()).clips.filter((c) => c.item === clip.id).map((c) => [c.start, c.end]);
+  await p.mouse.click(at(1), rulerY);
+  const b = await p.locator(T + '.tl-clip').first().boundingBox();
+  await p.mouse.click(b.x + 5, b.y + b.height / 2);
+  await p.keyboard.press('s');
+  await wait(SAVED);
+  const split = await parts();
+  ok('split in two at the playhead', split.join() === '0,1,1,3', split);
+  await p.keyboard.press('Delete');
+  await wait(SAVED);
+  ok('the selected part removed', (await parts()).length === 1);
+  await p.keyboard.press('Control+z');
+  await wait(SAVED);
+  ok('and back again (undo)', (await parts()).length === 2);
 
-  // Mute the sound's track.
-  await p.locator(`${T}.tl-head:has-text("A1") .tl-muted`).click(); await p.waitForTimeout(700);
+  await p.locator(`${T}.tl-head:has-text("A1") .tl-muted`).click();
+  await wait(SAVED);
   ok('muted', (await get()).timeline.tracks.find((t) => t.name === 'A1').muted === true);
-
-  // An assistant's edit shows at once, without a reload.
   await api('POST', `/api/timelines/${tl.id}/edit`, { ops: [{ op: 'add_track', kind: 'video', name: 'Titles' }] });
-  await p.waitForTimeout(1500);
+  await wait(1500);
   ok('an edit from elsewhere shows', await p.locator(`${T}.tl-head:has-text("Titles")`).count() === 1);
+}
 
-  // Play: the playhead moves.
-  await p.mouse.click(at(0), ruler.y + 8); await p.locator(T + '.tl-play').click(); await p.waitForTimeout(1000);
-  const t1 = await p.locator(T + '.tl-clock').textContent();
-  ok('it plays', !/^0:00\.00/.test(t1), t1);
-  const how = await p.evaluate((sel) => { const pl = document.querySelector(sel + '.tl')._ctl.player; return { stream: !!pl.feed, near: Math.abs(pl.vid.currentTime - pl.t) < 0.1, sound: !pl.vid.muted, shown: pl.stage.classList.contains('live') }; }, T);
-  ok('it plays the video the server makes as it plays, with its sound; the playhead goes by it', how.stream && how.near && how.sound && how.shown, how);
-  await p.screenshot({ path: process.env.OUT + '/edit.png' });
+async function plays({ p, T, tl, at, rulerY }) {
+  await p.mouse.click(at(0), rulerY);
+  await p.locator(T + '.tl-play').click();
+  await wait(1000);
+  const clock = await p.locator(T + '.tl-clock').textContent();
+  ok('it plays', !/^0:00\.00/.test(clock), clock);
+  const how = await p.evaluate((id) => {
+    const h = moodboard.timeline(id), s = h.status();
+    return { stream: !!s.stream, near: Math.abs(h.video.currentTime - s.t) < 0.1, sound: !h.video.muted, shown: s.screen.live };
+  }, tl.id);
+  ok('it plays the video the server makes as it plays, with its sound; the playhead goes by it',
+    how.stream && how.near && how.sound && how.shown, how);
+  await shot(p, 'edit');
+}
 
-  // The wheel over the tracks: up and down is the board's; sideways scrolls them (if they're longer
-  // than they show), the whole gesture, the board staying put even at their end. Nothing to select first.
-  const view = () => p.evaluate(() => ({ ...moodboard.view })), pause = () => p.waitForTimeout(400);   // (a new gesture)
-  const left = () => p.evaluate((sel) => document.querySelector(sel + '.tl-scroll').scrollLeft, T);
+async function wheel({ p, T }) {
+  const look = () => p.evaluate((sel) => {
+    const { x, y, s } = moodboard.view, n = document.querySelector(sel + '.tl-scroll');
+    return { x, y, s, left: n.scrollLeft, right: n.scrollWidth - n.clientWidth - n.scrollLeft };
+  }, T);
+  // The first track where it's in view: zooming may have scrolled the tracks.
+  const overTracks = async () => {
+    const lane = await p.locator(T + '.tl-lane').first().boundingBox(), seen = await p.locator(T + '.tl-scroll').boundingBox();
+    await p.mouse.move(Math.max(lane.x, seen.x) + 40, lane.y + 10);
+  };
+  const turn = async (x, y, times = 1) => {
+    const before = await look();
+    for (let i = 0; i < times; i++) { await p.mouse.wheel(x, y); if (times > 1) await wait(30); }
+    await wait(SETTLED);
+    const after = await look();
+    const still = before.x === after.x && before.y === after.y;
+    return { before, after, still, board: [before.x - after.x, before.y - after.y], tracks: after.left - before.left };
+  };
   await p.evaluate(() => moodboard.select(null));
-  let rl = await p.locator(T + '.tl-ruler').boundingBox(); await p.mouse.click(rl.x + 20, rl.y + 8);
+  const ruler = await p.locator(T + '.tl-ruler').boundingBox();
+  await p.mouse.click(ruler.x + 20, ruler.y + 8);
   ok('a click on the tracks doesn\'t select the timeline', await p.evaluate(() => !moodboard.selectedId));
-  // (over the first track, where it's in view: zooming keeps the playhead where it is, so the tracks may be scrolled along)
-  const overLane = async () => { const l = await p.locator(T + '.tl-lane').first().boundingBox(), sc = await p.locator(T + '.tl-scroll').boundingBox(); await p.mouse.move(Math.max(l.x, sc.x) + 40, l.y + 10); };
-  await overLane();
-  let v0 = await view(); await p.mouse.wheel(0, 120); await pause(); let v1 = await view();
-  ok('up and down over the tracks pans the board', Math.abs(v0.y - v1.y - 120) < 2 && v0.s === v1.s, [v0, v1]);
-  v0 = await view(); await p.mouse.wheel(120, 0); await pause(); v1 = await view();
-  ok('sideways, with all of them in view: the board\'s too', Math.abs(v0.x - v1.x - 120) < 2, [v0.x, v1.x]);
-  // (zoomed in, the lanes are wider than the panel: they scroll across)
+
+  await overTracks();
+  let r = await turn(0, 120);
+  ok('up and down over the tracks pans the board', Math.abs(r.board[1] - 120) < 2 && r.before.s === r.after.s, r);
+  r = await turn(120, 0);
+  ok('sideways, with all of them in view: the board\'s too', Math.abs(r.board[0] - 120) < 2, r);
   for (let i = 0; i < 2; i++) await p.locator(T + '.tl-zoom').nth(1).click();
-  await overLane();
-  let lz = await left(); v0 = await view(); await p.mouse.wheel(120, 0); await pause(); v1 = await view();
-  ok('sideways scrolls the tracks, not the board', await left() > lz && v0.x === v1.x && v0.y === v1.y, [lz, await left(), v0, v1]);
-  let l0 = await left(); v0 = await view(); await p.mouse.wheel(0, 150); await pause(); v1 = await view();
-  ok('up and down still pans the board, the tracks stay', await left() === l0 && Math.abs(v0.y - v1.y - 150) < 2, [l0, await left(), v0.y, v1.y]);
-  await overLane();
-  l0 = await left(); await p.keyboard.down('Shift'); await p.mouse.wheel(0, 150); await p.keyboard.up('Shift'); await pause();
-  ok('Shift and a mouse wheel scroll them', await left() > l0, [l0, await left()]);
-  v0 = await view(); for (let i = 0; i < 30; i++) { await p.mouse.wheel(300, 0); await p.waitForTimeout(30); } await pause(); v1 = await view();
-  const end = await p.evaluate((sel) => { const n = document.querySelector(sel + '.tl-scroll'); return n.scrollWidth - n.clientWidth - n.scrollLeft; }, T);
-  ok('to their end and on, one gesture: the board stays put', end < 2 && v0.x === v1.x && v0.y === v1.y, [end, v0, v1]);
-  ok('no errors', errs.length === 0, errs);
-  process.exit(0);
-})().catch((e) => { console.log('CRASH', e.stack.slice(0, 600)); process.exit(1); });
+  await overTracks();
+  r = await turn(120, 0);
+  ok('sideways scrolls the tracks, not the board', r.tracks > 0 && r.still, r);
+  r = await turn(0, 150);
+  ok('up and down still pans the board, the tracks stay', r.tracks === 0 && Math.abs(r.board[1] - 150) < 2, r);
+  await overTracks();
+  await p.keyboard.down('Shift');
+  r = await turn(0, 150);
+  await p.keyboard.up('Shift');
+  ok('Shift and a mouse wheel scroll them', r.tracks > 0, r);
+  r = await turn(300, 0, 30);
+  ok('to their end and on, one gesture: the board stays put', r.after.right < 2 && r.still, r);
+}
+
+run(async () => {
+  await api('POST', '/api/create', { name: 'edit' });
+  const [clip, tone] = await uploadAll(
+    [['clip.mp4', readFile('clip.mp4')], ['tone.wav', wav(2, (s) => 0.27 * Math.sin(2600 * s) * (1 + Math.sin(2 * s)))]],
+    (it) => (it.kind === 'audio' ? it.wave : it.seconds)
+  );
+  const words = await api('POST', '/api/texts', { text: 'Hello', x: 500, y: 700 });
+  const tl = await api('POST', '/api/timelines', {
+    name: 'Cut', aspect: '16:9', x: 500, y: 0, ops: [{ op: 'add_clip', item: clip.id }, { op: 'add_clip', item: tone.id }],
+  });
+  const p = await open(), H = timeline(p, tl.id), T = H.sel;
+  // Where things are on screen, at the board's zoom now.
+  const layout = async () => {
+    const ruler = await p.locator(T + '.tl-ruler').boundingBox(), k = (await p.locator(T + '.tl-clip').first().boundingBox()).width / CLIP;
+    return { p, T, H, tl, k, at: (s) => ruler.x + s * k, rulerY: ruler.y + 8, get: () => api('GET', '/api/timelines/' + tl.id) };
+  };
+  await focus(p, tl.id);
+  ok('tracks drawn', (await p.locator(T + '.tl-head').count()) === 2 && (await p.locator(T + '.tl-clip').count()) === 2);
+  await picture(await layout());
+
+  await p.evaluate(() => moodboard.fit());
+  await wait(1200);
+  const bars = await p.locator(`.item[data-id="${tone.id}"] .aud-wave i`).count();
+  ok('a sound shows its shape', bars === 96, bars);
+  const here = await layout();
+  await moveAndTrim(here, await drop(here, words));
+  await splitAndMute(here, clip);
+  await plays(here);
+  await wheel(here);
+  ok('no errors', !errors.length, errors);
+});

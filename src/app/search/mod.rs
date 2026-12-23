@@ -1,18 +1,6 @@
-//! Search: finds items on the open board by what they show or say.
-//!
-//! Every image, every keyframe of a video and every text gets a vector from an
-//! embedding model (Gemini Embedding 2, through OpenRouter) that puts pictures
-//! and words about the same thing close together. A search turns its words into
-//! a vector too, and the items whose vectors are closest come first. A video
-//! counts as its closest keyframe, which also says where in it the match is.
-//!
-//! The vectors are kept in the board folder (`.search/`), one file per model,
-//! added to as new things come: nothing is sent twice. Pictures are known by
-//! their file (a board's files don't change), texts by what they say.
-//!
-//! Measured on a real board (251 videos, 40 searches): the right video first
-//! 85% of the time, in the first five 93–97%. A board's worth of pictures costs
-//! about $0.12 per thousand.
+//! An embedding model puts pictures and words about the same thing close together: every image,
+//! keyframe and text gets a vector, and a search finds those closest to its own words'.
+//! A video counts as its closest keyframe, which also says where in it the match is.
 
 mod index;
 mod store;
@@ -23,7 +11,7 @@ pub use store::Store;
 
 use super::AppState;
 use crate::board::{Board, Item, Kind, Priority};
-use crate::error::{Error, Kind as ErrorKind, Result};
+use crate::error::{Error, ErrorKind, Result};
 use index::{pictures, with_text_keys};
 use serde::Serialize;
 use serde_json::Value;
@@ -31,53 +19,38 @@ use std::{collections::{BTreeSet, HashSet}, path::Path, sync::Mutex};
 use tokio::sync::Notify;
 use utoipa::ToSchema;
 
-/// What search keeps: the open board's vectors and texts' keys, how sending
-/// them is going, and recent searches.
 #[derive(Default)]
 pub struct Search {
-    /// The open board's store (loaded when first needed).
     store: Mutex<Option<Store>>,
     text_keys: Mutex<TextKeys>,
     progress: Mutex<Progress>,
-    /// Recent searches' vectors (the same words again cost nothing).
+    /// Recent searches' vectors: the same words again cost nothing.
     asked: Mutex<Vec<(String, Vec<f32>)>>,
-    /// What to look at next for anything new.
     todo: Mutex<Todo>,
-    /// Told when there may be something new to make searchable.
     wake: Notify,
 }
 
-/// What may have something new to make searchable.
 #[derive(Default)]
 struct Todo {
-    /// The whole board (it was opened, or the key changed).
     all: bool,
-    /// Items added or changed since the last look.
     items: HashSet<String>,
 }
 
-/// How the vectors are coming along.
 #[derive(Default, Clone)]
 struct Progress {
-    /// What stops them coming (no key, no credit).
     problem: Option<String>,
-    /// Keys that couldn't be had this time (tried again when the app starts).
+    /// Not tried again until the app restarts.
     failed: HashSet<String>,
-    /// Sending now: how many are still to go…
     to_go: usize,
-    /// …and how many of this round are done.
     sent: usize,
 }
 
 impl Search {
-    /// Look through the whole board for what's new to make searchable (it was
-    /// opened, or the key changed).
     pub fn wake(&self) {
         self.todo.lock().unwrap().all = true;
         self.wake.notify_one();
     }
 
-    /// These items were added or changed: make them searchable if they're new.
     pub fn changed(&self, items: &BTreeSet<String>) {
         if items.is_empty() {
             return;
@@ -86,13 +59,12 @@ impl Search {
         self.wake.notify_one();
     }
 
-    /// What to look at now: the items changed, or (`None`) the whole board.
+    /// `None`: the whole board.
     fn take_todo(&self) -> Option<HashSet<String>> {
         let Todo { all, items } = std::mem::take(&mut *self.todo.lock().unwrap());
         (!all).then_some(items)
     }
 
-    /// Whether pictures or texts are being made searchable now.
     pub fn indexing(&self) -> bool {
         self.progress.lock().unwrap().to_go > 0
     }
@@ -149,9 +121,7 @@ pub struct SearchOut {
 }
 
 impl AppState {
-    /// The open board's items closest to `query`, best first: pictures and texts
-    /// apart, up to `limit` of each. `page`: only those on this page. Without a
-    /// query: only how much is searchable.
+    /// Without a query, only says how much is searchable.
     pub async fn search(&self, query: &str, limit: usize, page: Option<&str>) -> Result<SearchOut> {
         let query = query.trim();
         let q = if query.is_empty() { None } else { Some(self.query_vector(query).await?) };
@@ -168,7 +138,6 @@ impl AppState {
         Ok(out)
     }
 
-    /// The words' vector: asked of the model, unless they were searched for lately.
     async fn query_vector(&self, query: &str) -> Result<Vec<f32>> {
         if let Some(v) = self.search.asked.lock().unwrap().iter().find(|(t, _)| t == query).map(|(_, v)| v.clone()) {
             return Ok(v);
@@ -185,8 +154,6 @@ impl AppState {
         Ok(v)
     }
 
-    /// The board's items scored against `q` (all of them, best first), and how
-    /// much can be searched.
     fn rank(&self, b: &Board, q: Option<&[f32]>, page: Option<&str>) -> SearchOut {
         let (mut results, mut searchable, mut items) = (vec![], 0, 0);
         with_text_keys(&self.search.text_keys, b, |texts| self.search.with_store(b.root(), |st| {
@@ -195,7 +162,6 @@ impl AppState {
                     continue;
                 }
                 items += 1;
-                // (its keys, and for a video's keyframes their times)
                 let keys: Vec<(String, Option<f64>)> = match it.kind {
                     Kind::Text => texts.get(&it.file).map(|k| (k.1.clone(), None)).into_iter().collect(),
                     _ => pictures(it).map(|(f, t)| (format!("f:{f}"), t)).collect(),
@@ -216,7 +182,6 @@ impl AppState {
     }
 }
 
-/// An item as a hit: its key closest to `q`.
 fn best(st: &Store, it: &Item, keys: &[(String, Option<f64>)], q: &[f32]) -> Option<Hit> {
     let (score, at, k) = keys.iter().filter_map(|(k, t)| st.score(k, q).map(|sc| (sc, *t, k))).max_by(|a, b| a.0.total_cmp(&b.0))?;
     let still = at.map(|_| k.trim_start_matches("f:").to_string());

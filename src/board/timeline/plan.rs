@@ -1,27 +1,21 @@
-//! What a timeline shows and plays, worked out for rendering (`render::Plan`).
-
 use super::model::{ClipFit, Timeline, TrackKind};
 use crate::board::Kind;
 use crate::media::render::{Fit, Layer, Plan, Sound, Visual};
 use std::path::PathBuf;
 
-/// What a clip's item is, to render it: its kind, file, and (texts) words.
-pub struct Found {
+pub struct ClipMedia {
     pub kind: Kind,
     pub path: PathBuf,
     pub text: String,
-    pub name: String,
 }
 
-/// The plan of `tl`. `find`: a clip's item (by id, or else file). -> the plan,
-/// and the clips that can't be rendered and why.
-pub fn plan_of(tl: &Timeline, find: &dyn Fn(&str, &str) -> Option<Found>) -> (Plan, Vec<String>) {
+pub fn plan_of(tl: &Timeline, find: &dyn Fn(&str, &str) -> Option<ClipMedia>) -> (Plan, Vec<String>) {
     let mut plan = Plan {
         width: tl.width, height: tl.height, fps: tl.fps, background: rgb(&tl.background),
         frames: tl.frame(tl.duration()), layers: vec![], sounds: vec![],
     };
     let mut missing = vec![];
-    // (lowest first: the last track is at the bottom)
+    // Lowest first: the last track is at the bottom.
     for track in tl.tracks.iter().rev().filter(|t| tl.plays(t)) {
         for clip in &track.clips {
             let Some(found) = find(&clip.item, &clip.file) else {

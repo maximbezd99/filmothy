@@ -1,7 +1,3 @@
-//! A timeline said plainly: each clip with what it shows, the gaps between
-//! clips, and what's wrong, so an assistant can tell what it made without
-//! looking at every frame.
-
 use super::history::Revision;
 use crate::app::views::out::TimelineOut;
 use crate::board::timeline::{Clip, ClipFit, Timeline, TrackKind, item_name, secs};
@@ -9,8 +5,8 @@ use crate::board::{Board, Item, Kind};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// Clips said on one track in a summary, at most (the first ones and the last few).
-const SAID: usize = 40;
+/// Clips of one track in a summary, at most.
+const CLIPS_SAID: usize = 40;
 
 /// A timeline, with its clips worked out.
 #[derive(Serialize, ToSchema, Clone)]
@@ -80,7 +76,10 @@ pub fn view(b: &Board, item: &Item, tl: Timeline) -> TimelineView {
         for (n, c) in t.clips.iter().enumerate() {
             let it = b.clip_item(&c.item, &c.file);
             if it.is_none() {
-                warnings.push(format!("clip {} on {}: its item {} isn't on the board any more (remove it, or update_clip it with another item)", c.id, t.name, c.item));
+                warnings.push(format!(
+                    "clip {} on {}: its item {} isn't on the board any more (remove it, or update_clip it with another item)",
+                    c.id, t.name, c.item
+                ));
             }
             clips.push(ClipView {
                 id: c.id.clone(), track: t.id.clone(), track_name: t.name.clone(), n: n + 1, item: c.item.clone(),
@@ -98,7 +97,7 @@ pub fn view(b: &Board, item: &Item, tl: Timeline) -> TimelineView {
     if tl.tracks.iter().any(|t| t.solo) {
         warnings.push("some tracks are soloed: only those are seen and heard".into());
     }
-    warnings.extend(unheard(&tl));
+    warnings.extend(tracks_left_out(&tl));
     warnings.extend(black(&tl).iter().map(|(s, e)| black_warning(&tl, *s, *e)));
     warnings.extend(bars(b, &tl));
     let summary = summary(item, &tl, &clips);
@@ -109,7 +108,6 @@ pub fn view(b: &Board, item: &Item, tl: Timeline) -> TimelineView {
     }
 }
 
-/// Where nothing is on a video track before the timeline's end.
 fn gaps_of(tl: &Timeline) -> Vec<Gap> {
     let end = tl.duration();
     let mut out = vec![];
@@ -128,7 +126,7 @@ fn gaps_of(tl: &Timeline) -> Vec<Gap> {
     out
 }
 
-/// Where no video track shows anything (only the background), before the end.
+/// (start, end) of the stretches where only the background shows.
 fn black(tl: &Timeline) -> Vec<(f64, f64)> {
     let mut on: Vec<(f64, f64)> = tl.tracks.iter().filter(|t| t.kind == TrackKind::Video && !t.hidden && tl.plays(t))
         .flat_map(|t| t.clips.iter().map(|c| (c.start, c.end()))).collect();
@@ -159,20 +157,20 @@ fn black_warning(tl: &Timeline, s: f64, e: f64) -> String {
     format!("black from {} to {} s: nothing is on a video track there{fix}", secs(s), secs(e))
 }
 
-/// Tracks with clips that won't be heard or seen as they are.
-fn unheard(tl: &Timeline) -> Vec<String> {
+fn tracks_left_out(tl: &Timeline) -> Vec<String> {
     tl.tracks.iter().filter(|t| !t.clips.is_empty()).filter_map(|t| {
         let n = t.clips.len();
         let what = if t.muted { "muted" } else if t.volume == 0.0 { "at volume 0" } else if t.hidden { "hidden" } else { return None };
         let not = if t.hidden && !t.muted && t.volume > 0.0 { "seen" } else { "heard" };
-        Some(format!("track {} is {what}: its {n} clip{} {} {not}", t.name, if n == 1 { "" } else { "s" }, if n == 1 { "isn't" } else { "aren't" }))
+        let (s, is) = if n == 1 { ("", "isn't") } else { ("s", "aren't") };
+        Some(format!("track {} is {what}: its {n} clip{s} {is} {not}", t.name))
     }).collect()
 }
 
-/// Videos shown whole in a frame of another shape (with bars), said once.
 fn bars(b: &Board, tl: &Timeline) -> Option<String> {
     let frame = tl.width as f64 / tl.height as f64;
-    let off: Vec<(&Clip, f64)> = tl.tracks.iter().filter(|t| t.kind == TrackKind::Video).flat_map(|t| &t.clips).filter(|c| c.fit == ClipFit::Contain).filter_map(|c| {
+    let contained = tl.tracks.iter().filter(|t| t.kind == TrackKind::Video).flat_map(|t| &t.clips).filter(|c| c.fit == ClipFit::Contain);
+    let off: Vec<(&Clip, f64)> = contained.filter_map(|c| {
         let it = b.clip_item(&c.item, &c.file).filter(|i| i.kind == Kind::Video)?;
         let shape = it.iw? as f64 / it.ih?.max(1) as f64;
         ((shape / frame - 1.0).abs() > 0.1).then_some((c, shape))
@@ -181,25 +179,48 @@ fn bars(b: &Board, tl: &Timeline) -> Option<String> {
     let ids: Vec<&str> = off.iter().take(8).map(|(c, _)| c.id.as_str()).collect();
     let more = if off.len() > 8 { format!(" and {} more", off.len() - 8) } else { String::new() };
     let side = if *shape > frame { "above and below" } else { "at the sides" };
-    Some(format!("{}{more} {} shown whole in this {}x{} frame, with bars {side}: to fill it, give them fit cover, e.g. {{\"op\":\"update_clip\",\"clip\":\"{}\",\"fit\":\"cover\"}}",
-        ids.join(", "), if off.len() == 1 { "is" } else { "are" }, tl.width, tl.height, first.id))
+    Some(format!(
+        concat!(
+            "{}{more} {} shown whole in this {}x{} frame, with bars {side}: to fill it, give them fit cover, ",
+            "e.g. {{\"op\":\"update_clip\",\"clip\":\"{}\",\"fit\":\"cover\"}}"
+        ),
+        ids.join(", "),
+        if off.len() == 1 { "is" } else { "are" },
+        tl.width,
+        tl.height,
+        first.id,
+        more = more,
+        side = side,
+    ))
 }
 
 fn summary(item: &Item, tl: &Timeline, clips: &[ClipView]) -> String {
-    let mut s = format!("Timeline \"{}\" ({}): {}x{}, {} fps, {} s long, revision {}.\nTracks, top first (a clip can be said by its id, its place V1#2, or a moment V1@4.5):\n",
-        item.caption, item.id, tl.width, tl.height, tl.fps, secs(tl.duration()), tl.rev);
+    let mut s = format!(
+        concat!(
+            "Timeline \"{}\" ({}): {}x{}, {} fps, {} s long, revision {}.\n",
+            "Tracks, top first (a clip can be said by its id, its place V1#2, or a moment V1@4.5):\n"
+        ),
+        item.caption,
+        item.id,
+        tl.width,
+        tl.height,
+        tl.fps,
+        secs(tl.duration()),
+        tl.rev
+    );
     for (i, t) in tl.tracks.iter().enumerate() {
-        let flags: Vec<&str> = [(t.muted, "muted"), (t.hidden, "hidden"), (t.solo, "solo"), (t.locked, "locked")].iter().filter(|f| f.0).map(|f| f.1).collect();
+        let flags: Vec<&str> =
+            [(t.muted, "muted"), (t.hidden, "hidden"), (t.solo, "solo"), (t.locked, "locked")].iter().filter(|f| f.0).map(|f| f.1).collect();
         let vol = if t.volume != 1.0 { format!(", volume {}", t.volume) } else { String::new() };
-        s += &format!("- {} {} ({}{}{}{}), place {i}", t.id, t.name, if t.kind == TrackKind::Video { "video" } else { "audio" }, vol, if flags.is_empty() { "" } else { ", " }, flags.join(", "));
+        let kind = if t.kind == TrackKind::Video { "video" } else { "audio" };
+        let sep = if flags.is_empty() { "" } else { ", " };
+        s += &format!("- {} {} ({kind}{vol}{sep}{}), place {i}", t.id, t.name, flags.join(", "));
         let on: Vec<&ClipView> = clips.iter().filter(|c| c.track == t.id).collect();
         s += &if on.is_empty() { ": empty\n".to_string() } else { format!(": {}\n", track_line(tl, &on).join("; ")) };
     }
     s
 }
 
-/// A track's clips in order, with the gaps between them: all of them, or the first and last
-/// ones of a long track.
 fn track_line(tl: &Timeline, on: &[&ClipView]) -> Vec<String> {
     let half = 0.5 / tl.fps as f64;
     let mut parts = vec![];
@@ -207,10 +228,10 @@ fn track_line(tl: &Timeline, on: &[&ClipView]) -> Vec<String> {
     for (k, c) in on.iter().enumerate() {
         let gap = c.start - at;
         at = c.end;
-        if on.len() > SAID && k >= SAID - 5 && k < on.len() - 5 {
-            if k == SAID - 5 {
+        if on.len() > CLIPS_SAID && k >= CLIPS_SAID - 5 && k < on.len() - 5 {
+            if k == CLIPS_SAID - 5 {
                 let last = on[on.len() - 6];
-                parts.push(format!("… {} more, #{}–#{} ({}–{} s) …", on.len() - SAID, c.n, last.n, secs(c.start), secs(last.end)));
+                parts.push(format!("… {} more, #{}–#{} ({}–{} s) …", on.len() - CLIPS_SAID, c.n, last.n, secs(c.start), secs(last.end)));
             }
             continue;
         }
@@ -224,7 +245,6 @@ fn track_line(tl: &Timeline, on: &[&ClipView]) -> Vec<String> {
     parts
 }
 
-/// What an item is called here: a text by its words, anything else by its caption or file.
 fn name_of(b: &Board, it: &Item) -> String {
     if it.kind == Kind::Text {
         let words: String = b.read_text(it).split_whitespace().collect::<Vec<_>>().join(" ");
@@ -234,7 +254,6 @@ fn name_of(b: &Board, it: &Item) -> String {
     item_name(it)
 }
 
-/// What a clip shows, briefly: its item's kind and name.
 pub fn clip_name(b: &Board, c: &Clip) -> String {
     match b.clip_item(&c.item, &c.file) {
         Some(it) => format!("{} \"{}\"", format!("{:?}", it.kind).to_lowercase(), name_of(b, it)),
@@ -242,7 +261,6 @@ pub fn clip_name(b: &Board, c: &Clip) -> String {
     }
 }
 
-/// At most `n` lines, the rest counted.
 pub fn bounded(mut lines: Vec<String>, n: usize) -> Vec<String> {
     if lines.len() > n {
         let more = lines.len() - n;

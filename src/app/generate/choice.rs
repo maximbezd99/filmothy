@@ -1,6 +1,3 @@
-//! Choosing what to ask a video model for: what was asked, checked against
-//! what the model can do, with its defaults for the rest.
-
 use super::RefInput;
 use crate::board::Place;
 use crate::error::{Error, Result};
@@ -37,13 +34,12 @@ pub struct VideoBody {
     pub place: Place,
 }
 
-/// What's asked of the model, checked against what it can do.
 #[derive(Debug, PartialEq)]
 pub struct Choice {
     pub aspect: Option<String>,
     pub resolution: Option<String>,
     pub seconds: Option<u32>,
-    /// Only for models where it's a choice.
+    /// `None` for models where it isn't a choice.
     pub audio: Option<bool>,
 }
 
@@ -92,7 +88,6 @@ pub fn choose(m: &VideoModel, b: &VideoBody, shape: Option<f64>) -> Result<Choic
     Ok(Choice { aspect, resolution, seconds, audio })
 }
 
-/// Whether the model takes the images given, as they're given.
 fn check_images(m: &VideoModel, b: &VideoBody, name: &str) -> Result<()> {
     let refs = b.references.len();
     if refs > 0 && (b.first_frame.is_some() || b.last_frame.is_some()) {

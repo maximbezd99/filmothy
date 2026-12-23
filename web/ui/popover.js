@@ -1,108 +1,118 @@
-// Popover menus: in screen space, one at a time, hanging from the button that opened
-// them (the tag, page, zone and reference menus). A mouse resting on the button opens
-// its menu too (hoverMenu).
+// A panel hanging from what opened it (a button, or a point { x, y } in the window), one at a
+// time. It goes when something else is pressed, scrolled or zoomed, or with Escape.
 
 import { clamp } from '../lib/geometry.js';
 import { el, stopEvent, world } from './dom.js';
 
-export let lbMenu = null;   // { root, anchor, itemId, refresh }
+// The open one: { root, anchor, itemId, refresh, onClose, hover, cancelled }, or null.
+export let current = null;
 
-// Redraw an open menu after an outside change, unless a tag name is being edited.
-export function lbSoftRefresh() {
-  if (!lbMenu) return;
-  const a = document.activeElement;
-  if (a?.classList.contains('lb-name') && lbMenu.root.contains(a)) return;
-  lbMenu.refresh();
+const DEFAULTS = {
+  itemId: null,      // the board item it's for: that keeps its element meanwhile
+  side: 'below',     // or 'above'; the other one if there's no room
+  align: 'right',    // which edges line up, or 'left'
+  shift: 0,          // px to the right
+  gap: 8,            // px from the anchor
+  margin: 12,        // px kept free at the window's edges
+  scale: 1,
+};
+
+// Opened again from the same anchor, it closes.
+export function open(anchor, options, build) {
+  const same = current?.anchor === anchor;
+  if (same && current.hover) { current.hover = false; return; }   // opened by hovering, then clicked: it stays
+  close();
+  if (same) return;
+  const root = el('div', options.cls, { onpointerdown: (e) => { e.stopPropagation(); pin(); }, ondblclick: stopEvent, onwheel: stopEvent });
+  root.addEventListener('keydown', pin);
+  root.addEventListener('pointerenter', () => clearTimeout(timers.close));
+  root.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') closeSoon(); });
+  current = { ...DEFAULTS, ...options, root, anchor, refresh() {}, onClose: null, hover: false, cancelled: false };
+  document.body.append(root);
+  build(root, current);
+  place();
 }
 
-export function lbClose() {
-  if (!lbMenu) return;
-  const { root, onClose } = lbMenu;
-  lbMenu = null;
+export function close() {
+  if (!current) return;
+  const { root, onClose } = current;
+  current = null;
   root.remove();
   onClose?.();
 }
 
-export function lbPlace() {
-  if (!lbMenu) return;
-  const { root, anchor } = lbMenu;
-  const r = anchor.getBoundingClientRect();
-  const pad = 12, gap = 8;
-  const w = root.offsetWidth, h = root.offsetHeight;
-  const vw = window.innerWidth, vh = window.innerHeight;
-  let left = r.right - w;                          // line up with the button's right edge
-  left = clamp(left, pad, Math.max(pad, vw - w - pad));
-  let top = r.bottom + gap;                        // prefer below the button
-  if (top + h > vh - pad && r.top - gap - h >= pad) top = r.top - gap - h;
-  top = clamp(top, pad, Math.max(pad, vh - h - pad));
-  root.style.left = left + 'px';
-  root.style.top = top + 'px';
+// Put it where it belongs; call it when its size changed.
+export function place() {
+  if (!current) return;
+  const { root, anchor, side, align, shift, gap, margin, scale } = current;
+  const at = anchor instanceof Element ? anchor.getBoundingClientRect() : new DOMRect(anchor.x, anchor.y, 0, 0);
+  if (scale !== 1) Object.assign(root.style, { transformOrigin: '0 0', transform: `scale(${scale})` });
+  const w = root.offsetWidth * scale, h = root.offsetHeight * scale;
+  const left = (align === 'right' ? at.right - w : at.left) + shift;
+  const above = at.top - gap - h, below = at.bottom + gap;
+  const fitsAbove = above >= margin, fitsBelow = below + h <= window.innerHeight - margin;
+  const top = side === 'above' ? (fitsAbove ? above : below) : fitsBelow || !fitsAbove ? below : above;
+  root.style.left = clamp(left, margin, Math.max(margin, window.innerWidth - w - margin)) + 'px';
+  root.style.top = clamp(top, margin, Math.max(margin, window.innerHeight - h - margin)) + 'px';
 }
 
-// Open a menu under `anchor` (a toolbar button). Clicking the same button again closes it.
-export function lbOpen(anchor, itemId, cls, build) {
-  const same = lbMenu && lbMenu.anchor === anchor;
-  // Opened by hovering, then clicked: keep it open (it stays until a click elsewhere).
-  if (same && lbMenu.hover) { lbMenu.hover = false; return; }
-  lbClose();
-  if (same) return;
-  const root = el('div', 'lb-pop ' + cls, { onpointerdown: (e) => { e.stopPropagation(); if (lbMenu) lbMenu.hover = false; }, ondblclick: stopEvent, onwheel: stopEvent });
-  root.addEventListener('keydown', () => { if (lbMenu) lbMenu.hover = false; });
-  root.addEventListener('pointerenter', () => clearTimeout(lbHover.close));
-  root.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') lbHoverClose(); });
-  lbMenu = { root, anchor, itemId, refresh() {} };
-  document.body.append(root);
-  build(root, lbMenu);
-  lbPlace();
+export function refresh() {
+  if (!current) return;
+  // Drawing it anew would take a name off the page while it's being typed, which saves it half done.
+  const typing = document.activeElement;
+  if (typing?.matches('.lb-name, .pg-input') && current.root.contains(typing)) return;
+  current.refresh();
 }
 
-// Toolbar buttons with a menu open it when the mouse rests on them, and it
-// closes again when the mouse leaves both (unless it was clicked or typed in).
-const lbHover = { open: 0, close: 0 };
-function lbHoverClose() {
-  clearTimeout(lbHover.close);
-  lbHover.close = setTimeout(() => { if (lbMenu?.hover) lbClose(); }, 280);
+const pin = () => { if (current) current.hover = false; };
+
+const timers = { open: 0, close: 0 };
+function closeSoon() {
+  clearTimeout(timers.close);
+  timers.close = setTimeout(() => { if (current?.hover) close(); }, 280);
 }
-export function hoverMenu(btn, open) {
+
+// A mouse resting on `btn` opens its panel too (`openIt`); it closes again when the mouse leaves
+// both, unless it was clicked or typed in.
+export function onHover(btn, openIt) {
   btn.addEventListener('pointerenter', (e) => {
     if (e.pointerType !== 'mouse' || e.buttons) return;
-    clearTimeout(lbHover.close);
-    clearTimeout(lbHover.open);
-    if (lbMenu?.anchor === btn) return;
-    // Quick when moving between menu buttons; a short pause otherwise, so
-    // passing over the toolbar doesn't pop menus open.
-    const fromMenu = !!lbMenu?.hover;
-    lbHover.open = setTimeout(() => {
-      if (!btn.isConnected || lbMenu?.anchor === btn) return;
-      if (lbMenu && !lbMenu.hover) return;   // a pinned menu stays until clicked away
-      open();
-      if (lbMenu?.anchor === btn) lbMenu.hover = true;
-    }, fromMenu ? 60 : 180);
+    clearTimeout(timers.close);
+    clearTimeout(timers.open);
+    if (current?.anchor === btn) return;
+    // A pause, so that passing over the toolbar doesn't pop panels open; shorter from one to the next.
+    timers.open = setTimeout(() => {
+      if (!btn.isConnected || current?.anchor === btn || (current && !current.hover)) return;
+      openIt();
+      if (current?.anchor === btn) current.hover = true;
+    }, current?.hover ? 60 : 180);
   });
-  // A click decides by itself (open / pin / close): drop a pending hover-open.
-  btn.addEventListener('pointerdown', () => clearTimeout(lbHover.open));
+  btn.addEventListener('pointerdown', () => clearTimeout(timers.open));
   btn.addEventListener('pointerleave', (e) => {
     if (e.pointerType !== 'mouse') return;
-    clearTimeout(lbHover.open);
-    if (lbMenu?.anchor === btn) lbHoverClose();
+    clearTimeout(timers.open);
+    if (current?.anchor === btn) closeSoon();
   });
 }
 
-// Clicks, keys, wheel and moves elsewhere close the menu.
 export function install() {
   document.addEventListener('pointerdown', (e) => {
-    if (!lbMenu) return;
-    if (lbMenu.root.contains(e.target) || lbMenu.anchor.contains(e.target)) return;
-    lbClose();
+    if (!current || current.root.contains(e.target) || (current.anchor instanceof Element && current.anchor.contains(e.target))) return;
+    close();
   }, true);
   document.addEventListener('keydown', (e) => {
-    if (lbMenu && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); lbMenu.cancelled = true; lbClose(); }
+    if (current && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); current.cancelled = true; close(); }
   }, true);
   document.addEventListener('wheel', (e) => {
-    if (lbMenu && !lbMenu.root.contains(e.target)) lbClose();
+    if (current && !current.root.contains(e.target)) close();
   }, { capture: true, passive: true });
-  window.addEventListener('resize', lbClose);
-  window.addEventListener('blur', () => { if (!lbMenu?.root.contains(document.activeElement)) lbClose(); });
-  // Panning or zooming moves the button away from the menu: close it.
-  new MutationObserver(lbClose).observe(world, { attributes: true, attributeFilter: ['style'] });
+  window.addEventListener('resize', close);
+  window.addEventListener('blur', () => { if (!current?.root.contains(document.activeElement)) close(); });
+  // Panning or zooming moves the anchor away. (Other styles of the board's change a little after a zoom.)
+  let shown = '';
+  new MutationObserver(() => {
+    if (world.style.transform === shown) return;
+    shown = world.style.transform;
+    close();
+  }).observe(world, { attributes: true, attributeFilter: ['style'] });
 }

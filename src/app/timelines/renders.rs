@@ -1,14 +1,9 @@
-//! Rendering timelines to video files, in the background: each render is a
-//! job that can be followed (how far it is) and stopped. A whole timeline's
-//! video goes on the board beside it; a part can be kept just as a file, to look at.
-
-use super::AppState;
-use super::look::range;
+use super::{AppState, range};
 use crate::app::Shared;
 use crate::app::views::files_url;
 use crate::board::{Place, RENDERS_DIR};
 use crate::error::{Error, Result};
-use crate::media::render::{Progress, export};
+use crate::media::render::{Drawing, Progress, RenderError, export};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -63,13 +58,19 @@ pub struct RenderOut {
     pub error: Option<String>,
 }
 
+struct Beside {
+    x: f64,
+    y: f64,
+    page: String,
+    name: String,
+}
+
 struct Job {
     out: RenderOut,
     progress: Arc<Progress>,
     started: Instant,
 }
 
-/// The renders since the app started.
 #[derive(Default)]
 pub struct Renders {
     jobs: Mutex<HashMap<String, Job>>,
@@ -97,8 +98,7 @@ impl Renders {
     }
 }
 
-/// Parts of timelines rendered to look at are kept a day.
-fn tidy(dir: &Path) {
+fn delete_old_renders(dir: &Path) {
     let day = std::time::Duration::from_secs(24 * 3600);
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > day));
@@ -109,18 +109,18 @@ fn tidy(dir: &Path) {
 }
 
 impl AppState {
-    /// Start rendering a timeline (or part of it). -> the render, running.
     pub async fn start_render(self: &Shared, id: &str, b: RenderBody) -> Result<RenderOut> {
         let media = self.media()?.clone();
-        let (plan, warnings, root, at) = self.read(|board| {
+        let (plan, warnings, root, beside) = self.read(|board| {
             let (plan, warnings) = board.timeline_plan(id)?;
             let it = board.item(id).unwrap();
-            Ok((plan, warnings, board.root().to_path_buf(), (it.x + it.w + 60.0, it.y, it.page.clone(), it.caption.clone())))
+            let beside = Beside { x: it.x + it.w + 60.0, y: it.y, page: it.page.clone(), name: it.caption.clone() };
+            Ok((plan, warnings, board.root().to_path_buf(), beside))
         }).await?;
         let frames = range(&plan, b.from, b.to)?;
         let whole = frames == (0, plan.frames);
-        let to_board = b.add_to_board.unwrap_or(whole);
-        let size = plan.out_size(b.width.unwrap_or(0));
+        let to_board = b.add_to_board.unwrap_or(whole).then_some(beside);
+        let size = plan.size(b.width.unwrap_or(0));
         let job = format!("r{}", self.renders.made.fetch_add(1, Ordering::Relaxed) + 1);
         let progress = Arc::new(Progress::default());
         let out = RenderOut {
@@ -132,39 +132,40 @@ impl AppState {
         let s = self.clone();
         tokio::spawn(async move {
             let dir = root.join(RENDERS_DIR);
-            tidy(&dir);
-            // (named for when it was made too: the same id may come again after a restart)
+            delete_old_renders(&dir);
+            // The time is in the name because job ids start again when the app does.
             let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
             let file = dir.join(format!("{job}-{now:x}.mp4"));
             let (f, p, scratch) = (file.clone(), progress.clone(), dir.join("tmp"));
-            let made = tokio::task::spawn_blocking(move || export(&media, &plan, frames, b.width.unwrap_or(0), &f, &scratch, &p)).await
-                .unwrap_or_else(|_| Err("rendering stopped".into()));
-            s.finish_render(&job, made, file, root, to_board, at).await;
+            let made = tokio::task::spawn_blocking(move || {
+                export(Drawing { sources: &media, plan: &plan, size, scratch: &scratch }, frames, &f, &p)
+            }).await.unwrap_or_else(|_| Err(RenderError::Failed("rendering stopped".into())));
+            s.finish_render(&job, made, file, root, to_board).await;
         });
         Ok(out)
     }
 
-    async fn finish_render(&self, job: &str, made: std::result::Result<Vec<String>, String>, file: PathBuf, root: PathBuf, to_board: bool, (x, y, page, name): (f64, f64, String, String)) {
+    async fn finish_render(&self, job: &str, made: std::result::Result<Vec<String>, RenderError>, file: PathBuf, root: PathBuf, to_board: Option<Beside>) {
         let missing = match made {
             Ok(m) => m,
             Err(e) => {
-                let stopped = e == "stopped";
-                self.renders.update(job, |o| { o.status = if stopped { "stopped" } else { "failed" }.into(); o.error = Some(e) });
+                let status = if e == RenderError::Stopped { "stopped" } else { "failed" };
+                self.renders.update(job, |o| { o.status = status.into(); o.error = Some(e.to_string()) });
                 return;
             }
         };
         let rel = format!("{RENDERS_DIR}/{}", file.file_name().unwrap_or_default().to_string_lossy());
-        let placed = if to_board {
-            let place = Place { x: Some(x), y: Some(y), w: Some(400.0), page: Some(page), caption: Some(name.clone()), ..Default::default() };
-            let added = self.write(|b| {
-                if b.root() != root {
-                    return Err(Error::invalid("another board was opened meanwhile"));
-                }
-                b.adopt_video(&file, &name, place)
-            }).await;
-            Some(added)
-        } else {
-            None
+        let placed = match to_board {
+            Some(Beside { x, y, page, name }) => {
+                let place = Place { x: Some(x), y: Some(y), w: Some(400.0), page: Some(page), caption: Some(name.clone()), ..Default::default() };
+                Some(self.write(|b| {
+                    if b.root() != root {
+                        return Err(Error::invalid("another board was opened meanwhile"));
+                    }
+                    b.adopt_video(&file, &name, place)
+                }).await)
+            }
+            None => None,
         };
         self.renders.update(job, |o| {
             o.warnings.extend(missing);
@@ -178,12 +179,16 @@ impl AppState {
         });
     }
 
-    /// A render, as it is now.
     pub fn render_status(&self, job: &str) -> Result<RenderOut> {
         self.renders.get(job).ok_or_else(|| Error::not_found(format!("there's no render \"{job}\" (renders are forgotten when the app restarts)")))
     }
 
-    /// Stop a render.
+    pub fn stop_all_renders(&self) {
+        for job in self.renders.jobs.lock().unwrap().values() {
+            job.progress.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub fn stop_render(&self, job: &str) -> Result<RenderOut> {
         let progress = self.renders.jobs.lock().unwrap().get(job).map(|j| j.progress.clone());
         progress.ok_or_else(|| Error::not_found(format!("there's no render \"{job}\"")))?.cancel.store(true, Ordering::Relaxed);

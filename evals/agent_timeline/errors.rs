@@ -1,6 +1,4 @@
-//! Wrong edits, as assistants make them: each must be refused, saying which edit it
-//! was (its place in the list and its op), and naming what would work instead. And
-//! the edit tool's manual must name every op there is.
+//! Wrong edits: each must be refused, saying which edit it was and what would work.
 
 use super::Agent;
 use serde_json::{Value, json};
@@ -33,11 +31,9 @@ pub async fn all(a: &mut Agent, ids: &[String]) -> Vec<Option<String>> {
     ];
     let mut out = vec![];
     for (op, name, says) in wrong {
-        // (second in the list, after one that's fine)
         let ops = json!([{ "op": "update_track", "track": "V1", "volume": 1 }, op]);
         out.push(check(a.tool("edit_timeline", json!({ "id": id, "ops": ops })).await, &[&format!("edit 2 ({name})"), "Nothing was changed"], &says));
     }
-    // (not an op: going back too far, an old revision)
     out.push(check(a.tool("edit_timeline", json!({ "id": id, "revert_to": 999 })).await, &[], &["revision 999 of this timeline isn't kept", "are kept"]));
     let rev = a.timeline(&id).await["timeline"]["rev"].as_u64().unwrap();
     a.api("POST", &format!("/api/timelines/{id}/edit"), Some(json!({ "ops": [{ "op": "move_clips", "clips": ["c2"], "by": 1 }] })), None).await;
@@ -47,7 +43,7 @@ pub async fn all(a: &mut Agent, ids: &[String]) -> Vec<Option<String>> {
     out
 }
 
-/// None if `r` is an error saying all of `which` and `says`, else what's missing.
+/// -> what the error lacks.
 fn check(r: Result<Value, String>, which: &[&str], says: &[&str]) -> Option<String> {
     let e = match r {
         Ok(_) => return Some(format!("not refused, though it should say {says:?}")),
@@ -57,7 +53,7 @@ fn check(r: Result<Value, String>, which: &[&str], says: &[&str]) -> Option<Stri
     (!missing.is_empty()).then(|| format!("{e}\n      lacks {missing:?}"))
 }
 
-/// None if edit_timeline's manual names every op the API has, with an example of each new one.
+/// -> what edit_timeline's description lacks.
 async fn manual(a: &mut Agent) -> Option<String> {
     let doc = a.api("GET", "/openapi.json", None, None).await;
     let ops: Vec<String> = doc["components"]["schemas"]["Op"]["oneOf"].as_array()?.iter()
@@ -67,5 +63,6 @@ async fn manual(a: &mut Agent) -> Option<String> {
     let missing: Vec<&String> = ops.iter().filter(|o| !edit.contains(&format!("`{o}`"))).collect();
     let examples = ["{\\\"op\\\":\\\"swap_clips\\\"", "{\\\"op\\\":\\\"shift\\\"", "{\\\"op\\\":\\\"set\\\",\\\"aspect\\\""];
     let no_example: Vec<&&str> = examples.iter().filter(|x| !edit.contains(**x)).collect();
-    (ops.len() < 14 || !missing.is_empty() || !no_example.is_empty()).then(|| format!("the edit tool's manual lacks ops {missing:?} (of {}), examples {no_example:?}", ops.len()))
+    let lacking = ops.len() < 14 || !missing.is_empty() || !no_example.is_empty();
+    lacking.then(|| format!("the edit tool's manual lacks ops {missing:?} (of {}), examples {no_example:?}", ops.len()))
 }

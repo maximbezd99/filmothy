@@ -1,8 +1,7 @@
-// Builds and starts the board for tests, with its own folders: never the real boards,
-// settings or key.
-const { spawn, spawnSync } = require('child_process'), fs = require('fs'), net = require('net'), path = require('path');
+// Runs the board in folders of its own: never the real boards, settings or key.
+const { spawn, spawnSync } = require('child_process'), fs = require('fs'), path = require('path');
 const ROOT = path.resolve(__dirname, '../..');
-// $MOODBOARD_BIN: one that's built already (cargo test sets it).
+// `cargo test` sets MOODBOARD_BIN to the one it has built.
 const BIN = process.env.MOODBOARD_BIN || path.join(ROOT, 'target/debug/moodboard' + (process.platform === 'win32' ? '.exe' : ''));
 
 exports.BIN = BIN;
@@ -13,28 +12,29 @@ exports.build = () => {
   return BIN;
 };
 
-exports.freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
-
-/// The environment it runs in. `key`: an OpenRouter key, or none.
 exports.envFor = ({ config, openrouter, key, pollMs = 700 }) => {
   const env = { ...process.env, XDG_CONFIG_HOME: config, OPENROUTER_BASE_URL: openrouter, OPENROUTER_API_KEY: key || '', MOODBOARD_POLL_MS: String(pollMs) };
-  // (where it isn't XDG: macOS and Windows)
+  // Only Linux uses XDG_CONFIG_HOME.
   if (process.platform !== 'linux') Object.assign(env, { HOME: config, USERPROFILE: config, APPDATA: config, LOCALAPPDATA: config });
   delete env.MOODBOARD_LIBRARY;
   return env;
 };
 
-/// -> { process, port, base, stop() }
+/// Port 0, as one picked here first could be taken by another test's server before this one has it.
 exports.serve = async ({ bin = BIN, library, log, args = [], ...env }) => {
-  const port = await exports.freePort();
   for (const d of [library, env.config]) fs.mkdirSync(d, { recursive: true });
-  const to = log ? fs.openSync(log, 'a') : 'ignore';
-  const p = spawn(bin, ['--no-open', '--port', port, '--library', library, ...args], { env: exports.envFor(env), stdio: ['ignore', to, to] });
-  const gone = new Promise((r) => p.on('exit', r)), base = 'http://127.0.0.1:' + port;
-  for (let i = 0; ; i++) {
-    if (await fetch(base + '/api/state').then((r) => r.ok, () => false)) break;
-    if (i > 100 || p.exitCode !== null) { p.kill('SIGKILL'); throw Error('the board didn’t start'); }
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  return { process: p, port, base, stop: () => { p.kill(); return gone; } };
+  const p = spawn(bin, ['--no-open', '--port', 0, '--library', library, ...args], { env: exports.envFor(env), stdio: ['ignore', 'ignore', 'pipe'] });
+  const gone = new Promise((r) => p.on('exit', r));
+  const base = await new Promise((started, failed) => {
+    let said = '';
+    const late = setTimeout(() => { p.kill('SIGKILL'); failed(Error(`the board didn’t start in 20 s: ${said}`)); }, 20000);
+    p.stderr.on('data', (d) => {
+      if (log) fs.appendFileSync(log, d);
+      said = (said + d).slice(-4000);
+      const at = /running at (http:\/\/\S+)\s/.exec(said);
+      if (at) { clearTimeout(late); started(at[1]); }
+    });
+    gone.then(() => { clearTimeout(late); failed(Error(`the board didn’t start: ${said}`)); });
+  });
+  return { process: p, port: +new URL(base).port, base, stop: () => { p.kill(); return gone; } };
 };

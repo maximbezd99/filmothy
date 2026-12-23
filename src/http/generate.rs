@@ -1,5 +1,3 @@
-//! Generating images and videos, the generation log, and the OpenRouter key.
-
 use super::{ApiResult, ok};
 use crate::app::{ErrorOut, GenerateBody, GenerationsOut, ImageModel, ItemOut, OkOut, Shared, VideoBody, VideoModel};
 use crate::board::Generation;
@@ -102,25 +100,21 @@ pub async fn dismiss_failed(State(s): State<Shared>, UrlPath(id): UrlPath<String
     Ok(ok())
 }
 
-/// Image generation settings, for the UI.
 pub async fn get_settings(State(s): State<Shared>) -> Json<Value> {
     Json(s.get_settings().await)
 }
 
 #[derive(Deserialize)]
 pub struct KeyBody {
-    /// A pasted key: saved to the app's own key file.
     key: Option<String>,
-    /// Or a file that already holds the key: the config just points to it.
+    /// Path of a file holding the key, which stays where it is.
     file: Option<String>,
 }
 
-/// Set the OpenRouter API key, after checking it with OpenRouter.
 pub async fn set_key(State(s): State<Shared>, Json(b): Json<KeyBody>) -> ApiResult<Json<Value>> {
     Ok(Json(s.set_key(b.key.as_deref(), b.file.as_deref()).await?))
 }
 
-/// Forget the OpenRouter API key.
 pub async fn remove_key(State(s): State<Shared>) -> Json<Value> {
     Json(s.remove_key().await)
 }

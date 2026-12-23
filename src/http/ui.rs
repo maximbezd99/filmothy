@@ -1,11 +1,10 @@
-//! The UI's own files (page, scripts, styles), built into the app (see
-//! `build.rs`), each with a tag that changes with its content, so a browser
-//! that has it already gets a tiny "unchanged" reply.
+//! The UI's own files, built into the app by `build.rs`.
 
 use crate::app::Shared;
 use crate::media::hash_bytes;
 use axum::{
     Router,
+    extract::Path,
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
@@ -14,44 +13,61 @@ use std::sync::Arc;
 
 include!(concat!(env!("OUT_DIR"), "/ui.rs"));
 
-/// Each file's tag, in the order of `UI`.
+/// All but the page are served under `/v/<version>/`, so browsers keep them until the app is updated.
 pub struct Ui {
-    tags: Vec<String>,
+    /// Open pages reload when this changes.
+    pub version: String,
+    page: String,
 }
 
 impl Default for Ui {
     fn default() -> Ui {
-        Ui { tags: UI.iter().map(|f| content_tag(f.2)).collect() }
+        let bodies: String = UI.iter().map(|f| f.2).collect();
+        let version = format!("{:016x}", hash_bytes(bodies.as_bytes()));
+        let page = page(&version);
+        Ui { version, page }
     }
+}
+
+/// `index.html`, with where its files are, and all its modules named: found one import at a time,
+/// they'd take a round trip for each level of imports.
+fn page(version: &str) -> String {
+    let mut page = UI.iter().find(|f| f.0 == "/").unwrap().2.to_string();
+    let mut modules = String::new();
+    for (path, ..) in UI.iter().filter(|f| f.0 != "/") {
+        page = page.replace(&format!("\"{path}\""), &format!("\"/v/{version}{path}\""));
+        if path.ends_with(".js") {
+            modules += &format!("<link rel=\"modulepreload\" href=\"/v/{version}{path}\">\n");
+        }
+    }
+    page.replacen("</head>", &(modules + "</head>"), 1)
+}
+
+pub fn routes(router: Router<Shared>, ui: Ui) -> Router<Shared> {
+    let ui = Arc::new(ui);
+    let at_root = ui.clone();
+    router
+        .route("/", get(move |h: HeaderMap| async move { at_root.page(&h) }))
+        .route("/v/{version}/{*path}", get(move |Path((version, path)): Path<(String, String)>| async move { ui.file(&version, &path) }))
 }
 
 impl Ui {
-
-    /// Changes when any of the UI's files do: open pages then load the new ones.
-    pub fn version(&self) -> String {
-        content_tag(&self.tags.concat()).trim_matches('"').to_string()
-    }
-
-    fn file(&self, n: usize, req: &HeaderMap) -> Response {
-        let ((_, mime, body), etag) = (UI[n], self.tags[n].as_str());
-        let tag = HeaderValue::from_str(etag).unwrap();
-        if req.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').any(|t| t.trim() == etag)) {
-            return (StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response();
+    fn page(&self, req: &HeaderMap) -> Response {
+        let tag = format!("\"{}\"", self.version);
+        let known = req.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains(&tag));
+        let headers = [(header::ETAG, HeaderValue::from_str(&tag).unwrap())];
+        if known {
+            return (StatusCode::NOT_MODIFIED, headers).into_response();
         }
-        ([(header::CONTENT_TYPE, HeaderValue::from_static(mime)), (header::ETAG, tag)], body).into_response()
+        (headers, axum::response::Html(self.page.clone())).into_response()
     }
-}
 
-fn content_tag(body: &str) -> String {
-    format!("\"{:016x}\"", hash_bytes(body.as_bytes()))
-}
-
-/// A route for each of the UI's files.
-pub fn routes(mut router: Router<Shared>, ui: Ui) -> Router<Shared> {
-    let ui = Arc::new(ui);
-    for (n, (path, ..)) in UI.iter().enumerate() {
-        let ui = ui.clone();
-        router = router.route(path, get(move |h: HeaderMap| async move { ui.file(n, &h) }));
+    fn file(&self, version: &str, path: &str) -> Response {
+        let Some((_, mime, body)) = UI.iter().find(|f| f.0[1..] == *path && f.0 != "/") else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        // A page opened before an update gets today's file, which mustn't be kept under its version.
+        let keep = if version == self.version { "public, max-age=31536000, immutable" } else { "no-cache" };
+        ([(header::CONTENT_TYPE, HeaderValue::from_static(mime)), (header::CACHE_CONTROL, HeaderValue::from_static(keep))], *body).into_response()
     }
-    router
 }

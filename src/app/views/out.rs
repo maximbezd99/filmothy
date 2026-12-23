@@ -1,13 +1,9 @@
-//! What the app answers with. These are what the REST API returns, and they
-//! also make its OpenAPI description, so the two can't drift apart.
+//! What the REST API returns. Its OpenAPI description is made from these, `///` text included.
 
 use crate::board::{Generation, Item, Page, Tag, Zone, timeline::Timeline};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use utoipa::ToSchema;
-
-// These structs are what the API returns, and they also generate the OpenAPI
-// spec, so the two can't drift apart.
 
 /// An item as returned by the API.
 #[derive(Serialize, ToSchema)]

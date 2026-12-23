@@ -1,33 +1,182 @@
 // A large board on a phone: panning, pinching, tapping, editing.
-const { chromium } = require('./browser'); const ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, JSON.stringify(x));
-(async () => {
-  const br = await chromium.launch(); const c = await br.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true }); const p = await c.newPage(); p.setDefaultTimeout(8000);
-  const errs = []; p.on('pageerror', (e) => errs.push(e.message)); const cdp = await c.newCDPSession(p);
-  await p.goto(process.env.BASE); await p.evaluate(() => moodboard.scriptsReady); await p.waitForTimeout(700); await p.waitForTimeout(1200);
-  const at = async (s, x, y) => { await p.evaluate(([s, x, y]) => { Object.assign(moodboard.view, { s, x, y }); moodboard.applyView(); }, [s, x, y]); await p.waitForTimeout(900); };
-  const shot = (n) => p.screenshot({ path: `${process.env.OUT}/${n}.png` });
-  const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
-  ok('locked by default, page does not overflow', await p.evaluate(() => moodboard.locked && document.documentElement.scrollWidth <= innerWidth));
-  await at(.5, 20, 90); await shot('view');
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-  const frames = async (fn) => { await p.evaluate(() => { window.__f = []; window.__on = true; let l = performance.now(); const t = (n) => { __f.push(n - l); l = n; if (__on) requestAnimationFrame(t); }; requestAnimationFrame(t); }); await fn(); return p.evaluate(() => { __on = false; const s = __f.slice(2).sort((a, b) => a - b); return { median: Math.round(s[s.length >> 1]), p95: Math.round(s[Math.floor(s.length * .95)]), worst: Math.round(s.at(-1)) }; }); };
-  const missing = () => p.evaluate(() => { if (typeof moodboard === 'undefined') return 0; const see = { x0: -moodboard.view.x / moodboard.view.s, y0: -moodboard.view.y / moodboard.view.s, x1: (moodboard.vpRect.width - moodboard.view.x) / moodboard.view.s, y1: (moodboard.vpRect.height - moodboard.view.y) / moodboard.view.s }; return [...moodboard.items.keys()].filter((i) => moodboard.inside(moodboard.boxes.get(i), see) && !(moodboard.scene ? moodboard.scene.drawn.has(i) || moodboard.nodes.get(i)?._real : moodboard.nodes.has(i))).length; });
-  const v0 = await p.evaluate(() => ({ ...moodboard.view })); let miss = 0;
-  const pan = await frames(async () => { for (let k = 0; k < 4; k++) { await touch('touchStart', [[200, 650]]); for (let i = 1; i <= 20; i++) { await touch('touchMove', [[200, 650 - i * 25]]); if (i % 5 === 0) miss += await missing(); } await touch('touchEnd', []); } }); const v1 = await p.evaluate(() => ({ ...moodboard.view })); ok('one finger pans', v1.y < v0.y - 1500 && v1.s === v0.s && !miss, { ...pan, moved: Math.round(v0.y - v1.y), miss });
-  ok('panning selects nothing', await p.evaluate(() => !moodboard.selectedId));
-  const before = await p.evaluate(() => moodboard.view.s);
-  const pinch = await frames(async () => { for (const dir of [-1, 1]) { await touch('touchStart', [[195 - (dir < 0 ? 120 : 40), 400], [195 + (dir < 0 ? 120 : 40), 400]]); for (let i = 1; i <= 25; i++) { const d = dir < 0 ? 120 - i * 3.2 : 40 + i * 3.2; await touch('touchMove', [[195 - d, 400], [195 + d, 400]]); if (i % 5 === 0) miss += await missing(); } await touch('touchEnd', []); } }); ok('two fingers zoom, no gaps, and back to where it was', !miss && Math.abs(await p.evaluate(() => moodboard.view.s) / before - 1) < .07, { ...pinch, before, s: await p.evaluate(() => moodboard.view.s), miss });
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-  // a video: tap plays, controls while paused, the line can be dragged
-  const vid = await p.evaluate(() => { const i = [...moodboard.items.values()].find((i) => i.kind === 'video' && i.w <= 600 && i.w > 200); Object.assign(moodboard.view, { s: .5, x: 40 - i.x * .5, y: 250 - i.y * .5 }); moodboard.applyView(); return i.id; }); await p.waitForTimeout(900); const V = `.item[data-id="${vid}"] `;
-  const mid = async (q) => { const b = await (await p.$(V + q)).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2, b.width, b.height]; };
-  await p.touchscreen.tap(...(await mid('.vid-play')).slice(0, 2)); await p.waitForTimeout(1200); const codec = await p.evaluate((s) => { const v = document.querySelector(s + 'video'); return { has: !!v, err: v?.error?.code, paused: v?.paused }; }, V); ok('tap on play gives it a player', codec.has, codec);
-  await shot('video');
-  // an item: tap selects while locked; unlocked: toolbar fits on the screen
-  await p.evaluate(() => { moodboard.select(null); }); await p.evaluate(() => { const im = [...moodboard.items.values()].find((i) => i.kind === 'image' && i.w < 600); Object.assign(moodboard.view, { s: .5, x: 60 - im.x * .5, y: 250 - im.y * .5 }); moodboard.applyView(); }); await p.waitForTimeout(900); const txt = await p.evaluate(() => [...moodboard.nodes].map(([id, n]) => [id, n.getBoundingClientRect(), moodboard.items.get(id)]).find(([, r, it]) => it.kind === 'image' && r.x > 5 && r.right < 385 && r.y > 90 && r.bottom < 650)?.[0]);
-  if (txt) { const b = await (await p.$(`.item[data-id="${txt}"]`)).boundingBox(); await p.touchscreen.tap(b.x + b.width / 2, b.y + 30); await p.waitForTimeout(300); ok('locked: tap selects, no toolbar', await p.evaluate((i) => moodboard.selectedId === i && getComputedStyle(moodboard.nodes.get(i).querySelector('.tools')).display === 'none', txt)); await p.evaluate(() => moodboard.setLocked(false)); await p.waitForTimeout(500); await p.touchscreen.tap(b.x + b.width / 2, b.y + 30); await p.waitForTimeout(400); const r = await p.evaluate((i) => { const q = moodboard.nodes.get(i).querySelector('.tools-inner').getBoundingClientRect(); return [Math.round(q.x), Math.round(q.right), Math.round(q.y), Math.round(q.height)]; }, txt); ok('unlocked: toolbar on screen', r[0] >= 0 && r[1] <= 390 && r[2] > 0, r); } else ok('an image on screen to tap', false);
-  await shot('tools');
-  await p.evaluate(() => moodboard.setLocked(false)); const note = await p.evaluate(() => { moodboard.select(null); return [...moodboard.items.values()].find((i) => i.kind === 'text' && i.y > 0).id; }); await p.evaluate((i) => moodboard.focusItem(i), note); await p.waitForTimeout(700); const nb = await (await p.$(`.item[data-id="${note}"] .text`)).boundingBox(); await p.evaluate(() => moodboard.select(null)); for (let i = 0; i < 2; i++) { await p.touchscreen.tap(nb.x + 10, nb.y + nb.height / 2); await p.waitForTimeout(90); } await p.waitForTimeout(250); ok('double tap edits that text', await p.evaluate((i) => moodboard.editing?.closest('.item')?.dataset.id === i, note)); await p.keyboard.press('Escape'); await p.evaluate(() => { moodboard.select(null); let q; for (let y = 500; y < 25000 && !q; y += 100) for (let x = 0; x < 6000; x += 100) if (![...moodboard.boxes.values()].some((b) => x > b.x0 - 150 && x < b.x1 + 150 && y > b.y0 - 150 && y < b.y1 + 150)) { q = [x, y]; break; } Object.assign(moodboard.view, { s: 1, x: 200 - q[0], y: 450 - q[1] }); moodboard.applyView(); }); await p.waitForTimeout(500); for (let i = 0; i < 2; i++) { await p.touchscreen.tap(200, 450); await p.waitForTimeout(90); } await p.waitForTimeout(200); ok('double tap on empty board adds a text', await p.evaluate(() => moodboard.editing?.textContent === '' && !moodboard.editing.closest('.item').dataset.id)); await p.keyboard.press('Escape');
-  await p.evaluate(() => { moodboard.select(null); moodboard.openGen({ mode: 'video' }); }); await p.waitForTimeout(700); await shot('gen'); ok('nothing sticks out', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  ok('no errors', !errs.length, errs); process.exit(0);
-})().catch((e) => { console.log('CRASH', e.stack.slice(0, 500)); process.exit(1); });
+const {
+  PHONE, centerOf, countMissing, errors, itemSelector, newPage, ok, openBoard, run, setView, shot, touchWith,
+} = require('./browser');
+
+async function measureFrames(page, act) {
+  await page.evaluate(() => {
+    window.frameTimes = [];
+    window.measuring = true;
+    let last = performance.now();
+    const note = (now) => {
+      frameTimes.push(now - last);
+      last = now;
+      if (measuring) requestAnimationFrame(note);
+    };
+    requestAnimationFrame(note);
+  });
+  await act();
+  return page.evaluate(() => {
+    measuring = false;
+    const times = frameTimes.slice(2).sort((a, b) => a - b);
+    return {
+      median: Math.round(times[times.length >> 1]), p95: Math.round(times[Math.floor(times.length * .95)]), worst: Math.round(times.at(-1)),
+    };
+  });
+}
+
+// Puts a place on the board that's 150 px from any item at (200, 450) on the screen.
+function goToEmptyPlace() {
+  const boxes = [...moodboard.boxes.values()];
+  const isEmpty = (x, y) => !boxes.some((b) => x > b.x0 - 150 && x < b.x1 + 150 && y > b.y0 - 150 && y < b.y1 + 150);
+  let place;
+  for (let y = 500; y < 25000 && !place; y += 100) {
+    for (let x = 0; x < 6000 && !place; x += 100) if (isEmpty(x, y)) place = { x, y };
+  }
+  Object.assign(moodboard.view, { s: 1, x: 200 - place.x, y: 450 - place.y });
+  moodboard.applyView();
+}
+
+const viewOf = (page) => page.evaluate(() => ({ ...moodboard.view }));
+const deselect = (page) => page.evaluate(() => moodboard.select(null));
+const unlock = (page) => page.evaluate(() => moodboard.setLocked(false));
+
+async function showAt(page, id, left) {
+  await page.evaluate(([id, left]) => {
+    const item = moodboard.items.get(id);
+    Object.assign(moodboard.view, { s: .5, x: left - item.x * .5, y: 250 - item.y * .5 });
+    moodboard.applyView();
+  }, [id, left]);
+  await page.waitForTimeout(900);
+}
+
+async function doubleTap(page, x, y) {
+  for (let i = 0; i < 2; i++) {
+    await page.touchscreen.tap(x, y);
+    await page.waitForTimeout(90);
+  }
+}
+
+async function checkMoving(page) {
+  const session = await page.context().newCDPSession(page), touch = touchWith(session);
+  const slowDown = (rate) => session.send('Emulation.setCPUThrottlingRate', { rate });
+  await slowDown(4);
+  let missing = 0;
+  const start = await viewOf(page);
+  const panning = await measureFrames(page, async () => {
+    for (let k = 0; k < 4; k++) {
+      await touch('touchStart', [[200, 650]]);
+      for (let i = 1; i <= 20; i++) {
+        await touch('touchMove', [[200, 650 - i * 25]]);
+        if (i % 5 === 0) missing += await countMissing(page);
+      }
+      await touch('touchEnd', []);
+    }
+  });
+  const panned = await viewOf(page);
+  ok('one finger pans', panned.y < start.y - 1500 && panned.s === start.s && !missing,
+    { ...panning, moved: Math.round(start.y - panned.y), missing });
+  ok('panning selects nothing', await page.evaluate(() => !moodboard.selectedId));
+
+  const pinching = await measureFrames(page, async () => {
+    for (const [from, step] of [[120, -3.2], [40, 3.2]]) {
+      const fingers = (i) => [[195 - from - i * step, 400], [195 + from + i * step, 400]];
+      await touch('touchStart', fingers(0));
+      for (let i = 1; i <= 25; i++) {
+        await touch('touchMove', fingers(i));
+        if (i % 5 === 0) missing += await countMissing(page);
+      }
+      await touch('touchEnd', []);
+    }
+  });
+  const before = panned.s, after = (await viewOf(page)).s;
+  ok('two fingers zoom, no gaps, and back to where it was', !missing && Math.abs(after / before - 1) < .07,
+    { ...pinching, before, after, missing });
+  await slowDown(1);
+}
+
+async function checkVideo(page) {
+  const videoId = await page.evaluate(() =>
+    [...moodboard.items.values()].find((item) => item.kind === 'video' && item.w <= 600 && item.w > 200).id);
+  await showAt(page, videoId, 40);
+  const video = itemSelector(videoId) + ' ';
+  await page.touchscreen.tap(...await centerOf(page, video + '.vid-play'));
+  await page.waitForTimeout(1200);
+  const player = await page.evaluate((video) => {
+    const player = document.querySelector(video + 'video');
+    return { has: !!player, error: player?.error?.code, paused: player?.paused };
+  }, video);
+  ok('tap on play gives it a player', player.has, player);
+  await shot(page, 'video');
+}
+
+async function checkImage(page) {
+  await deselect(page);
+  await showAt(page, await page.evaluate(() => [...moodboard.items.values()].find((item) => item.kind === 'image' && item.w < 600).id), 60);
+  const image = await page.evaluate(() => [...moodboard.nodes].find(([id, node]) => {
+    const box = node.getBoundingClientRect();
+    return moodboard.items.get(id).kind === 'image' && box.x > 5 && box.right < 385 && box.y > 90 && box.bottom < 650;
+  })?.[0]);
+  if (image) {
+    const box = await (await page.$(itemSelector(image))).boundingBox(), tap = () => page.touchscreen.tap(box.x + box.width / 2, box.y + 30);
+    await tap();
+    await page.waitForTimeout(300);
+    ok('locked: tap selects, no toolbar', await page.evaluate((id) =>
+      moodboard.selectedId === id && getComputedStyle(moodboard.nodes.get(id).querySelector('.tools')).display === 'none', image));
+    await unlock(page);
+    await page.waitForTimeout(500);
+    await tap();
+    await page.waitForTimeout(400);
+    const tools = await page.evaluate((id) => {
+      const box = moodboard.nodes.get(id).querySelector('.tools-inner').getBoundingClientRect();
+      return { left: Math.round(box.x), right: Math.round(box.right), top: Math.round(box.y), height: Math.round(box.height) };
+    }, image);
+    ok('unlocked: toolbar on screen', tools.left >= 0 && tools.right <= 390 && tools.top > 0, tools);
+  } else ok('an image on screen to tap', false);
+  await shot(page, 'tools');
+}
+
+async function checkTexts(page) {
+  await unlock(page);
+  await deselect(page);
+  const text = await page.evaluate(() => [...moodboard.items.values()].find((item) => item.kind === 'text' && item.y > 0).id);
+  await page.evaluate((id) => moodboard.focusItem(id), text);
+  await page.waitForTimeout(700);
+  const words = await (await page.$(itemSelector(text) + ' .text')).boundingBox();
+  await deselect(page);
+  await doubleTap(page, words.x + 10, words.y + words.height / 2);
+  await page.waitForTimeout(250);
+  ok('double tap edits that text', await page.evaluate((id) => moodboard.editing?.closest('.item')?.dataset.id === id, text));
+  await page.keyboard.press('Escape');
+  await deselect(page);
+  await page.evaluate(goToEmptyPlace);
+  await page.waitForTimeout(500);
+  await doubleTap(page, 200, 450);
+  await page.waitForTimeout(200);
+  ok('double tap on empty board adds a text',
+    await page.evaluate(() => moodboard.editing?.textContent === '' && !moodboard.editing.closest('.item').dataset.id));
+  await page.keyboard.press('Escape');
+}
+
+run(async () => {
+  const page = await newPage({ ...PHONE, deviceScaleFactor: 3 });
+  await openBoard(page);
+  await page.waitForTimeout(1900);
+  ok('locked by default, page does not overflow',
+    await page.evaluate(() => moodboard.locked && document.documentElement.scrollWidth <= innerWidth));
+  await setView(page, { s: .5, x: 20, y: 90 });
+  await page.waitForTimeout(900);
+  await shot(page, 'view');
+
+  await checkMoving(page);
+  await checkVideo(page);
+  await checkImage(page);
+  await checkTexts(page);
+
+  await deselect(page);
+  await page.evaluate(() => moodboard.openGen({ mode: 'video' }));
+  await page.waitForTimeout(700);
+  await shot(page, 'gen');
+  ok('nothing sticks out', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  ok('no errors', !errors.length, errors);
+});

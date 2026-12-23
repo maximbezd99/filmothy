@@ -1,0 +1,84 @@
+#board { position: fixed; inset: 0; }
+#viewport {
+  position: absolute; inset: 0;
+  overflow: hidden;
+  cursor: default;
+  touch-action: none;
+}
+#viewport.panning { cursor: grabbing; }
+#viewport.space { cursor: grab; }
+#world { position: absolute; left: 0; top: 0; transform-origin: 0 0; --inv: 1; }
+#board-gl { position: absolute; left: 0; top: 0; pointer-events: none; }
+
+.float {
+  position: absolute; z-index: 20;
+  will-change: transform;   /* else Safari makes and drops its layer as something under it fades in, and it flickers */
+  display: flex; align-items: center;
+  background: var(--float);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+}
+@media (pointer: coarse) { .float { background: var(--surface); } }
+
+.corner { top: max(18px, env(safe-area-inset-top)); right: max(18px, env(safe-area-inset-right)); padding: 4px; }
+.topbar {
+  top: max(18px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); max-width: calc(100% - 36px);
+  padding: 4px 18px 4px 4px; gap: 6px;
+}
+#board-name { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.zoom { right: max(18px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); padding: 4px; gap: 2px; }
+#zoom-label {
+  min-width: 54px; height: 30px; border: 0; background: none; border-radius: 999px;
+  color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+#zoom-label:hover { background: var(--hover); color: var(--ink); }
+
+#empty-hint {
+  position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
+  text-align: center; pointer-events: none;
+  color: var(--ink-2);
+  width: min(440px, calc(100% - 32px));
+}
+#empty-hint h2 { font-weight: 600; font-size: 34px; letter-spacing: -0.03em; color: var(--ink); margin: 0 0 12px; }
+#empty-hint p { margin: 0 0 8px; line-height: 1.6; }
+#empty-hint .keys { color: var(--muted); font-size: 13px; margin-top: 24px; }
+body.locked #empty-hint .keys { display: none; }
+
+#drop-overlay {
+  position: fixed; inset: 12px; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  border: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  pointer-events: none;
+  animation: fade .12s ease;
+}
+#drop-overlay div {
+  background: var(--surface); color: var(--ink);
+  padding: 12px 22px; border-radius: 999px;
+  box-shadow: var(--shadow);
+  font-weight: 500;
+}
+
+.lock-btn.on { color: var(--accent); }
+body.locked .dock,
+body.locked .gen,
+body.locked .item .tools,
+body.locked .item .handle,
+body.locked .undo-btn,
+body.locked .zoom .undo-sep:not(.lock-sep),
+body.locked .pg-act,
+body.locked .pg-foot,
+body.locked .gd-regen { display: none !important; }
+
+@media (max-width: 640px) {
+  .corner { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
+  .topbar { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); max-width: calc(100% - 132px); }
+  .zoom { right: max(12px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
+}
+/* pinching does it */
+@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) { #zoom-in, #zoom-out { display: none; } }
+/* the add bar takes the width */
+@media (max-width: 600px) { body:not(.locked) .rail ~ .zoom { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 64px); } }

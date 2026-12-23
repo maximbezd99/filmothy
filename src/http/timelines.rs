@@ -1,10 +1,7 @@
-//! Timelines: video edits on the open board. Make one, put clips of other items
-//! on its tracks with edits, look at frames of it, hear how loud it is, and
-//! render it to a video.
-
 use super::ApiResult;
-use crate::app::{EditHow, EditOut, ErrorOut, FramesQuery, LevelsOut, LiveOut, LivePart, Quality, NewTimeline, RenderBody, RenderOut, Shared, TimelineView};
+use crate::app::{EditHow, EditOut, ErrorOut, FramesQuery, LevelsOut, LiveOut, LivePart, NewTimeline, RenderBody, RenderOut, Shared, TimelineView};
 use crate::board::timeline::{Op, Timeline, read_ops};
+use crate::media::render::Quality;
 use axum::{
     Json,
     body::Body,
@@ -220,7 +217,6 @@ pub async fn live(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Query(q
     Ok(r)
 }
 
-/// The pieces as they come (a body sent as it's made).
 struct Pieces(tokio::sync::mpsc::Receiver<Vec<u8>>);
 
 impl futures_core::Stream for Pieces {
@@ -250,26 +246,6 @@ pub struct LevelsQuery {
     responses((status = 200, description = "The levels", body = LevelsOut)))]
 pub async fn levels(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Query(q): Query<LevelsQuery>) -> ApiResult<Json<LevelsOut>> {
     Ok(Json(s.timeline_levels(&id, q.from, q.to, q.step).await?))
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct CardQuery {
-    /// The text clip's id.
-    clip: String,
-    /// Width in pixels (default 960).
-    width: Option<u32>,
-}
-
-/// A text clip's title card
-///
-/// The see-through PNG a text clip is rendered as (the app's preview shows it).
-#[utoipa::path(get, path = "/api/timelines/{id}/card", tag = "timelines",
-    params(("id" = String, Path, description = "The timeline's item id"), CardQuery),
-    responses((status = 200, description = "The card", content_type = "image/png", body = crate::http::items::FileBytes)))]
-pub async fn card(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Query(q): Query<CardQuery>) -> ApiResult<Response> {
-    let png = s.title_card(&id, &q.clip, q.width.unwrap_or(960)).await?;
-    Ok(picture("image/png", png, &[]))
 }
 
 /// Render a timeline
@@ -310,7 +286,8 @@ pub async fn stop_render(State(s): State<Shared>, UrlPath(id): UrlPath<String>) 
 }
 
 fn picture(mime: &'static str, bytes: Vec<u8>, headers: &[(&'static str, String)]) -> Response {
-    let mut r = ([(header::CONTENT_TYPE, HeaderValue::from_static(mime)), (header::CACHE_CONTROL, HeaderValue::from_static("no-store"))], bytes).into_response();
+    let kind = (header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    let mut r = ([kind, (header::CACHE_CONTROL, HeaderValue::from_static("no-store"))], bytes).into_response();
     for (k, v) in headers {
         if let Ok(v) = HeaderValue::from_str(v) {
             r.headers_mut().insert(*k, v);
@@ -319,7 +296,6 @@ fn picture(mime: &'static str, bytes: Vec<u8>, headers: &[(&'static str, String)
     r
 }
 
-/// The timelines' routes.
 pub fn routes(r: axum::Router<Shared>) -> axum::Router<Shared> {
     use axum::routing::{get as on_get, post as on_post};
     r.route("/api/timelines", on_post(create).get(list))
@@ -329,7 +305,6 @@ pub fn routes(r: axum::Router<Shared>) -> axum::Router<Shared> {
         .route("/api/timelines/{id}/frames", on_get(frames))
         .route("/api/timelines/{id}/live", on_get(live))
         .route("/api/timelines/{id}/levels", on_get(levels))
-        .route("/api/timelines/{id}/card", on_get(card))
         .route("/api/timelines/{id}/render", on_post(render))
         .route("/api/renders/{id}", on_get(render_status).delete(stop_render))
 }

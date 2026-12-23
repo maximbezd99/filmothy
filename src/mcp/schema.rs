@@ -1,11 +1,8 @@
-//! A tool's `inputSchema`, from the type of its arguments: the schema utoipa
-//! derives, made plain for assistants (one object, everything inline, a field
-//! that may be left out is simply not required).
+//! A tool's `inputSchema`: what utoipa derives for its arguments, made plain for assistants.
 
 use serde_json::{Map, Value};
 use utoipa::{PartialSchema, ToSchema, openapi::{RefOr, schema::Schema}};
 
-/// The `inputSchema` of a tool taking `T`.
 pub fn of<T: ToSchema + PartialSchema>() -> Value {
     let mut named: Vec<(String, RefOr<Schema>)> = vec![];
     T::schemas(&mut named);
@@ -20,8 +17,6 @@ pub fn of<T: ToSchema + PartialSchema>() -> Value {
     v
 }
 
-/// `v` with references put in place, `allOf`s (flattened fields) merged, and
-/// "or null" left out.
 fn plain(v: Value, named: &Map<String, Value>) -> Value {
     let Value::Object(mut o) = v else {
         return match v {
@@ -30,14 +25,14 @@ fn plain(v: Value, named: &Map<String, Value>) -> Value {
         };
     };
     if let Some(Value::String(r)) = o.remove("$ref") {
-        // (what the type says of itself gives way to what the field says)
+        // The field's description stands, never its type's.
         let name = r.rsplit('/').next().unwrap_or_default();
         let Some(Value::Object(mut s)) = named.get(name).map(|s| plain(s.clone(), named)) else { return Value::Object(o) };
         s.remove("description");
         s.extend(o);
         return Value::Object(s);
     }
-    // (an optional field: one of the type, or null)
+    // Optional fields come as "the type, or null".
     for key in ["oneOf", "anyOf"] {
         if let Some(Value::Array(alts)) = o.get(key) {
             let real: Vec<&Value> = alts.iter().filter(|a| a.get("type") != Some(&Value::from("null"))).collect();
@@ -64,14 +59,13 @@ fn plain(v: Value, named: &Map<String, Value>) -> Value {
             }
         }
     }
-    // (the type in Rust, which says nothing to an assistant)
+    // `format` is the type in Rust, which says nothing to an assistant.
     for key in ["default", "format"] {
         o.remove(key);
     }
     Value::Object(o.into_iter().map(|(k, v)| (k, plain(v, named))).collect())
 }
 
-/// Put an object schema's properties and requirements into `o`.
 fn merge(o: &mut Map<String, Value>, p: Map<String, Value>) {
     for (k, v) in p {
         match (k.as_str(), o.get_mut(&k)) {

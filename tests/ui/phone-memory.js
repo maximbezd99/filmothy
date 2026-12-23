@@ -1,12 +1,71 @@
 // Pinching on a phone must not use much memory: iPhones close a page that does.
-const { chromium } = require('./browser'); const ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, JSON.stringify(x));
-(async () => { const b = await chromium.launch(); const c = await b.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 }, deviceScaleFactor: 3 }); const p = await c.newPage(); p.on('pageerror', (e) => ok('no errors', false, e.message));
- await p.addInitScript(() => { const M = window.__m = { tex: 0, texMax: 0, made: 0, madeMB: 0, bmp: 0, bmpMax: 0 }; const ct = GPUDevice.prototype.createTexture; GPUDevice.prototype.createTexture = function (d) { const t = ct.call(this, d), n = d.size[0] * d.size[1] * 4 / 1e6; M.tex += n; M.made++; M.madeMB += n; M.texMax = Math.max(M.texMax, M.tex); const ds = t.destroy.bind(t); t.destroy = () => { M.tex -= n; ds(); }; return t; }; const W = Worker; window.Worker = class extends W { constructor(...a) { super(...a); this.addEventListener('message', ({ data }) => { if (data.bmp) { const n = data.w * data.h * 4 / 1e6; M.bmp += n; M.bmpMax = Math.max(M.bmpMax, M.bmp); const cl = data.bmp.close.bind(data.bmp); data.bmp.close = () => { M.bmp -= n; cl(); }; } }); } };
- });
- await p.goto(process.env.BASE); await p.evaluate(() => moodboard.scriptsReady); await p.waitForTimeout(700);
- const now = () => p.evaluate(() => ({ ...__m, ...moodboard.scene.stats(), zoom: moodboard.view.s }));
- await p.evaluate(() => { Object.assign(moodboard.view, { s: 1, x: -600, y: -2500 }); moodboard.applyView(); }); await p.waitForTimeout(2500);
- await p.waitForFunction(() => { const s = moodboard.scene.stats(); return !s.making && !s.todo; }, null, { timeout: 45000 });
- const cdp = await c.newCDPSession(p); const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
- for (const dir of [-1, 1, -1, 1, -1]) { const was = await now(); await touch('touchStart', [[195 - (dir < 0 ? 170 : 40), 400], [195 + (dir < 0 ? 170 : 40), 400]]); for (let i = 1; i <= 30; i++) { const d = dir < 0 ? 170 - i * 4.3 : 40 + i * 4.3; await touch('touchMove', [[195 - d, 400], [195 + d, 400]]); await p.waitForTimeout(20); } await touch('touchEnd', []); await p.waitForTimeout(1200); const is = await now(), made = is.made - was.made, mb = Math.round(is.madeMB - was.madeMB); if (dir < 0) ok('pinched out: few new pictures', is.zoom < was.zoom && made < 200 && mb < 50, { made, mb, zoom: is.zoom }); }
- const end = await now(); ok('never much graphics memory', end.texMax < 70, Math.round(end.texMax) + ' MB'); ok('few pictures waiting', end.bmpMax < 30, Math.round(end.bmpMax) + ' MB'); process.exit(0); })().catch((e) => { console.log('CRASH', e.message); process.exit(1); });
+const { newPage, ok, openBoard, PHONE, run, setView, touchWith, waitTillStill } = require('./browser');
+
+// Counts the page's textures and the pictures its workers sent that wait to become one, in MB (window.memory).
+function watchMemory() {
+  const memory = window.memory = { textures: 0, mostTextures: 0, texturesMade: 0, madeMB: 0, waiting: 0, mostWaiting: 0 };
+  const createTexture = GPUDevice.prototype.createTexture;
+  GPUDevice.prototype.createTexture = function (options) {
+    const texture = createTexture.call(this, options), size = options.size[0] * options.size[1] * 4 / 1e6;
+    memory.textures += size;
+    memory.texturesMade++;
+    memory.madeMB += size;
+    memory.mostTextures = Math.max(memory.mostTextures, memory.textures);
+    const destroy = texture.destroy.bind(texture);
+    texture.destroy = () => {
+      memory.textures -= size;
+      destroy();
+    };
+    return texture;
+  };
+  window.Worker = class extends Worker {
+    constructor(...args) {
+      super(...args);
+      this.addEventListener('message', ({ data }) => {
+        if (!data.bmp) return;
+        const size = data.w * data.h * 4 / 1e6, close = data.bmp.close.bind(data.bmp);
+        memory.waiting += size;
+        memory.mostWaiting = Math.max(memory.mostWaiting, memory.waiting);
+        data.bmp.close = () => {
+          memory.waiting -= size;
+          close();
+        };
+      });
+    }
+  };
+}
+
+run(async () => {
+  const page = await newPage({ ...PHONE, viewport: { width: 390, height: 800 }, deviceScaleFactor: 3 }, 30000);
+  page.on('pageerror', (e) => ok('no errors', false, e.message));
+  await page.addInitScript(watchMemory);
+  await openBoard(page);
+  await page.waitForTimeout(700);
+  await setView(page, { s: 1, x: -600, y: -2500 });
+  await page.waitForTimeout(2500);
+  await waitTillStill(page);
+
+  const touch = touchWith(await page.context().newCDPSession(page));
+  const stateNow = () => page.evaluate(() => ({ ...memory, zoom: moodboard.view.s }));
+  const pinch = async (from, step) => {
+    const fingers = (i) => [[195 - from - i * step, 400], [195 + from + i * step, 400]];
+    await touch('touchStart', fingers(0));
+    for (let i = 1; i <= 30; i++) {
+      await touch('touchMove', fingers(i));
+      await page.waitForTimeout(20);
+    }
+    await touch('touchEnd', []);
+    await page.waitForTimeout(1200);
+  };
+  for (const out of [true, false, true, false, true]) {
+    const before = await stateNow();
+    if (out) await pinch(170, -4.3);
+    else await pinch(40, 4.3);
+    const after = await stateNow();
+    const made = after.texturesMade - before.texturesMade, mb = Math.round(after.madeMB - before.madeMB);
+    if (out) ok('pinched out: few new pictures', after.zoom < before.zoom && made < 200 && mb < 50, { made, mb, zoom: after.zoom });
+  }
+  const end = await stateNow();
+  ok('never much graphics memory', end.mostTextures < 70, Math.round(end.mostTextures) + ' MB');
+  ok('few pictures waiting', end.mostWaiting < 30, Math.round(end.mostWaiting) + ' MB');
+});

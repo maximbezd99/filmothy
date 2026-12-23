@@ -1,11 +1,6 @@
-//! What changed between two versions of a timeline, said a line a change: which
-//! clips moved and by how much, were trimmed, added or removed, which tracks
-//! changed. So an edit (or a dry run of one) can be read without comparing.
-
-use super::keys::secs;
+use super::rules::secs;
 use super::model::{Clip, Timeline, Track, TrackKind};
 
-/// What's different in `b` from `a`. `name`: what a clip shows, said briefly.
 pub fn changes(a: &Timeline, b: &Timeline, name: &dyn Fn(&Clip) -> String) -> Vec<String> {
     let mut out = vec![];
     if (a.width, a.height) != (b.width, b.height) {
@@ -38,7 +33,6 @@ pub fn changes(a: &Timeline, b: &Timeline, name: &dyn Fn(&Clip) -> String) -> Ve
     out
 }
 
-/// A clip's change, if it changed.
 fn clip_change(was_on: &Track, was: &Clip, on: &Track, c: &Clip, name: &dyn Fn(&Clip) -> String) -> Option<String> {
     let close = |x: f64, y: f64| (x - y).abs() < 1e-6;
     let mut what = vec![];
@@ -73,7 +67,6 @@ fn clip_change(was_on: &Track, was: &Clip, on: &Track, c: &Clip, name: &dyn Fn(&
     (!what.is_empty()).then(|| format!("{}: {}", c.id, what.join("; ")))
 }
 
-/// Tracks added, removed, reordered or changed.
 fn tracks(a: &Timeline, b: &Timeline, out: &mut Vec<String>) {
     let find = |tl: &Timeline, id: &str| tl.tracks.iter().find(|t| t.id == id).cloned();
     for t in &b.tracks {
@@ -85,7 +78,11 @@ fn tracks(a: &Timeline, b: &Timeline, out: &mut Vec<String>) {
         if was.name != t.name {
             what.push(format!("renamed {} → {}", was.name, t.name));
         }
-        for (x, y, on, off) in [(was.muted, t.muted, "muted", "unmuted"), (was.hidden, t.hidden, "hidden", "shown"), (was.solo, t.solo, "soloed", "not soloed"), (was.locked, t.locked, "locked", "unlocked")] {
+        let flags = [
+            (was.muted, t.muted, "muted", "unmuted"), (was.hidden, t.hidden, "hidden", "shown"),
+            (was.solo, t.solo, "soloed", "not soloed"), (was.locked, t.locked, "locked", "unlocked"),
+        ];
+        for (x, y, on, off) in flags {
             if x != y {
                 what.push(if y { on } else { off }.to_string());
             }

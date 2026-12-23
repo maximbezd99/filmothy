@@ -1,0 +1,82 @@
+.item { position: absolute; cursor: grab; user-select: none; -webkit-user-select: none; }
+.item:active { cursor: grabbing; }
+#viewport.space .item { cursor: grab; }
+body.locked .item { cursor: inherit; }
+/* the graphics card draws what these show */
+.item.card > img, .item.card > .text, .item.card > .caption { opacity: 0 !important; }
+.item.image img {
+  display: block; width: 100%; height: auto;
+  border-radius: 3px;
+  pointer-events: none;
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+}
+.item.image img.loaded { opacity: 1; }
+@media (pointer: coarse) { .item.image img { box-shadow: none; } }
+/* it would fall over the ring around the item, which is drawn underneath */
+.item.selected.image img, .item.selected .vid, .item.selected.timeline .tl, .item.selected.audio .aud { box-shadow: none; }
+
+.item .caption {
+  margin-top: 10px; padding: 0 2px;
+  font-size: 13px; line-height: 1.45; color: var(--ink-2);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.item .caption:empty:not([contenteditable]) { display: none; }
+
+.item.text .text {
+  font-family: var(--sans);
+  font-weight: 450;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 2px 0;
+  min-height: 1.2em;
+}
+
+[contenteditable] { cursor: text; user-select: text; -webkit-user-select: text; outline: none; }
+.caption[contenteditable]:empty::before { content: "Write a caption…"; color: var(--muted); }
+.text[contenteditable]:empty::before { content: "Start typing…"; color: var(--muted); }
+
+.item .handle {
+  position: absolute; right: 0; bottom: 0;
+  width: 12px; height: 12px;
+  transform: translate(calc(50% + 5px * var(--inv)), calc(50% + 5px * var(--inv))) scale(var(--inv));
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  box-shadow: var(--shadow-sm);
+  cursor: nwse-resize;
+  display: none;
+}
+.item.selected .handle { display: block; }
+@media (pointer: coarse) {
+  .item .handle { width: 22px; height: 22px; }
+  .item .handle::after { content: ""; position: absolute; inset: -12px; }
+}
+
+.tools {
+  position: absolute; right: 0; bottom: 100%;
+  transform: scale(var(--inv)) translateX(var(--tdx, 0px)); transform-origin: bottom right;
+  padding-bottom: 14px;
+  display: none;
+}
+.tools.below { bottom: auto; top: 100%; padding-bottom: 0; padding-top: 14px; transform-origin: top right; }
+.item.selected .tools { display: block; }
+.tools-inner {
+  display: flex; align-items: center; gap: 1px; padding: 3px;
+  background: var(--float);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+}
+.tools .icon-btn { width: 32px; height: 32px; }
+.tools .icon-btn.del:hover { color: var(--danger); }
+.tools .divider { width: 1px; height: 16px; background: var(--hairline); margin: 0 3px; }
+.aa { font-family: var(--sans); font-weight: 500; line-height: 1; }
+.aa.sm { font-size: 12px; }
+.aa.lg { font-size: 17px; }
+@media (pointer: coarse) {
+  .tools-inner { background: var(--surface); }
+  .tools .icon-btn { width: 42px; height: 42px; }
+}

@@ -1,10 +1,5 @@
-//! Video models and making a video with OpenRouter's Videos API.
+//! Models differ a lot in what they take and how they're billed, so only those in `PROFILES` are offered.
 //! Docs: https://openrouter.ai/docs/guides/overview/multimodal/video-generation
-//!
-//! Video models differ a lot in what they take and how they're billed, so only
-//! the ones listed in `PROFILES` are offered. Their limits (lengths, shapes,
-//! resolutions, frames) and prices come from OpenRouter's model list; what the
-//! list doesn't say in a uniform way (how to read the prices) is in the profile.
 
 use super::{Client, unreachable};
 use crate::error::Error;
@@ -14,11 +9,8 @@ use serde_json::Value;
 use std::time::Duration;
 use utoipa::ToSchema;
 
-// ---------- the models offered ----------
-
-/// How a model's `pricing_skus` are to be read.
 enum Billing {
-    /// Per second, with or without sound: `duration_seconds_with_audio[_720p]`.
+    /// Per second: `duration_seconds_with_audio[_720p]`, and `_without_audio`.
     SecondsByAudio,
     /// Per second: `<prefix>[_720p]`.
     Seconds(&'static str),
@@ -32,16 +24,14 @@ struct Profile {
     references: References,
 }
 
-/// Reference images: pictures that guide the video without being a frame of
-/// it. OpenRouter's catalog doesn't say who takes them or how many, so this
-/// comes from each model's own documentation.
+/// From each model's own documentation: OpenRouter's catalog doesn't say.
 struct References {
     max: u32,
-    /// How a prompt points at image number n (counted from 1).
+    /// How a prompt names image n, counted from 1.
     name: fn(usize) -> String,
     /// The only length that works with references, if there's just one.
     seconds: Option<u32>,
-    /// The highest resolution that works with references, if it's not the model's own.
+    /// The highest that works with references, if it's not the model's own.
     resolution: Option<&'static str>,
 }
 
@@ -49,13 +39,12 @@ const fn up_to(max: u32) -> References {
     References { max, name: |n| format!("Image {n}"), seconds: None, resolution: None }
 }
 
-/// To offer another model, add it here (it has to be in OpenRouter's video
-/// model list, and make videos from text and first/last frames).
+/// The preferred one first. Each has to be in OpenRouter's video model list.
 const PROFILES: &[Profile] = &[
     Profile { id: "google/veo-3.1-fast", billing: Billing::SecondsByAudio, references: References { seconds: Some(8), ..up_to(3) } },
     Profile { id: "google/veo-3.1", billing: Billing::SecondsByAudio, references: References { seconds: Some(8), ..up_to(3) } },
     Profile { id: "google/veo-3.1-lite", billing: Billing::SecondsByAudio, references: up_to(0) },
-    // (Seedance 2.6 takes 30, but that's more than is any use here)
+    // Takes 30, but that's more than is any use here.
     Profile { id: "bytedance/seedance-2.6", billing: Billing::Tokens, references: up_to(16) },
     Profile { id: "bytedance/seedance-2.5-flash", billing: Billing::Tokens, references: up_to(10) },
     Profile { id: "alibaba/wan-3.0", billing: Billing::Seconds("duration_seconds"), references: up_to(10) },
@@ -66,7 +55,7 @@ const PROFILES: &[Profile] = &[
         references: References { name: |n| format!("<IMAGE_{}>", n - 1), resolution: Some("720p"), ..up_to(14) },
     },
     Profile { id: "runway/gen-4.5", billing: Billing::Seconds("cents_per_second_output"), references: up_to(0) },
-    // (made at its default quality, "high")
+    // Priced at its default quality, "high".
     Profile { id: "black-forest-labs/flux-3-1-video", billing: Billing::Seconds("cents_per_second_output_high"), references: up_to(8) },
 ];
 
@@ -132,7 +121,6 @@ pub struct VideoPrice {
     pub per_second_references: Option<f64>,
 }
 
-/// Roughly how many pixels a frame has at a resolution.
 fn pixels(resolution: &str) -> f64 {
     match resolution {
         "360p" => 640.0 * 360.0,
@@ -146,14 +134,14 @@ fn pixels(resolution: &str) -> f64 {
     }
 }
 
-/// A price in US dollars: the one for this resolution, or else the general one.
+/// In US dollars.
 fn sku(skus: &Value, key: &str, resolution: &str) -> Option<f64> {
     let get = |k: &str| skus[k].as_str().and_then(|v| v.parse::<f64>().ok()).or_else(|| skus[k].as_f64());
     let v = get(&format!("{key}_{}", resolution.to_lowercase())).or_else(|| get(key))?;
     Some(if key.contains("cents") { v / 100.0 } else { v })
 }
 
-/// US dollars per second of video: with sound, and without if that differs.
+/// US dollars per second: with sound, and without if that differs.
 fn price(billing: &Billing, skus: &Value, resolution: &str) -> Option<(f64, Option<f64>)> {
     let look = |key: &str| sku(skus, key, resolution);
     match billing {
@@ -170,7 +158,6 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect()
 }
 
-/// The models we offer, as OpenRouter describes them.
 fn read_models(body: &Value) -> Vec<VideoModel> {
     let all = body["data"].as_array().map(Vec::as_slice).unwrap_or_default();
     PROFILES
@@ -179,7 +166,7 @@ fn read_models(body: &Value) -> Vec<VideoModel> {
             let m = all.iter().find(|m| m["id"] == p.id)?;
             let mut resolutions = strings(&m["supported_resolutions"]);
             resolutions.sort_by(|a, b| pixels(a).total_cmp(&pixels(b)));
-            // (-1 means "you choose": left out, as the price would be anyone's guess)
+            // -1 means "you choose": left out, as its price would be anyone's guess.
             let mut durations: Vec<u32> = m["supported_durations"].as_array().into_iter().flatten()
                 .filter_map(|d| d.as_u64()).map(|d| d as u32).collect();
             durations.sort();
@@ -203,7 +190,7 @@ fn read_models(body: &Value) -> Vec<VideoModel> {
                 last_frame: frames.iter().any(|f| f == "last_frame"),
                 prices: resolutions.iter().filter_map(|r| {
                     let (per_second, per_second_silent) = price(&p.billing, skus, r)?;
-                    // (FLUX has a dearer rate for videos made with references)
+                    // FLUX has a dearer rate for videos made with references.
                     let per_second_references = match p.billing {
                         Billing::Seconds(k) if k.contains("_output_") && p.references.max > 0 => {
                             sku(skus, &k.replace("_output_", "_reference_"), r).filter(|x| *x != per_second)
@@ -226,12 +213,10 @@ fn read_models(body: &Value) -> Vec<VideoModel> {
         .collect()
 }
 
-/// How a prompt to this model points at reference image n (counted from 1).
 pub fn image_name(model: &str) -> fn(usize) -> String {
     PROFILES.iter().find(|p| p.id == model).map_or(up_to(0).name, |p| p.references.name)
 }
 
-/// How a job is going.
 pub enum Check {
     Waiting(Option<u32>),
     Done(Vec<u8>, Option<f64>),
@@ -241,7 +226,6 @@ pub enum Check {
 }
 
 impl Client {
-    /// The video models that can be used, the preferred one first.
     pub async fn video_models(&self) -> Result<Vec<VideoModel>, Error> {
         let fail = |e: reqwest::Error| Error::upstream(format!("couldn't load the video model list from OpenRouter: {e}"));
         let body: Value = self.http.get(self.url("/videos/models")).send().await.map_err(fail)?
@@ -253,7 +237,7 @@ impl Client {
         Ok(list)
     }
 
-    /// Hand a job to OpenRouter: returns its id and where to ask about it.
+    /// -> the job's id, and where to ask about it.
     pub async fn submit_video(&self, key: &str, req: &Value) -> Result<(String, String), Error> {
         // It may have started even though we didn't hear back, and trying again would pay twice.
         const UNSURE: &str = "the video may have been started anyway, so check openrouter.ai/activity before trying again";
@@ -276,8 +260,6 @@ impl Client {
         Ok((id, url))
     }
 
-    /// Ask how job `id` is going (at `polling_url`, if that's really
-    /// OpenRouter's), and fetch the video when it's done.
     pub async fn check_video(&self, key: &str, id: &str, polling_url: &str) -> Check {
         let trouble = |m: String| Check::Trouble(m, None);
         let poll = if self.trusted(polling_url) { polling_url.to_string() } else { self.url(&format!("/videos/{id}")) };

@@ -1,42 +1,37 @@
-//! Timelines: video edits on the board. Each is an item whose file
-//! (`timelines/<name>.json`) holds tracks of clips, every clip a stretch of
-//! another item on the board (a video, an image, a text, a sound). Nothing is
-//! copied: a clip names its item.
-//!
-//! A timeline is changed by edits (`Op`), made all at once or not at all, or
-//! replaced whole; either way it's checked first (`check`), so its file always
-//! holds a timeline that can be played. One changed outside the app is read
-//! as it is, and its clips that can't be shown are said to be (`plan`).
+//! Timelines: video edits, each an item whose file holds tracks of clips of other items. One is checked
+//! before it's kept, so only a file changed outside the app can hold a wrong one.
 
 mod check;
 mod diff;
 mod group;
-mod keys;
+mod handles;
 mod model;
 mod ops;
 mod place;
 mod plan;
+mod rules;
 
-pub use model::{Clip, ClipFit, Timeline, Track, TrackKind, shape_of};
 pub use diff::changes;
-pub use keys::secs;
+pub use model::{Clip, ClipFit, Timeline, Track, TrackKind, shape_of};
 pub use ops::{Op, read_ops, shape};
-pub use place::{Mode, STILL_SECONDS, Source, fits};
-pub use plan::Found;
+pub use place::Mode;
+pub use rules::secs;
+
+use place::ClipSource;
+use plan::ClipMedia;
 
 use super::names::{relative, unique_path};
 use super::{Board, Item, Kind, Place, TIMELINE_PANEL, TIMELINES_DIR, sanitize};
-use crate::error::{Error, Kind as ErrorKind, Result};
+use crate::error::{Error, ErrorKind, Result};
 use crate::media::render::Plan;
 use std::{fs, path::Path};
 
 impl Board {
-    /// Add a timeline called `name`.
     pub fn add_timeline(&mut self, name: &str, tl: Timeline, place: Place) -> Result<Item> {
         let tl = check::checked(tl, &|i, f| self.clip_source(i, f), None)?;
         let w = place.w.unwrap_or(Kind::Timeline.default_width()).max(200.0);
         let h = w * tl.height as f64 / tl.width as f64 + TIMELINE_PANEL;
-        let place = self.settle(place, w, h)?;
+        let place = self.resolve_place(place, w, h)?;
         let page = self.page_for(place.page.as_deref())?;
         let name = name.trim();
         let name = if name.is_empty() { "Timeline" } else { name };
@@ -45,14 +40,12 @@ impl Board {
         self.forget(&file);
         fs::write(&dest, pretty(&tl))?;
         let at = self.place(&place, &page);
-        let (id, z) = (self.new_id(), self.next_z());
-        let mut item = Item::new(id, Kind::Timeline, file, at, w, z, page);
+        let mut item = self.new_item(Kind::Timeline, file, at, w, page);
         item.caption = name.chars().take(80).collect();
         self.push(item.clone());
         Ok(item)
     }
 
-    /// A timeline item and its timeline, as its file says now.
     pub fn timeline(&self, id: &str) -> Result<(Item, Timeline)> {
         let item = self.item(id).ok_or_else(|| Error::not_found(format!("there's no item \"{id}\"")))?;
         if item.kind != Kind::Timeline {
@@ -62,22 +55,8 @@ impl Board {
         Ok((item.clone(), tl))
     }
 
-    /// Make `ops` on a timeline, all or none. `rev`: refuse if it isn't at that
-    /// revision any more. -> the item, the timeline, and what each edit did.
-    pub fn edit_timeline(&mut self, id: &str, ops: &[Op], rev: Option<u64>) -> Result<(Item, Timeline, Vec<String>)> {
-        let e = self.try_edit(id, None, ops, rev)?;
-        self.keep_edit(&e)?;
-        Ok((e.item, e.after, e.did))
-    }
-
-    /// What `ops` would make of a timeline, without keeping it (a dry run).
-    pub fn try_timeline_edit(&self, id: &str, ops: &[Op], rev: Option<u64>) -> Result<(Item, Timeline, Vec<String>)> {
-        let e = self.try_edit(id, None, ops, rev)?;
-        Ok((e.item, e.after, e.did))
-    }
-
-    /// What `ops` would make of a timeline, without keeping it; made on `base` (the
-    /// timeline as it was at an earlier revision: going back to it) if that's given.
+    /// `base`: start from the timeline as it was at an earlier revision, to go back to it.
+    /// `rev`: refuse if it isn't at that revision any more.
     pub fn try_edit(&self, id: &str, base: Option<Timeline>, ops: &[Op], rev: Option<u64>) -> Result<Edited> {
         let (item, before) = self.timeline(id)?;
         same_rev(&before, rev)?;
@@ -91,12 +70,10 @@ impl Board {
         Ok(Edited { item, before, after, did })
     }
 
-    /// Keep an edit that was tried.
     pub fn keep_edit(&mut self, e: &Edited) -> Result<()> {
         self.keep_timeline(&e.item, &e.after)
     }
 
-    /// Put a whole new timeline in place of one (checked first).
     pub fn replace_timeline(&mut self, id: &str, tl: Timeline, rev: Option<u64>) -> Result<(Item, Timeline)> {
         let (item, now) = self.timeline(id)?;
         same_rev(&now, rev)?;
@@ -116,35 +93,32 @@ impl Board {
         Ok(())
     }
 
-    /// What a timeline shows and plays, to render it. -> the plan, and its clips
-    /// that can't be rendered and why.
+    /// -> also its clips that can't be rendered, and why.
     pub fn timeline_plan(&self, id: &str) -> Result<(Plan, Vec<String>)> {
         let (_, tl) = self.timeline(id)?;
-        Ok(plan::plan_of(&tl, &|i, f| self.clip_found(i, f)))
+        Ok(plan::plan_of(&tl, &|i, f| self.clip_media(i, f)))
     }
 
-    /// A clip's item: by id, or else any item showing its file.
     pub fn clip_item(&self, item: &str, file: &str) -> Option<&Item> {
         self.item(item).or_else(|| (!file.is_empty()).then(|| self.places(file).next()).flatten())
     }
 
-    fn clip_source(&self, item: &str, file: &str) -> Option<Source> {
+    fn clip_source(&self, item: &str, file: &str) -> Option<ClipSource> {
         let it = self.clip_item(item, file)?;
-        Some(Source { kind: it.kind, file: it.file.clone(), seconds: it.seconds })
+        Some(ClipSource { kind: it.kind, file: it.file.clone(), seconds: it.seconds })
     }
 
-    fn clip_found(&self, item: &str, file: &str) -> Option<Found> {
+    fn clip_media(&self, item: &str, file: &str) -> Option<ClipMedia> {
         let it = self.clip_item(item, file)?;
         let path = self.root.join(&it.file);
         if !path.is_file() {
             return None;
         }
         let text = if it.kind == Kind::Text { self.read_text(it).to_string() } else { String::new() };
-        Some(Found { kind: it.kind, path, text, name: item_name(it) })
+        Some(ClipMedia { kind: it.kind, path, text })
     }
 }
 
-/// An edit worked out: the timeline item, the timeline before and after, and what each edit did.
 pub struct Edited {
     pub item: Item,
     pub before: Timeline,
@@ -152,7 +126,6 @@ pub struct Edited {
     pub did: Vec<String>,
 }
 
-/// What a timeline's file says, as a timeline.
 pub fn parse(text: &str) -> Result<Timeline> {
     serde_json::from_str(text).map_err(|e| Error::new(ErrorKind::Unreadable, format!("the timeline's file can't be read: {e}")))
 }
@@ -169,8 +142,6 @@ fn pretty(tl: &Timeline) -> String {
     serde_json::to_string_pretty(tl).expect("a timeline can be written") + "\n"
 }
 
-/// What an item is called, for saying what's on a timeline: its caption, its
-/// text's beginning, or its file's name.
 pub fn item_name(it: &Item) -> String {
     if !it.caption.is_empty() {
         return it.caption.chars().take(60).collect();

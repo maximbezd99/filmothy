@@ -1,5 +1,3 @@
-//! Items on the open board: reading, adding, changing, removing, searching.
-
 use super::{ApiResult, raw_json};
 use crate::app::{DeletedOut, ErrorOut, ItemOut, ItemsOut, Pick, SearchOut, Shared};
 use crate::board::{Item, ItemPatch, Place};
@@ -12,7 +10,6 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
-
 
 /// Get an item
 #[utoipa::path(get, path = "/api/items/{id}", tag = "items",
@@ -89,8 +86,7 @@ pub async fn add_text(State(s): State<Shared>, Json(b): Json<TextBody>) -> ApiRe
     Ok(Json(s.add_text(&b.text, b.place).await?))
 }
 
-/// Query parameters for a raw upload. (Spelled out rather than
-/// flattening `Place`, which doesn't work with query strings.)
+/// Spelled out, as a flattened `Place` doesn't work with query strings.
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ImageQuery {

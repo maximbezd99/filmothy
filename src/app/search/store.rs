@@ -1,5 +1,4 @@
-//! The vectors of a board, kept in its folder (`.search/`): one file per
-//! model, added to as new things come, so nothing is sent twice.
+//! A board's vectors, kept in its folder so that nothing is sent twice.
 
 use crate::openrouter::embed::DIMS;
 use half::f16;
@@ -14,9 +13,7 @@ pub const DIR: &str = ".search";
 const STORE: &str = "gemini-embedding-2-768.vec";
 const MAGIC: &[u8; 6] = b"MBVEC\x01";
 
-
-/// The vectors of one board, all in memory (768 half-precision numbers each:
-/// 1.5 KB, so 100,000 of them take 150 MB).
+/// All in memory: 100,000 vectors take 150 MB.
 pub struct Store {
     pub root: PathBuf,
     pub at: HashMap<String, usize>,
@@ -28,14 +25,12 @@ impl Store {
         root.join(DIR).join(STORE)
     }
 
-    /// Read the board's vectors (none yet: an empty store). A record cut short
-    /// (the app stopped while writing it) is left out.
     pub fn load(root: &Path) -> Store {
         let mut s = Store { root: root.to_path_buf(), at: HashMap::new(), vecs: vec![] };
         let Ok(bytes) = fs::read(Self::path(root)) else { return s };
         if bytes.len() < MAGIC.len() + 2 || &bytes[..MAGIC.len()] != MAGIC || u16::from_le_bytes([bytes[6], bytes[7]]) as usize != DIMS {
             eprintln!("Search: {} isn't a store of {DIMS}-number vectors; starting over", Self::path(root).display());
-            // (else what's added would follow what can't be read)
+            // What's added would follow what can't be read.
             let _ = fs::remove_file(Self::path(root));
             return s;
         }
@@ -52,9 +47,10 @@ impl Store {
             p = end;
         }
         if p < bytes.len() {
-            // A vector cut short (the app stopped while writing it): what's
-            // added goes where it began, or nothing after it could be read.
-            let _ = fs::OpenOptions::new().write(true).open(Self::path(root)).and_then(|f| f.set_len(p as u64));
+            // The app stopped while writing one: anything added after it couldn't be read.
+            if let Err(e) = fs::OpenOptions::new().write(true).open(Self::path(root)).and_then(|f| f.set_len(p as u64)) {
+                eprintln!("The search store couldn't be cut back to its last whole vector: {e}");
+            }
         }
         s
     }
@@ -69,10 +65,9 @@ impl Store {
         }
     }
 
-    /// Keep a vector, on disk too.
     pub fn add(&mut self, key: &str, v: &[f32]) -> io::Result<()> {
         let path = Self::path(&self.root);
-        // (only inside the board's folder: one deleted meanwhile isn't made again)
+        // Not `create_dir_all`: a board deleted meanwhile isn't made again.
         match fs::create_dir(path.parent().unwrap()) {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
             _ => {}
@@ -95,7 +90,7 @@ impl Store {
         Ok(())
     }
 
-    /// How close a kept vector is to `q` (cosine: both are of length 1).
+    /// Cosine: both vectors are of length 1.
     pub fn score(&self, key: &str, q: &[f32]) -> Option<f32> {
         let i = *self.at.get(key)?;
         Some(self.vecs[i * DIMS..(i + 1) * DIMS].iter().zip(q).map(|(a, b)| a.to_f32() * b).sum())

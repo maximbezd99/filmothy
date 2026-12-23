@@ -1,18 +1,12 @@
-//! Frames are put together in YUV 4:2:0 (BT.709, limited range: what's encoded), not RGB.
-//! A video's frames come from ffmpeg as YUV and go to the encoder as YUV, so a frame that's
-//! just one video is copied, never converted; a picture or title is turned into YUV once.
-//! (Mixing is linear, so mixing in YUV is mixing in RGB, but for rounding; colours are
-//! halved each way, so the see-through edge of what's on top is too, for colour.)
+//! Frames are put together in YUV 4:2:0, BT.709, limited range: what's encoded, and what video
+//! decodes to, so none goes through RGB. Mixing is linear, so it comes out the same but for rounding.
 
-use super::compose::Canvas;
 use super::color::{chroma, luma, yuv420_to_rgba};
 
-/// Pixels looked at together: a run that's all opaque is copied, all clear skipped.
 const RUN: usize = 32;
 
-/// A layer's picture as it's drawn: `size` large, its top left at `at` in the frame (all even).
-/// Its planes, one after another: Y, U, V (half as wide and high), and if it can be see-through,
-/// A, then A again at half size (for U and V).
+/// Drawn with its top left at `at` in the frame; all even. Planes in turn: Y, U, V (half as wide and
+/// high), and with `alpha`, A, then A again at half size for U and V.
 #[derive(Clone, Debug, Default)]
 pub struct Pic {
     pub px: Vec<u8>,
@@ -21,13 +15,11 @@ pub struct Pic {
     pub alpha: bool,
 }
 
-/// Bytes of a picture `w`×`h` (see `Pic`).
 pub fn pic_len((w, h): (usize, usize), alpha: bool) -> usize {
     let (y, c) = (w * h, (w / 2) * (h / 2));
     if alpha { 2 * y + 3 * c } else { y + 2 * c }
 }
 
-/// A picture's planes: Y, U, V, and (if it has them) A and half-sized A.
 type Planes<'a> = (&'a [u8], &'a [u8], &'a [u8], Option<(&'a [u8], &'a [u8])>);
 
 impl Pic {
@@ -40,8 +32,7 @@ impl Pic {
         (ys, us, vs, self.alpha.then(|| rest.split_at(y)).map(|(a, rest)| (a, &rest[..c])))
     }
 
-    /// A picture the size of the frame (RGBA, not premultiplied), as drawn: only the part
-    /// of it that isn't see-through is kept, and none of its alpha if that's all opaque.
+    /// `px`: RGBA as large as the frame, not premultiplied. Only the part that isn't see-through is kept.
     pub fn of_rgba(px: &[u8], (w, h): (u32, u32)) -> Pic {
         let (w, h) = (w as usize, h as usize);
         let seen = |x: usize, y: usize| px[(y * w + x) * 4 + 3] > 0;
@@ -49,7 +40,6 @@ impl Pic {
         let (Some(&top), Some(&bottom)) = (rows.first(), rows.last()) else { return Pic::default() };
         let left = rows.iter().filter_map(|&y| (0..w).find(|&x| seen(x, y))).min().unwrap_or(0);
         let right = rows.iter().filter_map(|&y| (0..w).rfind(|&x| seen(x, y))).max().unwrap_or(0);
-        // (even, as U and V are halved)
         let (x0, y0) = (left & !1, top & !1);
         let (x1, y1) = (((right + 2) & !1).min(w), ((bottom + 2) & !1).min(h));
         let (pw, ph) = (x1 - x0, y1 - y0);
@@ -69,7 +59,7 @@ impl Pic {
         }
         for y in 0..ch {
             for x in 0..cw {
-                // (U and V of what's seen: each pixel's colour as much as it's seen)
+                // Weighted by alpha, so that the colour of see-through pixels doesn't show.
                 let (mut sum, mut a) = ([0u32; 3], 0u32);
                 for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let p = &px[((y0 + 2 * y + dy) * w + x0 + 2 * x + dx) * 4..][..4];
@@ -84,7 +74,6 @@ impl Pic {
         Pic { px: out, size: (pw, ph), at: (x0, y0), alpha: !opaque }
     }
 
-    /// Fill in the half-sized alpha from the full one (each the average of four).
     pub fn halve_alpha(&mut self) {
         let (w, h) = self.size;
         let (full, half) = self.px[w * h + 2 * (w / 2) * (h / 2)..].split_at_mut(w * h);
@@ -97,7 +86,7 @@ impl Pic {
     }
 }
 
-/// A frame being put together: YUV 4:2:0, `w`×`h` (both even).
+/// YUV 4:2:0; `w` and `h` are even.
 pub struct Frame {
     pub w: usize,
     pub h: usize,
@@ -110,12 +99,10 @@ impl Frame {
         Frame { w, h, px: vec![0; pic_len((w, h), false)] }
     }
 
-    /// Whether `p` hides all of it.
     pub fn covered_by(&self, p: &Pic) -> bool {
         !p.alpha && p.at == (0, 0) && p.size == (self.w, self.h)
     }
 
-    /// Just the background (RGB).
     pub fn fill(&mut self, bg: [u8; 3]) {
         let (y, (u, v)) = (luma(bg[0], bg[1], bg[2]), chroma(bg[0], bg[1], bg[2]));
         let (ys, uv) = self.px.split_at_mut(self.w * self.h);
@@ -125,7 +112,6 @@ impl Frame {
         vs.fill(v);
     }
 
-    /// `p` over what's there.
     pub fn draw(&mut self, p: &Pic) {
         let (w, h) = (self.w, self.h);
         let (pw, ph) = (p.size.0.min(w.saturating_sub(p.at.0)), p.size.1.min(h.saturating_sub(p.at.1)));
@@ -144,7 +130,6 @@ impl Frame {
         }
     }
 
-    /// As RGBA, to look at.
     pub fn rgba(&self) -> Canvas {
         let mut c = Canvas { w: self.w as u32, h: self.h as u32, px: vec![0; self.w * self.h * 4] };
         yuv420_to_rgba(&self.px, (self.w, self.h), &mut c.px);
@@ -152,8 +137,7 @@ impl Frame {
     }
 }
 
-/// A plane of a picture and of the frame: (picture's, frame's, where in the frame, the size
-/// drawn, the picture's row length, the frame's).
+/// (picture's plane, frame's plane, where in it, size drawn, picture's row length, frame's row length)
 type Onto<'a> = (&'a [u8], &'a mut [u8], (usize, usize), (usize, usize), usize, usize);
 
 fn copy((s, d, (x, y), (w, h), sw, dw): Onto) {
@@ -178,5 +162,28 @@ fn mix((s, d, (x, y), (w, h), sw, dw): Onto, a: &[u8]) {
                 *d = ((s as u32 * a + *d as u32 * (255 - a) + 127) / 255) as u8;
             }
         }
+    }
+}
+
+/// RGBA, opaque.
+pub struct Canvas {
+    pub w: u32,
+    pub h: u32,
+    pub px: Vec<u8>,
+}
+
+impl Canvas {
+    pub fn new((w, h): (u32, u32), bg: [u8; 3]) -> Canvas {
+        let px = [bg[0], bg[1], bg[2], 255].repeat(w as usize * h as usize);
+        Canvas { w, h, px }
+    }
+
+    pub fn jpeg(&self, quality: u8) -> Result<Vec<u8>, String> {
+        let rgb: Vec<u8> = self.px.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let mut out = vec![];
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+            .encode(&rgb, self.w, self.h, image::ExtendedColorType::Rgb8)
+            .map_err(|e| e.to_string())?;
+        Ok(out)
     }
 }

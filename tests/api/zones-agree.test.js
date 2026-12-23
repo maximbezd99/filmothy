@@ -1,14 +1,9 @@
-// What's in a zone is worked out twice: by the server (`zone_tags`, which
-// assistants and searches go by) and by the page (what it outlines while a
-// zone is drawn or moved, and what moves with it). On any board both must
-// agree: texts of every kind, line breaks at the end (a50a803), wide
-// characters, pictures of any shape, and items right on a zone's edge.
+// The server (`zone_tags`) and the page (what it outlines and moves with a zone) each work out what's in a zone.
 const { test } = require('node:test'), { setup, assert, png } = require('./helpers');
 const t = setup({ name: 'zones-agree' });
-// The page's own code for it, as it is in web/ (node loads it as it is).
 const geometry = import('../../web/lib/geometry.js');
 
-// (the same every run: a failure can be run again)
+// The same every run, so that a failure can be run again.
 let seed = 7;
 const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
 const pick = (a) => a[Math.floor(rand() * a.length)];
@@ -31,7 +26,7 @@ test('the server and the page agree on what is in each zone', async () => {
       }
     }
     const items = (await t.get('/api/board')).items;
-    // Zones anywhere, and zones whose edge is right on an item's middle.
+    // Every other zone has its edge right on an item's middle.
     const want = [];
     for (let n = 0; n < 14; n++) {
       let z = { x: int(-100, 800), y: int(-100, 800), w: int(20, 700), h: int(20, 700) };
@@ -53,7 +48,6 @@ test('items just inside and just outside a zone\'s edge', async () => {
   const { itemsIn, roughHeight } = await geometry;
   await t.post('/api/create', { name: 'edge' });
   const zone = await t.post('/api/zones', { tag: 'Edge', x: 0, y: 0, w: 2000, h: 400 });
-  // Texts and pictures whose middle is 3 above or below the zone's bottom edge.
   const texts = [['a few words', 28, 300], ['a longer text that takes several lines at this width', 28, 160], ['two\nlines', 40, 200], ['tiny', 12, 80]];
   const pictures = [[400, 300, 240], [300, 600, 150], [500, 500, 90]];
   let x = 0;
@@ -65,6 +59,6 @@ test('items just inside and just outside a zone\'s edge', async () => {
   const items = (await t.get('/api/board')).items;
   const page = itemsIn(zone, items).sort();
   const server = items.filter((i) => (i.zone_tags || []).includes(zone.tag)).map((i) => i.id).sort();
-  assert.equal(page.length, texts.length + pictures.length);   // (the ones above the edge)
+  assert.equal(page.length, texts.length + pictures.length);
   assert.deepEqual(page, server);
 });

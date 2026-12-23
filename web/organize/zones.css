@@ -1,0 +1,73 @@
+#zones { position: absolute; left: 0; top: 0; --inv: 1; pointer-events: none; }
+
+.zone:not(.on) { display: none; }
+.zone { position: absolute; --line: calc(1.5px * var(--inv)); }
+
+.zone-label {
+  position: absolute; left: 0; bottom: 100%;
+  transform: scale(var(--inv)); transform-origin: bottom left;
+  margin-bottom: calc(5px * var(--inv));
+  display: flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 11px;
+  max-width: max(90px, calc(100% / var(--inv)));
+  border: 0; border-radius: 999px;
+  background: color-mix(in srgb, var(--c) 20%, var(--surface));
+  color: var(--c-ink);
+  font-size: 12.5px; font-weight: 600; line-height: 1;
+  cursor: grab; pointer-events: auto; touch-action: none;
+  user-select: none; -webkit-user-select: none;
+}
+.zone-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+.zone-label:not(:hover, :focus-visible) { opacity: 0; }   /* the graphics card draws it then */
+.zone-label:hover { background: color-mix(in srgb, var(--c) 30%, var(--surface)); }
+.zone.dragging .zone-label { cursor: grabbing; }
+body.locked .zone-label { pointer-events: none; }
+.zone[data-narrow] .zone-label { display: none; }
+
+/* The edges are there before it's selected too: a click on one selects it, when items cover its name. */
+.zone-grip { position: absolute; pointer-events: auto; touch-action: none; --g: calc(12px * var(--inv)); }
+.zone:not(.selected) .zone-grip { cursor: pointer; }
+.zone:not(.selected) .zone-grip.knob { display: none; }
+body.locked .zone-grip { display: none !important; }
+.zone-grip[data-e="n"], .zone-grip[data-e="s"] { left: 0; right: 0; height: var(--g); }
+.zone-grip[data-e="w"], .zone-grip[data-e="e"] { top: 0; bottom: 0; width: var(--g); }
+.zone.selected [data-e="n"], .zone.selected [data-e="s"] { cursor: ns-resize; }
+.zone.selected [data-e="w"], .zone.selected [data-e="e"] { cursor: ew-resize; }
+.zone-grip[data-e*="n"] { top: calc(var(--g) / -2); }
+.zone-grip[data-e*="s"] { bottom: calc(var(--g) / -2); }
+.zone-grip[data-e*="w"] { left: calc(var(--g) / -2); }
+.zone-grip[data-e*="e"] { right: calc(var(--g) / -2); }
+.zone-grip.knob {
+  width: var(--g); height: var(--g);
+  border: var(--line) solid var(--c); border-radius: 50%; background: var(--surface);
+}
+.zone-grip[data-e="nw"], .zone-grip[data-e="se"] { cursor: nwse-resize; }
+.zone-grip[data-e="ne"], .zone-grip[data-e="sw"] { cursor: nesw-resize; }
+@media (pointer: coarse) { .zone-grip { --g: calc(20px * var(--inv)); } }
+
+#zone-sheet { position: absolute; inset: 0; z-index: 5; cursor: crosshair; touch-action: none; }
+#add-zone.on { background: var(--hover); color: var(--accent); }
+
+.zone-menu { width: 284px; }
+.zone-menu .lb-name { width: 100%; }
+.zone-body { display: flex; flex-direction: column; gap: 10px; padding: 8px; }
+.zone-about { padding: 0 2px; font-size: 12.5px; color: var(--muted); }
+.lb-switch {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  min-height: 34px; padding: 4px 2px !important; text-align: left; font-size: 13.5px !important; cursor: pointer;
+}
+.lb-switch > span { flex: 1; }
+.lb-switch small { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; }
+.lb-switch > i {
+  flex: none; position: relative; width: 32px; height: 19px; border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 18%, transparent); transition: background .15s;
+}
+.lb-switch > i::after {
+  content: ""; position: absolute; left: 2px; top: 2px; width: 15px; height: 15px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s;
+}
+.lb-switch[aria-checked="true"] > i { background: var(--accent); }
+.lb-switch[aria-checked="true"] > i::after { transform: translateX(13px); }
+
+.lb-chip.from-zone { border: 1.5px dashed color-mix(in srgb, var(--c) 70%, transparent); }
+.lb-from { flex: none; color: var(--muted); font-size: 12px; }

@@ -1,63 +1,297 @@
 // Zones: MCP, API and the page.
-const { chromium } = require('./browser'); const B = process.env.BASE;
-const ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, typeof x === 'string' ? x : JSON.stringify(x));
-const J = { 'content-type': 'application/json' }, call = async (m, u, b) => { const r = await fetch(B + u, { method: m, headers: J, body: b && JSON.stringify(b) }); return r.json(); };
-const mcp = async (name, args = {}) => { const r = (await (await fetch(B + '/mcp', { method: 'POST', headers: { ...J, accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json()).result; const t = r.content[0].text; return r.isError ? { error: t } : JSON.parse(t); };
-(async () => {
-  await call('POST', '/api/create', { name: 'z' }); const ids = [];
-  for (let i = 0; i < 160; i += 20) ids.push(...await Promise.all([...Array(20).keys()].map((k) => call('POST', '/api/texts', { text: `note ${i + k}`, x: ((i + k) % 16) * 400, y: Math.floor((i + k) / 16) * 200, w: 300 }).then((t) => t.id))));
-  ok('no zones: every item', (await mcp('get_page')).items.length === 160);
-  const film = await mcp('create_zone', { tag: 'Main film', x: -50, y: -50, width: 1700, height: 1000 }); ok('create_zone', film.items_with_tag === 20, film);
-  const old = await mcp('create_zone', { tag: 'Old takes', x: 3150, y: -50, width: 1700, height: 1000 }); await mcp('update_tag', { tag: 'Old takes', skip: true });
-  let pg = await mcp('get_page'); ok('large page: overview', !pg.items && pg.tags.length === 2 && pg.tags[0].items === 20 && pg.tags[1].skip && pg.untagged.items === 120 && pg.left_out[0].items === 20, pg);
-  pg = await mcp('get_page', { tag: 'main FILM' }); ok('by tag', pg.items.length === 20 && pg.zones[0].id === film.id && !pg.items[0].zone_tags, pg.items[0]);
-  ok('skip: asked for', (await mcp('get_page', { tag: 'Old takes' })).items.length === 20); ok('untagged', (await mcp('get_page', { untagged: true })).items.length === 120); ok('all', (await mcp('get_page', { all: true })).items.length === 160); ok('unknown tag', /tags: Main film/.test((await mcp('get_page', { tag: 'x' })).error));
-  const bd = await mcp('get_board'); ok('get_board', bd.pages[0].zones.join() === 'Main film,Old takes' && bd.tags[1].skip, bd);
-  const api = await call('GET', '/api/items?tag=Main%20film'), rest = await call('GET', '/api/items'); ok('API list', api.items.length === 20 && rest.items.length === 140 && rest.left_out === 20); ok('API: bad flag tolerated', (await call('GET', '/api/items?untagged=true')).items.length === 120);
-  const put = await mcp('add_text', { text: 'placed', zone: 'Main film', width: 60 }); ok('add into a zone', put.zone_tags?.[0] === 'Main film', put); ok('no room', /no free spot/.test((await mcp('add_text', { text: 'x', zone: 'Main film', width: 1699 })).error));
-  const mv = await mcp('update_item', { id: ids[159], zone: 'Old takes', width: 50 }); ok('move into a zone', mv.zone_tags?.[0] === 'Old takes', mv); ok('own tags not touched', (await call('GET', '/api/items/' + ids[0])).tags === undefined && (await call('GET', '/api/items/' + ids[0])).zone_tags.length === 1);
-  const z2 = await mcp('update_zone', { id: old.id, x: 3150, y: 5000, move_items: true }); ok('move with items', z2.items_with_tag === 21 && (await call('GET', '/api/items/' + ids[8])).y === 5050, z2); await mcp('update_zone', { id: old.id, y: -50, move_items: true });
-  const spec = await call('GET', '/openapi.json'); ok('in the API docs', spec.paths['/api/zones'] && spec.paths['/api/zones/{id}'] && spec.paths['/api/items'].get && JSON.stringify(spec.paths['/api/zones/{id}']).includes('ZonePatch'));
+const {
+  PHONE, api, drag, errors, itemSelector, mcp, newPage, ok, openBoard, run, setView, shot,
+} = require('./browser');
 
-  const br = await chromium.launch(); const c = await br.newContext({ viewport: { width: 1300, height: 800 } }); const errs = [];
-  const p = await c.newPage(); p.setDefaultTimeout(6000); p.on('pageerror', (e) => errs.push(e.message));
-  await p.goto(B); await p.evaluate(() => moodboard.scriptsReady); await p.waitForFunction(() => moodboard.items.size === 161); await p.waitForTimeout(500); const at = async (s, x, y) => { await p.evaluate(([s, x, y]) => { Object.assign(moodboard.view, { s, x, y }); moodboard.applyView(); }, [s, x, y]); await p.waitForTimeout(350); };
-  await at(.5, 100, 120); ok('zones shown', await p.evaluate(() => moodboard.zoneNodes.size === 2 && document.querySelector('.zone.skip .zone-label').textContent === 'Old takes')); await p.screenshot({ path: process.env.OUT + '/z1.png' });
-  ok('page and server agree', await p.evaluate(() => moodboard.boardZones().every((z) => { const a = moodboard.itemsIn(z).sort().join(), b = [...moodboard.items.values()].filter((i) => i.zone_tags?.includes(z.tag)).map((i) => i.id).sort().join(); return a === b; })));
-  // draw one, name it
-  await p.click('#add-zone'); await p.mouse.move(960, 80); await p.mouse.down(); await p.mouse.move(1200, 300, { steps: 5 }); ok('caught ones outlined', await p.evaluate(() => moodboard.scene.stats().caught) === 4, await p.evaluate(() => moodboard.scene.stats().caught)); await p.mouse.move(1280, 620, { steps: 3 }); await p.mouse.up(); await p.waitForSelector('.zone-new input'); await p.waitForTimeout(150); await p.keyboard.type('Alternates'); await p.screenshot({ path: process.env.OUT + '/z2.png' }); await p.keyboard.press('Enter'); await p.waitForFunction(() => moodboard.boardZones().length === 3); await p.waitForFunction(() => moodboard.selectedZone && moodboard.selectedZone !== 'new');
-  const zs = async () => (await call('GET', '/api/board')).zones; let z = (await zs())[2]; ok('drawn and saved', z.x === 1720 && z.y === -80 && z.w === 640 && z.h === 1080, z); ok('outline gone', await p.evaluate(() => moodboard.scene.stats().caught) === 0);
-  // resize, move, undo, redo
-  ok('knobs at the corners', await p.evaluate(() => { const r = document.querySelector('.zone.selected').getBoundingClientRect(); return ['nw', 'ne', 'sw', 'se'].every((k) => { const g = document.querySelector(`.zone.selected [data-e=${k}]`).getBoundingClientRect(); return Math.abs(g.x + g.width / 2 - (k[1] === 'w' ? r.left : r.right)) < 2 && Math.abs(g.y + g.height / 2 - (k[0] === 'n' ? r.top : r.bottom)) < 2; }); }));
-  const drag = async (sel, dx, dy, key) => { const b = await (await p.$(sel)).boundingBox(); const x = b.x + Math.min(b.width / 2, 400), y = b.y + b.height / 2; if (key) await p.keyboard.down(key); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx / 2, y + dy / 2, { steps: 3 }); await p.mouse.move(x + dx, y + dy); await p.mouse.up(); if (key) await p.keyboard.up(key); await p.waitForTimeout(350); };
-  const Z = `.zone[data-zone="${z.id}"] `; await drag(Z + '[data-e="se"]', -50, -100); z = (await zs())[2]; ok('resize', z.w === 540 && z.h === 880 && z.x === 1720, z); await drag(Z + '[data-e="w"]', 20, 0); z = (await zs())[2]; ok('resize from the left', z.x === 1760 && z.w === 500, z);
-  const X = async (i) => (await call('GET', '/api/items/' + ids[i])).x; const x5 = await X(5); await drag(Z + '.zone-label', 10, 20); z = (await zs())[2]; ok('move: the frame only', z.x === 1780 && z.y === -40 && await X(5) === x5, z); await drag(Z + '.zone-label', 10, 0, 'Shift'); z = (await zs())[2]; ok('with Shift: what is in it too', z.x === 1800 && await X(5) === x5 + 20 && await p.evaluate((i) => moodboard.items.get(i).x, ids[5]) === x5 + 20);
-  for (const n of [0, 1]) { await p.keyboard.press('Control+z'); await p.waitForTimeout(400); } z = (await zs())[2]; ok('undo both', z.x === 1760 && z.y === -80 && await X(5) === x5, z); await p.keyboard.press('Control+Shift+Z'); await p.waitForTimeout(400); z = (await zs())[2]; ok('redo', z.x === 1780, z);
-  // menu: skip, rename, count
-  await p.click(Z + '.zone-label'); await p.waitForSelector('.zone-menu'); await p.waitForTimeout(150); await p.screenshot({ path: process.env.OUT + '/z3.png' }); await p.click('.zone-menu .lb-switch >> nth=0'); await p.waitForFunction(() => document.querySelector('.zone-menu .lb-switch').getAttribute('aria-checked') === 'true'); ok('skip set', (await call('GET', '/api/board')).tags[2].skip === true);
-  await p.fill('.zone-menu .lb-name', 'Spare'); await p.keyboard.press('Enter'); await p.waitForFunction((s) => document.querySelector(s).textContent === 'Spare', Z + '.zone-label'); ok('renamed', true); await p.keyboard.press('Escape');
-  // an agent's zone and change show at once; chips say where the tag is from
-  const a = await mcp('create_zone', { tag: 'Agent', x: 0, y: 1500, width: 400, height: 300 }); await p.waitForFunction((i) => moodboard.zoneNodes.has(i), a.id); await mcp('delete_zone', { id: a.id }); await p.waitForFunction((i) => !moodboard.zoneNodes.has(i), a.id); ok('agent: shows and goes at once', true);
-  ok('no unseen chips', !await p.$('.lb-chip')); await p.hover(`.item[data-id="${ids[0]}"] .text`); ok('chip from zone', await p.evaluate((i) => moodboard.nodes.get(i).querySelector('.lb-chip.from-zone')?.textContent, ids[0]) === 'Main film');
-  // out of the zone by dragging: the tag is gone
-  await p.evaluate(() => moodboard.selectZone(null)); await at(.5, 100, 120); const ib = await (await p.$(`.item[data-id="${ids[0]}"] .text`)).boundingBox(); await p.mouse.move(ib.x + 8, ib.y + 8); await p.mouse.down(); await p.mouse.move(ib.x + 8, ib.y + 560, { steps: 4 }); await p.mouse.up(); await p.waitForFunction((i) => !moodboard.items.get(i).zone_tags, ids[0]); ok('dragged out: tag gone', !await p.evaluate((i) => moodboard.nodes.get(i).querySelector('.lb-chip'), ids[0])); await p.hover(`.item[data-id="${ids[1]}"]`);
-  // item in a zone is still picked up; empty space in it pans
-  const v0 = await p.evaluate(() => moodboard.view.y); await p.mouse.move(280, 590); await p.mouse.down(); await p.mouse.move(280, 560, { steps: 3 }); await p.mouse.up(); ok('empty space in a zone pans', await p.evaluate(() => moodboard.view.y) === v0 - 30);
-  await p.evaluate(() => moodboard.selectZone(null)); { const r = await p.$eval(Z, (n) => { const b = n.getBoundingClientRect(); return [b.x, b.y + 200]; }); await p.mouse.click(r[0], r[1]); await p.waitForSelector('.zone-menu'); ok('a click on the edge selects it', await p.evaluate(() => moodboard.selectedZone) === z.id); await p.keyboard.press('Escape'); await p.evaluate(() => moodboard.selectZone(null)); }
-  // delete with the key, undo
-  await at(.5, 100, 120); await p.click(Z + '.zone-label'); await p.keyboard.press('Escape'); await p.keyboard.press('Delete'); await p.waitForFunction(() => moodboard.boardZones().length === 2); await p.keyboard.press('Control+z'); await p.waitForFunction(() => moodboard.boardZones().length === 3); ok('delete and undo: the same zone', (await zs())[2].id === z.id);
-  // unnamed: dropped; Escape with a name: dropped; clicking away with a name: kept
-  const one = async (x) => { await p.click('#add-zone'); await p.mouse.move(x, 640); await p.mouse.down(); await p.mouse.move(x + 100, 700, { steps: 3 }); await p.mouse.up(); await p.waitForSelector('.zone-new input'); await p.waitForTimeout(80); }; await one(400); await p.mouse.click(30, 700); await p.waitForTimeout(200); await one(400); await p.keyboard.type('nope'); await p.keyboard.press('Escape'); await p.waitForTimeout(250); ok('dropped', (await zs()).length === 3 && !await p.$('.zone[data-zone=new]')); await one(400); await p.keyboard.type('kept'); await p.mouse.click(30, 700); await p.waitForTimeout(400); ok('kept', (await zs()).length === 4);
-  await p.click('#add-zone'); await p.keyboard.press('Escape'); ok('Escape leaves drawing', !await p.$('#zone-sheet'));
-  await p.evaluate(() => moodboard.setLocked(true)); ok('locked: name not in the way', await p.$eval(Z + '.zone-label', (n) => getComputedStyle(n).pointerEvents) === 'none'); await p.evaluate(() => moodboard.setLocked(false));
-  // zoomed far out; dark; phone
-  await at(.25, 40, 100); await p.waitForTimeout(300); await p.screenshot({ path: process.env.OUT + '/z4.png' });
-  // further out, a zone too narrow on screen for its name shows none (and has nothing to press), until it's wide enough again
-  const narrow = () => p.evaluate(() => [...document.querySelectorAll('.zone.on')].map((n) => [n.getBoundingClientRect().width, n.hasAttribute('data-narrow'), getComputedStyle(n.querySelector('.zone-label')).display]));
-  await at(.03, 40, 100); await p.waitForTimeout(400); const far = await narrow();
-  ok('far out: narrow zones have no name', far.length && far.every(([w, n, d]) => (w < 60) === n && (n ? d === 'none' : d !== 'none')), far);
-  await at(.25, 40, 100); await p.waitForTimeout(400); const near = await narrow();
-  ok('closer: their names are back', near.every(([w, n]) => (w < 60) === n) && near.some(([, n]) => !n), near); await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: process.env.OUT + '/z5.png' });
-  const m = await (await br.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })).newPage(); m.on('pageerror', (e) => errs.push('phone ' + e.message)); await m.goto(B); await m.evaluate(() => moodboard.scriptsReady); await m.waitForFunction(() => moodboard.items.size > 100); await m.waitForTimeout(600); await m.evaluate(() => { moodboard.setLocked(false); Object.assign(moodboard.view, { s: .4, x: 30, y: 160 }); moodboard.applyView(); }); await m.waitForTimeout(400); await m.touchscreen.tap(...await m.$eval('.zone-label', (n) => { const r = n.getBoundingClientRect(); return [r.x + 30, r.y + 12]; })); await m.waitForSelector('.zone-menu'); await m.waitForTimeout(400); await m.screenshot({ path: process.env.OUT + '/z6.png' }); ok('phone: bars do not overlap', await m.evaluate(() => { const a = moodboard.$('#dock').getBoundingClientRect(), b = moodboard.$('.zoom').getBoundingClientRect(); return (b.bottom <= a.top || b.left >= a.right) && a.right <= innerWidth; }));
-  ok('no errors', !errs.length, errs.join()); process.exit(0);
-})().catch((e) => { console.log('CRASH', e.stack.slice(0, 700)); process.exit(1); });
+const HOME_VIEW = { s: .5, x: 100, y: 120 };
+
+// 160 texts, 16 a row, 400 apart and 200 down.
+async function addTexts() {
+  const add = async (i) => (await api('POST', '/api/texts', { text: `note ${i}`, x: (i % 16) * 400, y: Math.floor(i / 16) * 200, w: 300 })).id;
+  const ids = [];
+  for (let i = 0; i < 160; i += 20) ids.push(...await Promise.all([...Array(20).keys()].map((k) => add(i + k))));
+  return ids;
+}
+
+async function checkApi(ids) {
+  const getPage = (args) => mcp('get_page', args);
+  const countOf = async (args) => (await getPage(args)).items.length;
+  const getItem = (id) => api('GET', '/api/items/' + id);
+
+  ok('no zones: every item', await countOf() === 160);
+  const film = await mcp('create_zone', { tag: 'Main film', x: -50, y: -50, width: 1700, height: 1000 });
+  ok('create_zone', film.items_with_tag === 20, film);
+  const old = await mcp('create_zone', { tag: 'Old takes', x: 3150, y: -50, width: 1700, height: 1000 });
+  await mcp('update_tag', { tag: 'Old takes', skip: true });
+  const overview = await getPage();
+  ok('large page: overview', !overview.items && overview.tags.length === 2 && overview.tags[0].items === 20 && overview.tags[1].skip
+    && overview.untagged.items === 120 && overview.left_out[0].items === 20, overview);
+  const tagged = await getPage({ tag: 'main FILM' });
+  ok('by tag', tagged.items.length === 20 && tagged.zones[0].id === film.id && !tagged.items[0].zone_tags, tagged.items[0]);
+  ok('skip: asked for', await countOf({ tag: 'Old takes' }) === 20);
+  ok('untagged', await countOf({ untagged: true }) === 120);
+  ok('all', await countOf({ all: true }) === 160);
+  ok('unknown tag', /tags: Main film/.test((await getPage({ tag: 'x' })).error));
+  const board = await mcp('get_board');
+  ok('get_board', board.pages[0].zones.join() === 'Main film,Old takes' && board.tags[1].skip, board);
+  const inFilm = await api('GET', '/api/items?tag=Main%20film'), listed = await api('GET', '/api/items');
+  ok('API list', inFilm.items.length === 20 && listed.items.length === 140 && listed.left_out === 20);
+  ok('API: bad flag tolerated', (await api('GET', '/api/items?untagged=true')).items.length === 120);
+
+  const placed = await mcp('add_text', { text: 'placed', zone: 'Main film', width: 60 });
+  ok('add into a zone', placed.zone_tags?.[0] === 'Main film', placed);
+  ok('no room', /no free spot/.test((await mcp('add_text', { text: 'x', zone: 'Main film', width: 1699 })).error));
+  const moved = await mcp('update_item', { id: ids[159], zone: 'Old takes', width: 50 });
+  ok('move into a zone', moved.zone_tags?.[0] === 'Old takes', moved);
+  const first = await getItem(ids[0]);
+  ok('own tags not touched', first.tags === undefined && first.zone_tags.length === 1);
+  const movedZone = await mcp('update_zone', { id: old.id, x: 3150, y: 5000, move_items: true });
+  ok('move with items', movedZone.items_with_tag === 21 && (await getItem(ids[8])).y === 5050, movedZone);
+  await mcp('update_zone', { id: old.id, y: -50, move_items: true });
+  const { paths } = await api('GET', '/openapi.json'), one = paths['/api/zones/{id}'];
+  ok('in the API docs', paths['/api/zones'] && one && paths['/api/items'].get && JSON.stringify(one).includes('ZonePatch'));
+}
+
+const savedZones = async () => (await api('GET', '/api/board')).zones;
+const drawnZone = async () => (await savedZones())[2];
+const savedX = async (id) => (await api('GET', '/api/items/' + id)).x;
+const zoneSelector = (id) => `.zone[data-zone="${id}"] `, labelSelector = (id) => zoneSelector(id) + '.zone-label';
+const waitForZones = (page, count) => page.waitForFunction((count) => moodboard.boardZones().length === count, count);
+const deselect = (page) => page.evaluate(() => moodboard.selectZone(null));
+
+async function goTo(page, view) {
+  await setView(page, view);
+  await page.waitForTimeout(350);
+}
+
+async function checkDrawing(page) {
+  const countCaught = () => page.evaluate(() => moodboard.scene.stats().caught);
+  await goTo(page, HOME_VIEW);
+  ok('zones shown', await page.evaluate(() =>
+    moodboard.zoneViews.size === 2 && document.querySelector('.zone.skip .zone-label').textContent === 'Old takes'));
+  await shot(page, 'z1');
+  ok('page and server agree', await page.evaluate(() => moodboard.boardZones().every((zone) => {
+    const byServer = [...moodboard.items.values()].filter((item) => item.zone_tags?.includes(zone.tag)).map((item) => item.id);
+    return moodboard.itemsIn(zone).sort().join() === byServer.sort().join();
+  })));
+
+  await page.click('#add-zone');
+  await page.mouse.move(960, 80);
+  await page.mouse.down();
+  await page.mouse.move(1200, 300, { steps: 5 });
+  const caught = await countCaught();
+  ok('caught ones outlined', caught === 4, caught);
+  await page.mouse.move(1280, 620, { steps: 3 });
+  await page.mouse.up();
+  await page.waitForSelector('.zone-new input');
+  await page.waitForTimeout(150);
+  await page.keyboard.type('Alternates');
+  await shot(page, 'z2');
+  await page.keyboard.press('Enter');
+  await waitForZones(page, 3);
+  await page.waitForFunction(() => moodboard.selectedZone && moodboard.selectedZone !== 'new');
+  const zone = await drawnZone();
+  ok('drawn and saved', zone.x === 1720 && zone.y === -80 && zone.w === 640 && zone.h === 1080, zone);
+  ok('outline gone', await countCaught() === 0);
+}
+
+async function checkMoving(page, id, inZone) {
+  ok('knobs at the corners', await page.evaluate(() => {
+    const frame = document.querySelector('.zone.selected').getBoundingClientRect();
+    return ['nw', 'ne', 'sw', 'se'].every((corner) => {
+      const knob = document.querySelector(`.zone.selected [data-e=${corner}]`).getBoundingClientRect();
+      const x = corner[1] === 'w' ? frame.left : frame.right, y = corner[0] === 'n' ? frame.top : frame.bottom;
+      return Math.abs(knob.x + knob.width / 2 - x) < 2 && Math.abs(knob.y + knob.height / 2 - y) < 2;
+    });
+  }));
+  const dragPart = async (selector, dx, dy, key) => {
+    const box = await (await page.$(selector)).boundingBox();
+    const x = box.x + Math.min(box.width / 2, 400), y = box.y + box.height / 2;
+    if (key) await page.keyboard.down(key);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 3 });
+    await page.mouse.move(x + dx, y + dy);
+    await page.mouse.up();
+    if (key) await page.keyboard.up(key);
+    await page.waitForTimeout(350);
+    return drawnZone();
+  };
+  let zone = await dragPart(zoneSelector(id) + '[data-e="se"]', -50, -100);
+  ok('resize', zone.w === 540 && zone.h === 880 && zone.x === 1720, zone);
+  zone = await dragPart(zoneSelector(id) + '[data-e="w"]', 20, 0);
+  ok('resize from the left', zone.x === 1760 && zone.w === 500, zone);
+  const itemX = await savedX(inZone);
+  zone = await dragPart(labelSelector(id), 10, 20);
+  ok('move: the frame only', zone.x === 1780 && zone.y === -40 && await savedX(inZone) === itemX, zone);
+  zone = await dragPart(labelSelector(id), 10, 0, 'Shift');
+  ok('with Shift: what is in it too', zone.x === 1800 && await savedX(inZone) === itemX + 20
+    && await page.evaluate((id) => moodboard.items.get(id).x, inZone) === itemX + 20);
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(400);
+  }
+  zone = await drawnZone();
+  ok('undo both', zone.x === 1760 && zone.y === -80 && await savedX(inZone) === itemX, zone);
+  await page.keyboard.press('Control+Shift+Z');
+  await page.waitForTimeout(400);
+  zone = await drawnZone();
+  ok('redo', zone.x === 1780, zone);
+}
+
+async function checkMenu(page, id) {
+  await page.click(labelSelector(id));
+  await page.waitForSelector('.zone-menu');
+  await page.waitForTimeout(150);
+  await shot(page, 'z3');
+  await page.click('.zone-menu .lb-switch >> nth=0');
+  await page.waitForFunction(() => document.querySelector('.zone-menu .lb-switch').getAttribute('aria-checked') === 'true');
+  ok('skip set', (await api('GET', '/api/board')).tags[2].skip === true);
+  await page.fill('.zone-menu .lb-name', 'Spare');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction((label) => document.querySelector(label).textContent === 'Spare', labelSelector(id));
+  ok('renamed', true);
+  await page.keyboard.press('Escape');
+}
+
+async function checkTags(page, ids) {
+  const agents = await mcp('create_zone', { tag: 'Agent', x: 0, y: 1500, width: 400, height: 300 });
+  await page.waitForFunction((id) => moodboard.zoneViews.has(id), agents.id);
+  await mcp('delete_zone', { id: agents.id });
+  await page.waitForFunction((id) => !moodboard.zoneViews.has(id), agents.id);
+  ok('agent: shows and goes at once', true);
+  const chipOf = (id, chip) => page.evaluate(([id, chip]) => moodboard.nodes.get(id).querySelector(chip)?.textContent, [id, chip]);
+  ok('no unseen chips', !await page.$('.lb-chip'));
+  const text = itemSelector(ids[0]) + ' .text';
+  await page.hover(text);
+  ok('chip from zone', await chipOf(ids[0], '.lb-chip.from-zone') === 'Main film');
+
+  await deselect(page);
+  await goTo(page, HOME_VIEW);
+  const box = await (await page.$(text)).boundingBox();
+  await drag(page, [box.x + 8, box.y + 8], [box.x + 8, box.y + 560], 4);
+  await page.waitForFunction((id) => !moodboard.items.get(id).zone_tags, ids[0]);
+  ok('dragged out: tag gone', await chipOf(ids[0], '.lb-chip') === undefined);
+  await page.hover(itemSelector(ids[1]));
+}
+
+async function checkSelecting(page, id) {
+  const viewY = () => page.evaluate(() => moodboard.view.y);
+  const startY = await viewY();
+  await drag(page, [280, 590], [280, 560], 3);
+  ok('empty space in a zone pans', await viewY() === startY - 30);
+  await deselect(page);
+  const frame = await page.$eval(zoneSelector(id), (node) => {
+    const { x, y } = node.getBoundingClientRect();
+    return { x, y };
+  });
+  await page.mouse.click(frame.x, frame.y + 200);
+  await page.waitForSelector('.zone-menu');
+  ok('a click on the edge selects it', await page.evaluate(() => moodboard.selectedZone) === id);
+  await page.keyboard.press('Escape');
+  await deselect(page);
+
+  await goTo(page, HOME_VIEW);
+  await page.click(labelSelector(id));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Delete');
+  await waitForZones(page, 2);
+  await page.keyboard.press('Control+z');
+  await waitForZones(page, 3);
+  ok('delete and undo: the same zone', (await drawnZone()).id === id);
+}
+
+async function checkLeavingItUnfinished(page) {
+  const draw = async () => {
+    await page.click('#add-zone');
+    await drag(page, [400, 640], [500, 700], 3);
+    await page.waitForSelector('.zone-new input');
+    await page.waitForTimeout(80);
+  };
+  const clickAway = () => page.mouse.click(30, 700);
+  await draw();
+  await clickAway();
+  await page.waitForTimeout(200);
+  await draw();
+  await page.keyboard.type('nope');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+  ok('dropped', (await savedZones()).length === 3 && !await page.$('.zone[data-zone=new]'));
+  await draw();
+  await page.keyboard.type('kept');
+  await clickAway();
+  await page.waitForTimeout(400);
+  ok('kept', (await savedZones()).length === 4);
+  await page.click('#add-zone');
+  await page.keyboard.press('Escape');
+  ok('Escape leaves drawing', !await page.$('#zone-sheet'));
+}
+
+async function checkNames(page, id) {
+  await page.evaluate(() => moodboard.setLocked(true));
+  const pointerEvents = await page.$eval(labelSelector(id), (label) => getComputedStyle(label).pointerEvents);
+  ok('locked: name not in the way', pointerEvents === 'none');
+  await page.evaluate(() => moodboard.setLocked(false));
+
+  const zonesShown = () => page.evaluate(() => [...document.querySelectorAll('.zone.on')].map((zone) => ({
+    width: zone.getBoundingClientRect().width, narrow: zone.hasAttribute('data-narrow'),
+    named: getComputedStyle(zone.querySelector('.zone-label')).display !== 'none',
+  })));
+  const isNarrowRight = ({ width, narrow }) => (width < 60) === narrow;
+  await goTo(page, { s: .25, x: 40, y: 100 });
+  await page.waitForTimeout(300);
+  await shot(page, 'z4');
+  await goTo(page, { s: .03, x: 40, y: 100 });
+  await page.waitForTimeout(400);
+  const far = await zonesShown();
+  ok('far out: narrow zones have no name', far.length && far.every((zone) => isNarrowRight(zone) && zone.named === !zone.narrow), far);
+  await goTo(page, { s: .25, x: 40, y: 100 });
+  await page.waitForTimeout(400);
+  const near = await zonesShown();
+  ok('closer: their names are back', near.every(isNarrowRight) && near.some((zone) => !zone.narrow), near);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(200);
+  await shot(page, 'z5');
+}
+
+async function checkPhone() {
+  const phone = await newPage(PHONE, 30000);
+  await openBoard(phone);
+  await phone.waitForFunction(() => moodboard.items.size > 100);
+  await phone.waitForTimeout(600);
+  await phone.evaluate(() => moodboard.setLocked(false));
+  await setView(phone, { s: .4, x: 30, y: 160 });
+  await phone.waitForTimeout(400);
+  await phone.touchscreen.tap(...await phone.$eval('.zone-label', (label) => {
+    const box = label.getBoundingClientRect();
+    return [box.x + 30, box.y + 12];
+  }));
+  await phone.waitForSelector('.zone-menu');
+  await phone.waitForTimeout(400);
+  await shot(phone, 'z6');
+  ok('phone: bars do not overlap', await phone.evaluate(() => {
+    const dock = moodboard.$('#dock').getBoundingClientRect(), zoom = moodboard.$('.zoom').getBoundingClientRect();
+    return (zoom.bottom <= dock.top || zoom.left >= dock.right) && dock.right <= innerWidth;
+  }));
+}
+
+run(async () => {
+  await api('POST', '/api/create', { name: 'z' });
+  const ids = await addTexts();
+  await checkApi(ids);
+
+  const page = await newPage({ viewport: { width: 1300, height: 800 } }, 6000);
+  await openBoard(page);
+  await page.waitForFunction(() => moodboard.items.size === 161);
+  await page.waitForTimeout(500);
+  await checkDrawing(page);
+  const { id } = await drawnZone();
+  await checkMoving(page, id, ids[5]);
+  await checkMenu(page, id);
+  await checkTags(page, ids);
+  await checkSelecting(page, id);
+  await checkLeavingItUnfinished(page);
+  await checkNames(page, id);
+  await checkPhone();
+  ok('no errors', !errors.length, errors);
+});

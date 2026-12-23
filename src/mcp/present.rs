@@ -1,27 +1,18 @@
-//! How things are shown to an assistant: every reply lands in its context
-//! window, so they're kept short (names instead of ids, defaults left out,
-//! long texts cut), and the full record is one `get_item` away.
+//! What assistants are shown. Every reply lands in their context window, so it's
+//! kept short: the full record is one `get_item` away.
 
 use crate::app::{GenerationOut, GenerationsOut, Pick, pick, views::item_value};
 use crate::board::{Board, GenerationStatus, Item, Kind, Media, Page, Tag, Zone, display_path, now};
 use crate::error::{Error, Result};
 use serde_json::{Map, Value, json};
 
-/// How much of an item to show an AI assistant. Every reply lands in its
-/// context window, so overviews stay short and the full record is one
-/// `get_item` away.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Detail {
-    /// One line of a board overview: texts cut short, no generation record.
     Brief { text_chars: Option<usize> },
-    /// Everything about one item (get_item).
     Full,
 }
 
-/// Texts in board overviews are cut to this many characters (get_item or
-/// `full_text` give all of it).
 pub const BRIEF_TEXT: usize = 200;
-/// Prompts in list_generations are cut to this many characters.
 const BRIEF_PROMPT: usize = 120;
 
 pub fn cut(s: &str, max: usize) -> (String, bool) {
@@ -31,13 +22,10 @@ pub fn cut(s: &str, max: usize) -> (String, bool) {
     }
 }
 
-/// Canvas numbers rounded to whole pixels (fractions only add noise).
 pub fn px(v: &Value) -> Value {
     v.as_f64().map_or(Value::Null, |f| json!(f.round() as i64))
 }
 
-/// An item for an AI assistant: readable names, tags and pages by name, and
-/// defaults and empty values left out.
 pub fn page_name<'a>(pages: &'a [Page], id: &'a str) -> &'a str {
     pages.iter().find(|p| p.id == id).map_or(id, |p| p.name.as_str())
 }
@@ -77,7 +65,6 @@ pub fn present_item(v: &Value, tags: &[Tag], pages: &[Page], detail: Detail, sho
     Value::Object(out)
 }
 
-/// Which page it's on (if `show_page`), and where else it is.
 fn places(v: &Value, pages: &[Page], show_page: bool, out: &mut Map<String, Value>) {
     if show_page
         && let Some(p) = v["page"].as_str() {
@@ -93,7 +80,6 @@ fn places(v: &Value, pages: &[Page], show_page: bool, out: &mut Map<String, Valu
     }
 }
 
-/// What it says: its text (cut short when brief), font size, caption, priority.
 fn said(v: &Value, detail: Detail, out: &mut Map<String, Value>) {
     if let Some(t) = v["text"].as_str() {
         match detail {
@@ -118,8 +104,6 @@ fn said(v: &Value, detail: Detail, out: &mut Map<String, Value>) {
     }
 }
 
-/// What only the full form has: where it came from, its file, pixels,
-/// keyframes and how it was made.
 fn details(v: &Value, out: &mut Map<String, Value>) {
     let generation = v.get("generation").filter(|g| !g.is_null());
     if let Some(src) = v.get("source").filter(|s| !s.is_null()) {
@@ -129,7 +113,6 @@ fn details(v: &Value, out: &mut Map<String, Value>) {
     if let (Some(iw), Some(ih)) = (v["iw"].as_u64(), v["ih"].as_u64()) {
         out.insert("pixels".into(), json!(format!("{iw}x{ih}")));
     }
-    // When the picture changes: view_images shows these stills.
     if let Some(f) = v["frames"].as_array().filter(|f| !f.is_empty()) {
         out.insert("keyframes".into(), json!(f.iter().filter_map(|k| k["t"].as_f64()).map(|t| (t * 100.0).round() / 100.0).collect::<Vec<_>>()));
     }
@@ -144,8 +127,7 @@ fn details(v: &Value, out: &mut Map<String, Value>) {
     }
 }
 
-/// The board for an AI assistant: an overview without items (get_page lists a
-/// page's items), so its size doesn't grow with the board.
+/// Lists no items, so its size doesn't grow with the board.
 pub fn present_board(b: &Board) -> Value {
     let (tags, zones) = (b.tags(), b.zones());
     let count = |page: &str, kind: Kind| b.items().iter().filter(|i| i.page == page && i.kind == kind).count();
@@ -158,6 +140,8 @@ pub fn present_board(b: &Board) -> Value {
                 "images": count(&p.id, Kind::Image),
                 "videos": count(&p.id, Kind::Video),
                 "texts": count(&p.id, Kind::Text),
+                "sounds": count(&p.id, Kind::Audio),
+                "timelines": count(&p.id, Kind::Timeline),
             });
             let mut names: Vec<&str> = vec![];
             for t in zones.iter().filter(|z| z.page == p.id).filter_map(|z| tags.iter().find(|t| t.id == z.tag)) {
@@ -177,11 +161,8 @@ pub fn present_board(b: &Board) -> Value {
     out
 }
 
-/// Pages with zones and more items than this are answered with an overview first.
 const OVERVIEW_FROM: usize = 100;
 
-/// One page's items for an AI assistant (the first page if none is named), or
-/// what's on it, if that's a lot and it has zones to choose from.
 pub fn present_page(b: &Board, mut q: Pick, full_text: bool) -> Result<Value> {
     let (tags, pages) = (b.tags(), b.pages());
     if q.page.as_deref().is_none_or(|p| p.trim().is_empty()) {
@@ -206,7 +187,7 @@ pub fn present_page(b: &Board, mut q: Pick, full_text: bool) -> Result<Value> {
         let detail = Detail::Brief { text_chars: (!full_text).then_some(BRIEF_TEXT) };
         out["items"] = json!(found.items.iter().map(|i| {
             let mut i = item_value(b, i);
-            // (the tag they were chosen by is said once, at the top)
+            // The tag they were chosen by is said once, at the top.
             if let (Some(t), Some(ids)) = (&found.tag, i["zone_tags"].as_array_mut()) {
                 ids.retain(|id| *id != t.id);
             }
@@ -219,7 +200,6 @@ pub fn present_page(b: &Board, mut q: Pick, full_text: bool) -> Result<Value> {
     Ok(out)
 }
 
-/// A page too large to list: for each tag, how many items have it and its zones.
 fn overview(b: &Board, page: &Page, zones: &[&Zone]) -> Result<Vec<Value>> {
     let mut rows = vec![];
     for t in b.tags() {
@@ -241,13 +221,11 @@ fn overview(b: &Board, page: &Page, zones: &[&Zone]) -> Result<Vec<Value>> {
     Ok(rows)
 }
 
-/// The items of a page with a tag, or (`None`) with none.
 fn in_page<'a>(b: &'a Board, page: &Page, tag: Option<&Tag>) -> Result<Vec<&'a Item>> {
     let q = Pick { page: Some(page.id.clone()), tag: tag.map(|t| t.id.clone()), untagged: tag.is_none(), all: false };
     pick(b, &q).map(|p| p.items)
 }
 
-/// How many items, and of each kind.
 fn count(items: &[&Item]) -> Value {
     let of = |kind: Kind| items.iter().filter(|i| i.kind == kind).count();
     json!({
@@ -260,7 +238,6 @@ fn tag_name<'a>(tags: &'a [Tag], id: &str) -> &'a str {
     tags.iter().find(|t| t.id == id).map_or("", |t| t.name.as_str())
 }
 
-/// A zone where it is, with its tag's name if that's given.
 fn zone_out(z: &Zone, tag: Option<&str>) -> Value {
     let mut o = json!({ "id": z.id, "x": px(&json!(z.x)), "y": px(&json!(z.y)), "width": px(&json!(z.w)), "height": px(&json!(z.h)) });
     if let Some(t) = tag {
@@ -269,7 +246,6 @@ fn zone_out(z: &Zone, tag: Option<&str>) -> Value {
     o
 }
 
-/// list_generations: newest first, prompts cut short unless asked for in full.
 pub fn present_generations(g: &GenerationsOut, limit: usize, full_prompts: bool, progress: impl Fn(&str) -> Option<u32>) -> Value {
     let rows: Vec<Value> = g.generations.iter().take(limit).map(|o| present_generation(o, full_prompts, progress(&o.generation.id))).collect();
     let mut out = json!({
@@ -288,45 +264,44 @@ pub fn present_generations(g: &GenerationsOut, limit: usize, full_prompts: bool,
 }
 
 pub fn present_generation(o: &GenerationOut, full_prompts: bool, percent: Option<u32>) -> Value {
-        let x = &o.generation;
-        let mut m = Map::new();
-        m.insert("id".into(), json!(x.id));
-        if x.media == Media::Video {
-            m.insert("media".into(), json!("video"));
-        }
-        if let Some(id) = x.item.as_ref().filter(|_| o.on_board) {
-            m.insert("item".into(), json!(id));
-        }
-        m.insert("status".into(), json!(x.status));
-        m.insert("model".into(), json!(x.model));
-        if let Some(a) = &x.aspect_ratio {
-            m.insert("aspect_ratio".into(), json!(a));
-        }
-        if let Some(c) = x.cost {
-            m.insert("cost_usd".into(), json!(c));
-        }
-        if let Some(d) = x.seconds {
-            m.insert("video_seconds".into(), json!(d));
-        }
-        if let Some(r) = &x.resolution {
-            m.insert("resolution".into(), json!(r));
-        }
-        // (for one still running: so far)
-        let ms = if x.status == GenerationStatus::Running { now().saturating_sub(x.started) * 1000 } else { x.duration_ms };
-        m.insert("seconds".into(), json!((ms as f64 / 100.0).round() / 10.0));
-        if let Some(p) = percent {
-            m.insert("percent".into(), json!(p));
-        }
-        let prompt = if full_prompts { x.prompt.clone() } else { cut(&x.prompt, BRIEF_PROMPT).0 };
-        m.insert("prompt".into(), json!(prompt));
-        if let Some(e) = &x.error {
-            m.insert("error".into(), json!(e));
-        }
-        Value::Object(m)
+    let x = &o.generation;
+    let mut m = Map::new();
+    m.insert("id".into(), json!(x.id));
+    if x.media == Media::Video {
+        m.insert("media".into(), json!("video"));
+    }
+    if let Some(id) = x.item.as_ref().filter(|_| o.on_board) {
+        m.insert("item".into(), json!(id));
+    }
+    m.insert("status".into(), json!(x.status));
+    m.insert("model".into(), json!(x.model));
+    if let Some(a) = &x.aspect_ratio {
+        m.insert("aspect_ratio".into(), json!(a));
+    }
+    if let Some(c) = x.cost {
+        m.insert("cost_usd".into(), json!(c));
+    }
+    if let Some(d) = x.seconds {
+        m.insert("video_seconds".into(), json!(d));
+    }
+    if let Some(r) = &x.resolution {
+        m.insert("resolution".into(), json!(r));
+    }
+    let ms = if x.status == GenerationStatus::Running { now().saturating_sub(x.started) * 1000 } else { x.duration_ms };
+    m.insert("seconds".into(), json!((ms as f64 / 100.0).round() / 10.0));
+    if let Some(p) = percent {
+        m.insert("percent".into(), json!(p));
+    }
+    let prompt = if full_prompts { x.prompt.clone() } else { cut(&x.prompt, BRIEF_PROMPT).0 };
+    m.insert("prompt".into(), json!(prompt));
+    if let Some(e) = &x.error {
+        m.insert("error".into(), json!(e));
+    }
+    Value::Object(m)
 }
 
 pub fn text_result(v: &Value) -> Value {
-    // Compact: indentation would add about a third to every reply.
+    // Compact: indentation would add about a third.
     json!({ "content": [{ "type": "text", "text": serde_json::to_string(v).unwrap() }] })
 }
 

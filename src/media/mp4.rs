@@ -1,6 +1,3 @@
-//! A video's size and length, read from its container's headers (MP4/MOV),
-//! without decoding anything.
-
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
@@ -9,14 +6,12 @@ use std::{
 
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub struct VideoInfo {
-    /// Displayed size in pixels (rotation applied).
+    /// As displayed: rotation applied.
     pub width: u32,
     pub height: u32,
-    /// Length in seconds.
     pub seconds: Option<f64>,
 }
 
-/// Size and length of a video file. None if it can't be read (or isn't complete yet).
 pub fn video_info(path: &Path) -> Option<VideoInfo> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -24,16 +19,12 @@ pub fn video_info(path: &Path) -> Option<VideoInfo> {
     (info.width > 0 && info.height > 0).then_some(info)
 }
 
-/// Headers larger than this aren't worth reading (real ones are far smaller).
 const MAX_HEADER: u64 = 64 * 1024 * 1024;
 
 fn be(b: &[u8]) -> u64 {
     b.iter().fold(0, |n, x| (n << 8) | *x as u64)
 }
 
-// ---------- MP4 / MOV ----------
-
-/// The boxes directly inside `b`: (type, contents).
 pub fn boxes(mut b: &[u8]) -> Vec<([u8; 4], &[u8])> {
     let mut out = vec![];
     while b.len() >= 8 {
@@ -53,7 +44,7 @@ pub fn boxes(mut b: &[u8]) -> Vec<([u8; 4], &[u8])> {
 }
 
 fn mp4(f: &mut File, len: u64) -> Option<VideoInfo> {
-    // Walk the top-level boxes to `moov` (it may come after all the video data).
+    // `moov` may come after all the video data.
     let mut at = 0u64;
     let moov = loop {
         if at + 8 > len {
@@ -107,7 +98,6 @@ fn mp4(f: &mut File, len: u64) -> Option<VideoInfo> {
     Some(info)
 }
 
-/// The displayed size of a track, if it's a video track.
 pub fn video_track(trak: &[u8]) -> Option<(u32, u32)> {
     let find = |b: &[u8], k: &[u8; 4]| boxes(b).into_iter().find(|(t, _)| t == k).map(|(_, c)| c.to_vec());
     let hdlr = find(&find(trak, b"mdia")?, b"hdlr")?;

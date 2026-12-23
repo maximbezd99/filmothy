@@ -1,6 +1,5 @@
-// Generating images and videos, against a stand-in for OpenRouter: limits, prices, what's
-// sent, what comes back, and the key.
-const { test, after } = require('node:test'), http = require('http'), fs = require('fs'), path = require('path'), { setup, file, png, wait, assert, KEY } = require('./helpers');
+const { test, after } = require('node:test'), http = require('http'), fs = require('fs'), path = require('path');
+const { setup, file, png, wait, assert, KEY } = require('./helpers');
 // Someone else's server, that answers could point to: it must never see the key.
 const strangers = [];
 const stranger = http.createServer((q, r) => { strangers.push(q.headers.authorization || 'no key'); r.statusCode = 404; r.end(); });
@@ -11,7 +10,10 @@ const t = setup({
   elsewhere: () => new Promise((ok) => stranger.listen(0, '127.0.0.2', () => ok('http://127.0.0.2:' + stranger.address().port))),
   models: [
     { id: 'a/flat', name: 'A: Flat', created: 5, pricing: [price('image', .03), price('image', .01, { variant: 'small' })] },
-    { id: 'b/tiers', name: 'B: Tiers', created: 4, pricing: [price('image', .09, { variant: 'large' }), price('image', .02, { variant: 'small' })], supported_parameters: { input_references: { max: 2, min: 1 } } },
+    {
+      id: 'b/tiers', name: 'B: Tiers', created: 4, supported_parameters: { input_references: { max: 2, min: 1 } },
+      pricing: [price('image', .09, { variant: 'large' }), price('image', .02, { variant: 'small' })],
+    },
     { id: 'c/pixels', name: 'C: Pixels', created: 3, pricing: [price('megapixel', .1)] },
     { id: 'd/cutout', name: 'D: Cutout', created: 9, architecture: { input_modalities: ['image'] } },
   ],
@@ -19,14 +21,22 @@ const t = setup({
 const image = (body) => t.post('/api/images/generate', { model: 'google/gemini-3.1-flash-image', ...body });
 const refuse = (about, body, status = 400) => t.refused(status, about, 'POST', '/api/images/generate', { model: 'google/gemini-3.1-flash-image', ...body });
 const video = (body) => t.post('/api/videos/generate', { prompt: 'waves', model: 'google/veo-3.1-fast', ...body });
-const noVideo = (about, body, status = 400) => t.refused(status, about, 'POST', '/api/videos/generate', { prompt: 'waves', model: 'google/veo-3.1-fast', ...body });
+const noVideo = (about, body, status = 400) => (
+  t.refused(status, about, 'POST', '/api/videos/generate', { prompt: 'waves', model: 'google/veo-3.1-fast', ...body }));
 const sent = () => t.openrouter.asked.at(-1);
-const done = async (id) => { for (let i = 0; i < 150; i++) { const g = (await t.get('/api/generations')).generations.find((g) => g.id === id); if (g.status !== 'running') return g; await wait(40); } throw Error('never done'); };
+const done = async (id) => {
+  for (let i = 0; i < 150; i++) {
+    const g = (await t.get('/api/generations')).generations.find((g) => g.id === id);
+    if (g.status !== 'running') return g;
+    await wait(40);
+  }
+  throw Error('never done');
+};
 let pic, pic2, clip;
 
 test('image models: newest first, with prices and limits', async () => {
   const list = await t.get('/api/images/models');
-  assert.deepEqual(list.map((m) => m.id), ['a/flat', 'b/tiers', 'c/pixels', 'google/gemini-3.1-flash-image']);   // (no cutouts: it takes no prompt)
+  assert.deepEqual(list.map((m) => m.id), ['a/flat', 'b/tiers', 'c/pixels', 'google/gemini-3.1-flash-image']);   // no cutouts: it takes no prompt
   const [flat, tiers, pixels, plain] = list;
   assert.deepEqual([flat.price.per_image, flat.price.estimated, flat.price.varies], [.03, false, false]);
   assert.deepEqual([tiers.price.per_image, tiers.price.varies, tiers.max_references, tiers.min_references], [.02, true, 2, 1]);
@@ -35,13 +45,16 @@ test('image models: newest first, with prices and limits', async () => {
 });
 
 test('make an image', async () => {
-  pic = await t.upload(png(90, 60), 'name=one.png&x=0&y=0'); pic2 = await t.upload(png(60, 90), 'name=two.png&x=400&y=0'); clip = await t.upload(file('clip.mp4'), 'name=c.mp4&x=800&y=0');
+  pic = await t.upload(png(90, 60), 'name=one.png&x=0&y=0');
+  pic2 = await t.upload(png(60, 90), 'name=two.png&x=400&y=0');
+  clip = await t.upload(file('clip.mp4'), 'name=c.mp4&x=800&y=0');
   const i = await image({ prompt: ' A quiet harbor at first light, wide ', aspect_ratio: '1:1', caption: 'Harbor', x: 5, y: 900, w: 240 });
   assert.deepEqual([i.kind, i.caption, i.x, i.y, i.w, i.file], ['image', 'Harbor', 5, 900, 240, 'images/a-quiet-harbor-at-first-light.png']);
-  assert.deepEqual([i.generation.cost, i.generation.provider, i.generation.prompt, i.generation.item], [.04, 'Stand-in', 'A quiet harbor at first light, wide', i.id]);
+  const { cost, provider, prompt, item } = i.generation;
+  assert.deepEqual([cost, provider, prompt, item], [.04, 'Stand-in', 'A quiet harbor at first light, wide', i.id]);
   assert.deepEqual(sent(), { model: 'google/gemini-3.1-flash-image', prompt: 'A quiet harbor at first light, wide', aspect_ratio: '1:1' });
   assert.equal((await t.get('/api/board')).items.find((x) => x.id === i.id).generated, true);
-  await image({ prompt: 'x', aspect_ratio: '7:3' }); assert.ok(!('aspect_ratio' in sent()));   // (not one it takes)
+  await image({ prompt: 'x', aspect_ratio: '7:3' }); assert.ok(!('aspect_ratio' in sent()));
   assert.equal((await t.get('/api/settings')).model, 'google/gemini-3.1-flash-image');
 });
 
@@ -60,7 +73,6 @@ test('references: named the way models expect, and within limits', async () => {
   await refuse(/no item nope/, { prompt: 'x', references: [{ item: 'nope' }] });
   await refuse(/describe the image/, { prompt: '  ' });
   await refuse(/no page/, { prompt: 'x', page: 'Nope' });
-  // A large picture is made smaller first.
   const large = await t.upload(png(3000, 1500), 'name=large.png&x=0&y=5000');
   await image({ prompt: 'x', references: [{ item: large.id }] });
   const b = Buffer.from(sent().input_references[0].image_url.url.split(',')[1], 'base64');
@@ -72,18 +84,19 @@ test('a failure is told and written down', async () => {
   await refuse(/Prompt was flagged/, { prompt: 'REFUSE this' }, 502);
   await refuse(/didn't return an image/, { prompt: 'NOTHING comes' }, 502);
   const g = await t.get('/api/generations');
-  assert.deepEqual([g.count - before.count, g.failed - before.failed, +(g.total_cost - before.total_cost).toFixed(4)], [2, 2, .04]);   // (the second was paid for)
+  const cost = +(g.total_cost - before.total_cost).toFixed(4);
+  assert.deepEqual([g.count - before.count, g.failed - before.failed, cost], [2, 2, .04]);   // the second was paid for
   assert.deepEqual([g.generations[0].prompt, g.generations[1].error, g.generations[1].on_board], ['NOTHING comes', 'Prompt was flagged', false]);
 });
 
 test('video models: limits and prices', async () => {
   const list = await t.get('/api/videos/models'), of = (id) => list.find((m) => m.id === id);
-  assert.ok(list.length === 10 && list[0].id === 'google/veo-3.1-fast' && !of('runway/aleph-2'));   // (only those it knows how to use)
+  assert.ok(list.length === 10 && list[0].id === 'google/veo-3.1-fast' && !of('runway/aleph-2'));
   const veo = of('google/veo-3.1-fast'), gen = of('runway/gen-4.5'), sd = of('bytedance/seedance-2.6'), grok = of('x-ai/grok-imagine-video-1.5');
   assert.deepEqual([veo.durations, veo.resolutions], [[4, 6, 8], ['720p', '1080p', '4K']]);
   assert.deepEqual(veo.prices.map((p) => [p.per_second, p.per_second_silent]), [[.1, .08], [.12, .1], [.3, .25]]);
   assert.deepEqual([gen.prices[0].per_second, gen.max_references, gen.first_frame, gen.last_frame, gen.audio], [.12, 0, true, false, 'never']);
-  assert.ok(!sd.durations.some((d) => d < 4) && sd.prices[0].per_second > .1 && sd.prices[0].per_second < .5);   // (-1 is left out; priced by its size)
+  assert.ok(!sd.durations.some((d) => d < 4) && sd.prices[0].per_second > .1 && sd.prices[0].per_second < .5);   // -1 is left out
   assert.deepEqual([grok.max_references, grok.reference_resolutions, grok.prices[0].per_second], [14, ['480p', '720p'], .08]);
 });
 
@@ -109,7 +122,7 @@ test('what a video model can’t do is refused before anything is sent', async (
 
 test('make a video: a placeholder, then the video in its place', async () => {
   const g = await video({ prompt: 'Waves roll in slowly', x: 10, y: 2000, w: 320, caption: 'Sea', first_frame: { item: pic2.id } });
-  assert.deepEqual([g.status, g.seconds, g.resolution, g.aspect_ratio, g.audio], ['running', 4, '720p', '9:16', true]);   // (the shape of its first frame)
+  assert.deepEqual([g.status, g.seconds, g.resolution, g.aspect_ratio, g.audio], ['running', 4, '720p', '9:16', true]);   // the shape of its first frame
   assert.deepEqual([sent().duration, sent().generate_audio, sent().frame_images.map((f) => f.frame_type)], [4, true, ['first_frame']]);
   const job = (await t.get('/api/board')).jobs.find((j) => j.id === g.id);
   assert.deepEqual([job.job.x, job.job.y, job.job.w, job.job.caption], [10, 2000, 320, 'Sea']);
@@ -153,7 +166,7 @@ test('a video that’s being made survives a restart, a rename and opening anoth
 
 test('the key only goes to OpenRouter', async () => {
   const g = await done((await video({ prompt: 'ELSEWHERE' })).id);
-  assert.equal(g.status, 'ok');   // (asked for at OpenRouter's own address instead)
+  assert.equal(g.status, 'ok');   // asked for at OpenRouter's own address instead
   assert.deepEqual(strangers, []);
 });
 
@@ -167,7 +180,6 @@ test('settings: keys are checked, kept to the user and never shown', async () =>
   assert.deepEqual([s.openrouter.from_env, s.openrouter.file_managed, fs.readFileSync(keyFile, 'utf8').trim()], [false, true, KEY]);
   if (process.platform !== 'win32') assert.equal(fs.statSync(keyFile).mode & 0o777, 0o600);
   assert.ok(!JSON.stringify(s).includes(KEY) && !fs.readFileSync(path.join(t.config, 'moodboard', 'config.json'), 'utf8').includes(KEY));
-  // A file of the user's own: the app's copy goes, theirs is never removed.
   const own = path.join(t.tmp, 'my.key'); fs.writeFileSync(own, '\n' + KEY + '\n');
   assert.equal((await t.put('/api/settings/openrouter', { file: own })).openrouter.file_managed, false);
   assert.ok(!fs.existsSync(keyFile));

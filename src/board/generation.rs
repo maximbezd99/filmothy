@@ -1,6 +1,3 @@
-//! Generated images and videos: the record of how each was made, kept in the
-//! board's generation log and on what it made.
-
 use super::Board;
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -137,7 +134,6 @@ pub struct Generation {
 }
 
 impl Board {
-    /// Every generation on the board, oldest first.
     pub fn generations(&self) -> &[Generation] {
         &self.index.generations
     }
@@ -146,7 +142,6 @@ impl Board {
         self.index.generations.iter().find(|g| g.id == id)
     }
 
-    /// Add a generation to the log (it's given an id if it has none).
     pub fn log_generation(&mut self, mut g: Generation) -> Generation {
         if g.id.is_empty() {
             g.id = self.new_id();
@@ -156,7 +151,6 @@ impl Board {
         g
     }
 
-    /// Change a generation in the log. -> whether it's there.
     pub fn update_generation(&mut self, id: &str, f: impl FnOnce(&mut Generation)) -> bool {
         let Some(g) = self.index.generations.iter_mut().find(|g| g.id == id) else { return false };
         f(g);
@@ -164,7 +158,6 @@ impl Board {
         true
     }
 
-    /// Keep on an item the record of how it was made.
     pub fn attach_generation(&mut self, item: &str, g: Generation) {
         if let Some(it) = self.item_mut(item) {
             it.generation = Some(g);
@@ -172,7 +165,6 @@ impl Board {
         }
     }
 
-    /// Take a failed video's placeholder off the board (it stays in the log).
     pub fn dismiss_job(&mut self, id: &str) -> Result<()> {
         let g = self.index.generations.iter_mut().find(|g| g.id == id).ok_or_else(|| Error::not_found("no such generation"))?;
         if g.status == GenerationStatus::Running {

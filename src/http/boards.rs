@@ -1,5 +1,3 @@
-//! Boards: listing, opening, creating, renaming, deleting, closing, keeping up.
-
 use super::{ApiResult, ok, raw_json};
 use crate::app::{BoardOut, BoardSummary, ErrorOut, OkOut, Shared, SyncOut};
 use crate::board::display_path;
@@ -12,7 +10,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use utoipa::{IntoParams, ToSchema};
 
-/// Everything the web UI needs on load.
 pub async fn state(State(s): State<Shared>) -> Response {
     let app = s.app.lock().await;
     let rest = json!({

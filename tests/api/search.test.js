@@ -1,11 +1,8 @@
-// Search: the board's pictures and texts get vectors (from a stand-in for OpenRouter here,
-// which makes them from words), and a search finds the closest: pictures and texts apart,
-// a video at the moment that matches.
+// The stand-in for OpenRouter makes vectors from words: things that share words are close.
 const { test } = require('node:test'), fs = require('fs'), { setup, file, png, wait, assert, KEY } = require('./helpers');
 const t = setup({ name: 'search', key: '' });
 
 const status = () => t.get('/api/search');
-// Until everything that can be searched is.
 async function ready() {
   for (let i = 0; i < 200; i++) { const s = await status(); if (!s.to_go && s.searchable === s.items) return s; await wait(50); }
   assert.fail('not searchable after 10 s: ' + JSON.stringify(await status()));
@@ -27,7 +24,6 @@ test('without a key: it says what it needs', async () => {
 });
 
 test('with one, the whole board is made searchable: every picture, keyframe and text once', async () => {
-  // What the video's keyframes show (as they're sent: the stills as they are).
   const shows = ['nothing but black', 'a moving test card', 'colour bars'];
   for (const [k, f] of video.frames.entries()) t.openrouter.pictures.set((await t.call('GET', '/files/' + f.file)).body.toString('base64'), shows[k]);
   await t.put('/api/settings/openrouter', { key: KEY });
@@ -62,14 +58,14 @@ test('only one page, and how many', async () => {
 
 test('nothing is sent twice: only what’s new, also after a restart', async () => {
   const n = t.openrouter.embedded.length;
-  await find('colour bars');   // (asked before: no new vector for the words either)
+  await find('colour bars');   // asked before: no new vector for the words either
   assert.equal(t.openrouter.embedded.length, n);
   const owl = await t.text('an owl on a branch at night');
   await ready();
   assert.deepEqual(t.openrouter.embedded.slice(n), [{ text: 'an owl on a branch at night' }]);
   await t.restart();
   assert.deepEqual([(await status()).searchable, (await find('owl at night')).texts[0].id], [5, owl.id]);
-  // (only the words searched for)
+  // Only the words searched for are new.
   assert.equal(t.openrouter.embedded.length, n + 2);
 });
 

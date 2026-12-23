@@ -4,15 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Moodboard</title>
-<link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/labels.css">
-<link rel="stylesheet" href="/generations.css">
-<link rel="stylesheet" href="/refs.css">
-<link rel="stylesheet" href="/pages.css">
-<link rel="stylesheet" href="/video.css">
-<link rel="stylesheet" href="/zones.css">
-<link rel="stylesheet" href="/search.css">
-<link rel="stylesheet" href="/timeline.css">
+<link rel="stylesheet" href="/ui/base.css">
+<link rel="stylesheet" href="/ui/modal.css">
+<link rel="stylesheet" href="/home/home.css">
+<link rel="stylesheet" href="/home/connect.css">
+<link rel="stylesheet" href="/board/board.css">
+<link rel="stylesheet" href="/board/rail.css">
+<link rel="stylesheet" href="/board/items.css">
+<link rel="stylesheet" href="/board/video.css">
+<link rel="stylesheet" href="/board/audio.css">
+<link rel="stylesheet" href="/generate/panel.css">
+<link rel="stylesheet" href="/generate/menu.css">
+<link rel="stylesheet" href="/generate/placeholders.css">
+<link rel="stylesheet" href="/generate/history.css">
+<link rel="stylesheet" href="/generate/refs.css">
+<link rel="stylesheet" href="/ui/popover.css">
+<link rel="stylesheet" href="/organize/tags.css">
+<link rel="stylesheet" href="/organize/pages.css">
+<link rel="stylesheet" href="/organize/zones.css">
+<link rel="stylesheet" href="/organize/search.css">
+<link rel="stylesheet" href="/timeline/timeline.css">
+<link rel="stylesheet" href="/timeline/menus.css">
 <link rel="icon" href="data:,">
 </head>
 <body>
@@ -71,7 +83,7 @@
     <div class="search-list" id="search-list" hidden></div>
   </div>
 
-  <!-- (on the right: what can be added, then lock, undo and redo; on phones these three are in the zoom bar, see undo.js) -->
+  <!-- On phones, lock, undo and redo are in the zoom bar instead (board/undo-buttons.js). -->
   <div class="rail">
   <div class="float dock" id="dock">
     <div class="dock-buttons">

@@ -1,5 +1,3 @@
-//! Boards: listing, opening, creating, renaming, deleting and closing them.
-
 use super::library::{board_name, name_of};
 use super::{App, AppState, BoardSummary, JobOut, Shared};
 use crate::board::{Board, display_path};
@@ -7,7 +5,6 @@ use crate::error::{Error, Result};
 use std::fs;
 
 impl AppState {
-    /// Every board in the library, most recently opened first.
     pub fn boards_of(&self, app: &App) -> Vec<BoardSummary> {
         let open = app.open.as_ref().map(|o| name_of(o.board.root()));
         let mut out: Vec<BoardSummary> = self.library.names().into_iter().map(|name| {
@@ -30,8 +27,6 @@ impl AppState {
         self.boards_of(&*self.app.lock().await)
     }
 
-    /// The open board as the web page gets it: only what changed after `since`
-    /// if that's given (and known; otherwise all of it).
     pub fn page_of(&self, app: &App, since: Option<u64>) -> Option<String> {
         let open = app.open.as_ref()?;
         Some(open.views.page(&open.board, self.clock.now(), since, self.jobs(&open.board)))
@@ -41,13 +36,11 @@ impl AppState {
         self.page_of(&*self.app.lock().await, since).ok_or_else(Error::no_board)
     }
 
-    /// Videos being made, and failed ones not dismissed yet.
     pub fn jobs(&self, b: &Board) -> Vec<JobOut> {
         b.generations().iter().filter(|g| g.job.is_some())
             .map(|g| JobOut { generation: g.clone(), progress: self.videos.progress(&g.id) }).collect()
     }
 
-    /// Open the board called `name`.
     pub async fn open(self: &Shared, name: &str) -> Result<()> {
         let dir = self.library.board_dir(name)?;
         let board = Board::open(&dir).map_err(|e| Error::invalid(format!("could not open the board: {e}")))?;
@@ -58,8 +51,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Open a board when the app starts: the one asked for, or the one open
-    /// last (if it's still there).
     pub async fn open_first(self: &Shared, name: Option<String>) {
         let last = self.app.lock().await.config.last.clone();
         let Some(name) = name.or_else(|| last.filter(|n| self.library.board_dir(n).is_ok())) else { return };
@@ -68,19 +59,17 @@ impl AppState {
         }
     }
 
-    /// Create a new, empty board in the library and open it.
     pub async fn create(self: &Shared, name: &str) -> Result<()> {
         let name = self.library.create(name)?;
         self.open(&name).await
     }
 
-    /// Rename a board (its folder too).
     pub async fn rename_board(&self, name: &str, to: &str) -> Result<BoardSummary> {
         let from = self.library.board_dir(name)?;
         let old = name_of(&from);
         let to = board_name(to)?;
         let dest = self.library.dir.join(&to);
-        // (a change of case only is allowed: it's the same board)
+        // With only its case changed, the name finds this same board.
         if to != old && self.library.board_dir(&to).is_ok_and(|d| d != from) {
             return Err(Error::invalid(format!("there's already a board called \"{to}\"")));
         }
@@ -101,7 +90,6 @@ impl AppState {
         self.boards_of(&app).into_iter().find(|b| b.name == to).ok_or_else(|| Error::not_found("the board disappeared"))
     }
 
-    /// Delete a board: its folder goes to the library's `.trash` folder, not erased.
     pub async fn delete_board(&self, name: &str) -> Result<()> {
         let dir = self.library.board_dir(name)?;
         let old = name_of(&dir);

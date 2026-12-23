@@ -1,8 +1,3 @@
-//! What's known of a board's files, so that showing the board reads nothing
-//! from disk: each file's stamp, and what the texts say. The folder is looked
-//! through again now and then (see `scan`), which notices files changed
-//! outside the app.
-
 use super::{Board, Item, Map};
 use std::{
     fs,
@@ -11,7 +6,6 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-/// A file's size and modification time: when either changes, so did the file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Stamp {
     len: u64,
@@ -24,29 +18,27 @@ impl Stamp {
         Stamp { len: meta.len(), mtime }
     }
 
-    /// Whether the file was written in the last few seconds.
     fn recent(&self) -> bool {
         let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         now.saturating_sub(self.mtime) < 3_000_000_000
     }
 
-    /// A short tag that changes whenever the file does (for `?v=` in URLs).
     pub fn version(&self) -> String {
         format!("{:x}{:x}", self.len, self.mtime % (1 << 48))
     }
 }
 
+/// What's known of the files, so that showing the board reads nothing from disk.
 #[derive(Default)]
 pub(super) struct Files {
     stamps: Map<String, Stamp>,
     texts: Map<String, Arc<str>>,
-    /// Files found changed since the board last said what changed.
+    /// Found changed on disk since `Board::take_changes`.
     pub(super) noticed: Vec<String>,
 }
 
 impl Files {
-    /// An item's file's stamp, and its text if it's a text: as last seen, or
-    /// (`fresh`) as it is now.
+    /// `fresh`: as it is now, rather than as last seen.
     fn look(&mut self, root: &Path, item: &Item, fresh: bool) -> (Option<Stamp>, Option<Arc<str>>) {
         let Files { stamps, texts, noticed } = self;
         let is_text = item.kind.is_words();
@@ -64,7 +56,6 @@ impl Files {
         match known {
             Some(k) if k == stamp => {}
             Some(_) => {
-                // (changed outside the app: pages showing it hear of it)
                 texts.remove(&item.file);
                 stamps.insert(item.file.clone(), stamp);
                 noticed.push(item.file.clone());
@@ -77,7 +68,7 @@ impl Files {
         if let Some(t) = texts.get(&item.file) {
             return (Some(stamp), Some(t.clone()));
         }
-        // (looked at first: if it changes while it's read, it's read again later)
+        // Stamped before it's read: if it changes meanwhile, it's read again later.
         let Ok(bytes) = fs::read(&path) else { return (None, None) };
         let text: Arc<str> = Arc::from(String::from_utf8_lossy(&bytes));
         texts.insert(item.file.clone(), text.clone());
@@ -89,15 +80,12 @@ impl Files {
         self.texts.remove(rel);
     }
 
-    /// The files as they are now (`now`, from a listing of the folder): those
-    /// changed outside the app are read again when needed. -> those that changed.
     pub(super) fn restat(&mut self, root: &Path, now: Map<String, Stamp>) -> Vec<String> {
         let mut changed = vec![];
         for (f, s) in now {
             match self.stamps.get_mut(&f) {
                 Some(old) if *old == s => {
-                    // (some folders keep times to the second or two: a text
-                    // written again just now, as long as before, looks the same)
+                    // Some disks keep times to 2 s only: a text written again just now, as long as before, looks the same.
                     if s.recent()
                         && let Some(t) = self.texts.get_mut(&f) {
                             let now = fs::read(root.join(&f)).map(|b| String::from_utf8_lossy(&b).into_owned());
@@ -120,24 +108,18 @@ impl Files {
 }
 
 impl Board {
-    /// What a text (or a timeline's) file says. (Looked at again: one changed outside the app
-    /// is read again, and pages hear of it.)
     pub fn read_text(&self, item: &Item) -> Arc<str> {
         self.look(item, true).1.unwrap_or_else(|| Arc::from(""))
     }
 
-    /// What a text item says, as it was when its file was last looked at
-    /// (the folder is looked through about once a second, while a page is open).
     pub fn kept_text(&self, item: &Item) -> Arc<str> {
         self.look(item, false).1.unwrap_or_else(|| Arc::from(""))
     }
 
-    /// What an item's file says if it's kept as words (a text, a timeline), or nothing.
     pub fn text_of(&self, item: &Item) -> Arc<str> {
         if item.kind.is_words() { self.read_text(item) } else { Arc::from("") }
     }
 
-    /// An item's file's stamp: as last seen, or (`fresh`) as it is now.
     pub fn stamp(&self, item: &Item, fresh: bool) -> Option<Stamp> {
         self.look(item, fresh).0
     }
@@ -146,7 +128,7 @@ impl Board {
         self.files.lock().unwrap().look(&self.root, item, fresh)
     }
 
-    /// The board wrote, moved or removed this file: what was known of it may be wrong.
+    /// To be called when the board writes, moves or removes this file.
     pub(super) fn forget(&mut self, rel: &str) {
         self.files.get_mut().unwrap().forget(rel);
     }

@@ -1,12 +1,15 @@
-// Boards: creating, opening, renaming, deleting, and that nothing on them gets lost.
 const { test } = require('node:test'), fs = require('fs'), { setup, file, png, assert } = require('./helpers');
 const t = setup();
 
 test('without an open board', async () => {
   assert.equal((await t.get('/api/state')).board, null);
   assert.deepEqual(await t.get('/api/boards'), []);
-  for (const [m, u, b] of [['GET', '/api/board'], ['GET', '/api/items'], ['GET', '/api/items/x'], ['POST', '/api/texts', { text: 'a' }], ['POST', '/api/images', png(4, 4)], ['POST', '/api/pages', { name: 'a' }], ['POST', '/api/tags', { name: 'a' }],
-    ['POST', '/api/zones', { tag: 'a', x: 0, y: 0, w: 50, h: 50 }], ['GET', '/api/generations'], ['DELETE', '/api/items/x']]) await t.refused(409, /no board is open/, m, u, b);
+  const asked = [
+    ['GET', '/api/board'], ['GET', '/api/items'], ['GET', '/api/items/x'], ['DELETE', '/api/items/x'], ['GET', '/api/generations'],
+    ['POST', '/api/texts', { text: 'a' }], ['POST', '/api/images', png(4, 4)], ['POST', '/api/pages', { name: 'a' }],
+    ['POST', '/api/tags', { name: 'a' }], ['POST', '/api/zones', { tag: 'a', x: 0, y: 0, w: 50, h: 50 }],
+  ];
+  for (const [m, u, b] of asked) await t.refused(409, /no board is open/, m, u, b);
   await t.mcpRefused(/no board is open/, 'get_board');
   assert.equal((await t.post('/api/sync')).open, false);
 });
@@ -22,13 +25,15 @@ test('create, open and list', async () => {
   const list = await t.get('/api/boards');
   assert.deepEqual(Object.fromEntries(list.map((b) => [b.name, [b.count, b.open]])), { First: [2, false], Second: [0, true] });
   assert.deepEqual(list.find((b) => b.name === 'First').previews, ['images/a.png']);
-  assert.equal((await t.post('/api/open', { name: 'first' })).name, 'First');   // (however it's written)
+  assert.equal((await t.post('/api/open', { name: 'first' })).name, 'First');
   assert.equal((await t.get('/api/board')).items.length, 2);
   await t.refused(404, /no board called "Nope"/, 'POST', '/api/open', { name: 'Nope' });
 });
 
 test('names that can’t be', async () => {
-  for (const name of ['', '   ', '.hidden', '../out', 'a/b', 'a\\b', 'a:b', 'a\nb', 'x'.repeat(81)]) await t.refused(400, /name/, 'POST', '/api/create', { name });
+  for (const name of ['', '   ', '.hidden', '../out', 'a/b', 'a\\b', 'a:b', 'a\nb', 'x'.repeat(81)]) {
+    await t.refused(400, /name/, 'POST', '/api/create', { name });
+  }
   await t.refused(400, /already a board/, 'POST', '/api/create', { name: 'FIRST' });
   await t.refused(400, /already a board/, 'PATCH', '/api/boards/Second', { name: 'First' });
   await t.refused(404, /no board/, 'PATCH', '/api/boards/Nope', { name: 'Other' });
@@ -54,7 +59,7 @@ test('everything is still there after a restart', async () => {
   const pick = ({ name, items, tags, zones, pages }) => ({ name, items, tags, zones, pages });
   const before = pick(await t.get('/api/board'));
   await t.restart();
-  const after = pick(await t.get('/api/board'));   // (the board that was open opens again)
+  const after = pick(await t.get('/api/board'));
   assert.deepEqual(after, before);
   assert.equal(after.items.find((i) => i.id === a.id).text, 'Zażółć\n\n“two” 🎬\n');
   assert.equal(after.items.find((i) => i.id === a.id).page, page.id);
@@ -80,7 +85,7 @@ test('delete: into .trash, and closed if it was open', async () => {
   assert.ok(fs.existsSync(t.folder('.trash', 'Folder', 'images', 'my-photo.png')));
   await t.refused(409, /no board/, 'GET', '/api/board');
   await t.post('/api/create', { name: 'Folder' }); await t.delete('/api/boards/Folder');
-  assert.ok(fs.existsSync(t.folder('.trash', 'Folder 2')));   // (the first one isn't overwritten)
+  assert.ok(fs.existsSync(t.folder('.trash', 'Folder 2')));
   await t.refused(404, /no board/, 'DELETE', '/api/boards/Folder');
   await t.refused(400, /name/, 'DELETE', '/api/boards/.trash');
   assert.ok(!(await t.get('/api/boards')).some((b) => b.name.startsWith('.')));

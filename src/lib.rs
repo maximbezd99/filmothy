@@ -4,11 +4,11 @@
 //! The modules are in layers; each uses only those below it
 //! (`evals/architecture.rs` checks this):
 //!
-//! 0. `error`, `media`: what can go wrong; reading images and videos
+//! 0. `error`, `media`: what can go wrong; reading and rendering images, videos and sound
 //! 1. `board`, `config`, `openrouter`: a board on disk; the app's settings; OpenRouter's API
 //! 2. `app`: the open board and everything around it, as one `AppState`
 //! 3. `http`, `mcp`: the ways in (REST and the UI; MCP)
-//! 4. `run`, `window`: starting it all
+//! 4. `run`, `window`: starting it all; the macOS app's window
 
 pub mod app;
 pub mod board;

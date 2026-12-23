@@ -1,26 +1,59 @@
-// Videos in fullscreen.
-const { chromium } = require('./browser'); const fs = require('fs');
-const B = process.env.BASE, S = __dirname + '/../files', ok = (n, c, x = '') => console.log(c ? 'ok  ' : 'FAIL', n, JSON.stringify(x));
-(async () => {
-  await fetch(B + '/api/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"fs"}' });
-  const v = await (await fetch(`${B}/api/images?name=clip.mp4`, { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: fs.readFileSync(S + '/clip.mp4') })).json();
-  const br = await chromium.launch(); const V = `.item[data-id="${v.id}"] `;
-  const p = await (await br.newContext({ viewport: { width: 1000, height: 700 } })).newPage(); p.setDefaultTimeout(6000);
-  p.on('pageerror', (e) => ok('no errors', false, e.message));
-  await p.goto(B); await p.waitForSelector(V + '.vid'); await p.evaluate(() => moodboard.scriptsReady); await p.waitForTimeout(700);
-  const st = () => p.evaluate((s) => { const w = document.querySelector(s + 'video'), i = document.querySelector(s).style; return { fs: !!document.fullscreenElement, paused: w.paused, sel: !!document.querySelector('.item.selected'), focus: document.activeElement.className || document.activeElement.tagName, pos: i.transform + i.left + i.top }; }, V);
-  const flips = async (n, f) => { const a = await st(); await f(); await p.waitForTimeout(500); const b = await st(); ok(n, b.fs && a.paused !== b.paused && a.pos === b.pos && !b.sel, [a, b]); };
-  await p.hover(V + '.vid'); await p.click(V + '.vid-full'); await p.waitForTimeout(900); let s = await st(); ok('fullscreen, playing', s.fs && !s.paused, s);
-  await p.mouse.move(500, 300); await p.waitForTimeout(200); await p.screenshot({ path: process.env.OUT + '/fs1.png' });
-  for (const n of [1, 2]) await flips('space ' + n, () => p.keyboard.press('Space'));
-  for (const n of [1, 2]) await flips('picture click ' + n, () => p.mouse.click(500, 300));
-  for (const n of [1, 2]) await flips('space after click ' + n, () => p.keyboard.press('Space'));
-  for (const n of [1, 2]) await flips('play button ' + n, () => p.mouse.click(+process.env.BX || 32, +process.env.BY || 650));
-  const z = await p.evaluate(() => JSON.stringify(moodboard.view)); await p.mouse.move(500, 300); await p.mouse.wheel(0, 200); await p.waitForTimeout(300); ok('wheel leaves the board alone', z === await p.evaluate(() => JSON.stringify(moodboard.view)));
-  await p.evaluate(() => document.activeElement.blur());
-  for (const n of [1, 2]) await flips('space, not focused ' + n, () => p.keyboard.press('Space'));
-  await p.screenshot({ path: process.env.OUT + '/fs2.png' });
-  await p.evaluate(() => document.exitFullscreen()); await p.waitForTimeout(500); s = await st(); ok('left fullscreen', !s.fs, s);
-  ok('no browser controls on the board', !await p.evaluate((s) => document.querySelector(s + 'video').controls, V));
-  process.exit(0);
-})().catch((e) => { console.log('CRASH', e.stack.slice(0, 500)); process.exit(1); });
+const { api, itemSelector, newPage, ok, openBoard, run, shot, upload } = require('./browser');
+
+run(async () => {
+  await api('POST', '/api/create', { name: 'fs' });
+  const video = itemSelector((await upload('clip.mp4')).id) + ' ';
+  const page = await newPage({ viewport: { width: 1000, height: 700 } }, 6000);
+  page.on('pageerror', (e) => ok('no errors', false, e.message));
+  await openBoard(page);
+  await page.waitForSelector(video + '.vid');
+  await page.waitForTimeout(700);
+
+  const stateNow = () => page.evaluate((video) => {
+    const player = document.querySelector(video + 'video'), { style } = document.querySelector(video);
+    return {
+      fullscreen: !!document.fullscreenElement, paused: player.paused, selected: !!document.querySelector('.item.selected'),
+      focus: document.activeElement.className || document.activeElement.tagName, place: style.transform + style.left + style.top,
+    };
+  }, video);
+  const togglesTwice = async (name, act) => {
+    for (const n of [1, 2]) {
+      const before = await stateNow();
+      await act();
+      await page.waitForTimeout(500);
+      const after = await stateNow();
+      const toggled = before.paused !== after.paused;
+      ok(`${name} ${n}`, after.fullscreen && toggled && before.place === after.place && !after.selected, [before, after]);
+    }
+  };
+  const pressSpace = () => page.keyboard.press('Space');
+
+  await page.hover(video + '.vid');
+  await page.click(video + '.vid-full');
+  await page.waitForTimeout(900);
+  const entered = await stateNow();
+  ok('fullscreen, playing', entered.fullscreen && !entered.paused, entered);
+  await page.mouse.move(500, 300);
+  await page.waitForTimeout(200);
+  await shot(page, 'fs1');
+  await togglesTwice('space', pressSpace);
+  await togglesTwice('picture click', () => page.mouse.click(500, 300));
+  await togglesTwice('space after click', pressSpace);
+  await togglesTwice('play button', () => page.mouse.click(32, 650));
+
+  const viewNow = () => page.evaluate(() => JSON.stringify(moodboard.view));
+  const view = await viewNow();
+  await page.mouse.move(500, 300);
+  await page.mouse.wheel(0, 200);
+  await page.waitForTimeout(300);
+  ok('wheel leaves the board alone', view === await viewNow());
+  await page.evaluate(() => document.activeElement.blur());
+  await togglesTwice('space, not focused', pressSpace);
+  await shot(page, 'fs2');
+
+  await page.evaluate(() => document.exitFullscreen());
+  await page.waitForTimeout(500);
+  const left = await stateNow();
+  ok('left fullscreen', !left.fullscreen, left);
+  ok('no browser controls on the board', !await page.$eval(video + 'video', (player) => player.controls));
+});

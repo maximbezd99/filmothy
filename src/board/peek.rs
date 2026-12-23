@@ -6,13 +6,12 @@ use std::{collections::HashSet, fs, path::Path};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peek {
     pub count: usize,
-    /// Up to four pictures (relative paths): the topmost images and video stills.
     pub previews: Vec<String>,
 }
 
 pub fn read(dir: &Path) -> Option<Peek> {
     let index: Index = serde_json::from_str(&fs::read_to_string(dir.join(INDEX_FILE)).ok()?).ok()?;
-    // (something on several pages counts once)
+    // Something on several pages counts once.
     let mut seen = HashSet::new();
     let items: Vec<&Item> = index.items.iter().filter(|i| seen.insert(&i.file)).collect();
     let mut images: Vec<(i64, &String)> = items.iter().filter_map(|i| match i.kind {

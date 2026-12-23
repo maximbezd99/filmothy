@@ -1,0 +1,71 @@
+#home { max-width: 1160px; margin: 0 auto; padding: 32px 48px 96px; }
+.home-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.brand { font-weight: 600; font-size: 20px; letter-spacing: -0.02em; }
+.home-actions { display: flex; gap: 6px; }
+
+.home-title {
+  font-weight: 600;
+  font-size: 46px; letter-spacing: -0.035em; line-height: 1.1;
+  margin: 88px 0 40px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 48px 32px;
+}
+.card { position: relative; cursor: pointer; }
+.thumb {
+  aspect-ratio: 4 / 3;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--thumb);
+  display: grid; gap: 3px;
+  transition: transform .25s ease, box-shadow .25s ease;
+}
+.card:hover .thumb { transform: translateY(-3px); box-shadow: var(--shadow); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; min-height: 0; }
+.thumb.n2 { grid-template-columns: 1fr 1fr; }
+.thumb.n3 { grid-template-columns: 1.4fr 1fr; grid-template-rows: 1fr 1fr; }
+.thumb.n3 img:first-child { grid-row: span 2; }
+.thumb.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.thumb-empty {
+  place-self: center;
+  color: var(--muted); font-size: 15px;
+}
+.card-info { padding: 14px 2px 0; }
+.card-name { font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.card-acts {
+  position: absolute; top: 10px; right: 10px;
+  display: flex; gap: 6px;
+  opacity: 0; transition: opacity .15s;
+}
+.card-act {
+  width: 28px; height: 28px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 999px;
+  background: var(--float); color: var(--ink-2);
+}
+.card:hover .card-acts, .card-acts:focus-within { opacity: 1; }
+.card-act:hover { color: var(--ink); }
+.card-act.del:hover { color: var(--danger); }
+
+.home-empty {
+  min-height: 70vh;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; gap: 4px;
+}
+.home-empty h1 {
+  font-weight: 600;
+  font-size: 52px; letter-spacing: -0.035em; line-height: 1.1;
+  margin: 0 0 14px;
+}
+.home-empty p { color: var(--ink-2); font-size: 17px; margin: 0 0 32px; }
+
+@media (max-width: 640px) {
+  #home { padding: 20px 16px 64px; }
+  .home-title { font-size: 34px; margin-top: 48px; }
+  .home-empty h1 { font-size: 32px; }
+}
+@media (hover: none) { .card .card-acts { opacity: 1; } }

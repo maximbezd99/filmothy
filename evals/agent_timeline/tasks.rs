@@ -1,5 +1,3 @@
-//! The tasks, each as an assistant would do it: its calls (counted), then the timeline checked.
-
 use super::{Agent, Row, same, spans, track};
 use serde_json::{Value, json};
 
@@ -29,7 +27,19 @@ fn s(item: &str, a: f64, b: f64) -> (String, f64, f64) {
     (item.to_string(), a, b)
 }
 
-/// The id of a clip: `n`th on track `name`.
+fn in_order(items: &[String], spans: &[(f64, f64)]) -> Vec<(String, f64, f64)> {
+    items.iter().zip(spans).map(|(i, (from, to))| s(i, *from, *to)).collect()
+}
+
+fn one_after_another(items: &[String], lengths: &[f64]) -> Value {
+    let mut at = 0.0;
+    let clips = items.iter().zip(lengths).map(|(i, long)| {
+        at += long;
+        add(i, "V1", at - long, *long)
+    });
+    clips.collect()
+}
+
 fn clip_id(v: &Value, name: &str, n: usize) -> String {
     let t = v["timeline"]["tracks"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap();
     t["clips"][n]["id"].as_str().unwrap().to_string()
@@ -52,7 +62,7 @@ async fn make_an_edit(a: &mut Agent, ids: &[String]) -> Row {
         }
         Err(e) => wrong.push(e),
     }
-    Row { task: "a 30 s edit of 5 videos, a title card and music", calls, target: 1, before: "1", wrong }
+    Row { task: "a 30 s edit of 5 videos, a title card and music", calls, target: 1, wrong }
 }
 
 async fn shift_later(a: &mut Agent, ids: &[String]) -> Row {
@@ -62,7 +72,7 @@ async fn shift_later(a: &mut Agent, ids: &[String]) -> Row {
     let r = a.tool("edit_timeline", json!({ "id": id, "ops": [{ "op": "shift", "at": 12, "by": 2 }] })).await;
     let calls = a.count();
     let v = a.timeline(&id).await;
-    let mut wrong = same("V1", spans(&v, "V1"), vec![s(&ids[0], 0.0, 6.0), s(&ids[1], 6.0, 12.0), s(&ids[2], 14.0, 20.0), s(&ids[3], 20.0, 26.0), s(&ids[4], 26.0, 32.0)]);
+    let mut wrong = same("V1", spans(&v, "V1"), in_order(ids, &[(0.0, 6.0), (6.0, 12.0), (14.0, 20.0), (20.0, 26.0), (26.0, 32.0)]));
     wrong.extend(same("A1 (it started before 0:12)", spans(&v, "A1"), vec![s(&ids[6], 0.0, 30.0)]));
     match r {
         Ok(r) => {
@@ -72,7 +82,7 @@ async fn shift_later(a: &mut Agent, ids: &[String]) -> Row {
         }
         Err(e) => wrong.push(e),
     }
-    Row { task: "move everything after 0:12 two seconds later", calls, target: 1, before: "1", wrong }
+    Row { task: "move everything after 0:12 two seconds later", calls, target: 1, wrong }
 }
 
 async fn swap_shots(a: &mut Agent, ids: &[String]) -> Row {
@@ -82,20 +92,20 @@ async fn swap_shots(a: &mut Agent, ids: &[String]) -> Row {
     let v = a.timeline(&id).await;
     let mut wrong = same("V1", spans(&v, "V1"), vec![s(&ids[0], 0.0, 4.0), s(&ids[2], 4.0, 9.0), s(&ids[1], 9.0, 12.0), s(&ids[3], 12.0, 16.0)]);
     wrong.extend(r.err());
-    Row { task: "swap the 2nd and 3rd shots (no read first)", calls, target: 1, before: "2 (read; 3 update_clips, parking one)", wrong }
+    Row { task: "swap the 2nd and 3rd shots (no read first)", calls, target: 1, wrong }
 }
 
 async fn trim_and_close(a: &mut Agent, ids: &[String]) -> Row {
-    let id = a.made(json!([add(&ids[0], "V1", 0.0, 5.0), add(&ids[1], "V1", 5.0, 2.0), add(&ids[2], "V1", 7.0, 4.0), add(&ids[3], "V1", 11.0, 3.0), add(&ids[4], "V1", 14.0, 4.0)])).await;
+    let id = a.made(one_after_another(ids, &[5.0, 2.0, 4.0, 3.0, 4.0])).await;
     let read = a.tool("get_timeline", json!({ "id": id })).await.unwrap();
     let ops: Vec<Value> = read["timeline"]["tracks"][0]["clips"].as_array().unwrap().iter().filter(|c| c["duration"].as_f64().unwrap() > 3.0)
         .map(|c| json!({ "op": "update_clip", "clip": c["id"], "duration": 3, "ripple": true })).collect();
     let r = a.tool("edit_timeline", json!({ "id": id, "ops": ops })).await;
     let calls = a.count();
     let v = a.timeline(&id).await;
-    let mut wrong = same("V1", spans(&v, "V1"), vec![s(&ids[0], 0.0, 3.0), s(&ids[1], 3.0, 5.0), s(&ids[2], 5.0, 8.0), s(&ids[3], 8.0, 11.0), s(&ids[4], 11.0, 14.0)]);
+    let mut wrong = same("V1", spans(&v, "V1"), in_order(ids, &[(0.0, 3.0), (3.0, 5.0), (5.0, 8.0), (8.0, 11.0), (11.0, 14.0)]));
     wrong.extend(r.err());
-    Row { task: "trim every clip to at most 3 s and close the gaps", calls, target: 2, before: "4 (read, trim, read again, close each gap)", wrong }
+    Row { task: "trim every clip to at most 3 s and close the gaps", calls, target: 2, wrong }
 }
 
 async fn duck_music(a: &mut Agent, ids: &[String]) -> Row {
@@ -113,18 +123,20 @@ async fn duck_music(a: &mut Agent, ids: &[String]) -> Row {
     let m = &ids[6];
     let mut wrong = same("A1", track(&v, "A1"), vec![(m.clone(), 0.0, 4.0, 1.0), (m.clone(), 4.0, 10.0, 0.0), (m.clone(), 10.0, 14.0, 1.0)]);
     wrong.extend(r.err());
-    Row { task: "mute the music under the interview", calls, target: 2, before: "4 (read, split, read the part's id, split + mute)", wrong }
+    Row { task: "mute the music under the interview", calls, target: 2, wrong }
 }
 
 async fn replace_keeping_time(a: &mut Agent, ids: &[String]) -> Row {
-    let id = a.made(json!([add(&ids[0], "V1", 0.0, 4.0), { "op": "add_clip", "item": ids[1], "track": "V1", "start": 4, "duration": 5, "from": 1 }, add(&ids[2], "V1", 9.0, 3.0)])).await;
+    let mut second = add(&ids[1], "V1", 4.0, 5.0);
+    second["from"] = json!(1);
+    let id = a.made(json!([add(&ids[0], "V1", 0.0, 4.0), second, add(&ids[2], "V1", 9.0, 3.0)])).await;
     let r = a.tool("edit_timeline", json!({ "id": id, "ops": [{ "op": "update_clip", "clip": "V1#2", "item": ids[4] }] })).await;
     let calls = a.count();
     let v = a.timeline(&id).await;
     let mut wrong = same("V1", spans(&v, "V1"), vec![s(&ids[0], 0.0, 4.0), s(&ids[4], 4.0, 9.0), s(&ids[2], 9.0, 12.0)]);
     wrong.extend(same("from (the new item from its start)", v["timeline"]["tracks"][0]["clips"][1]["from"].as_f64().unwrap_or(0.0), 0.0));
     wrong.extend(r.err());
-    Row { task: "replace the 2nd clip with another item, keeping its timing", calls, target: 1, before: "2 (read its place; remove_clip + add_clip)", wrong }
+    Row { task: "replace the 2nd clip with another item, keeping its timing", calls, target: 1, wrong }
 }
 
 async fn vertical(a: &mut Agent, ids: &[String]) -> Row {
@@ -134,16 +146,19 @@ async fn vertical(a: &mut Agent, ids: &[String]) -> Row {
     let v = a.timeline(&id).await;
     let mut wrong = same("size", (v["timeline"]["width"].as_u64(), v["timeline"]["height"].as_u64()), (Some(1080), Some(1920)));
     match r {
-        Ok(r) => wrong.extend(same("warned of bars, saying how to fill the frame", r["warnings"].to_string().contains("with bars above and below: to fill it, give them fit cover"), true)),
+        Ok(r) => {
+            let warned = r["warnings"].to_string().contains("with bars above and below: to fill it, give them fit cover");
+            wrong.extend(same("warned of bars, saying how to fill the frame", warned, true));
+        }
         Err(e) => wrong.push(e),
     }
-    Row { task: "make it 9:16", calls, target: 1, before: "1 (width and height; no word of bars)", wrong }
+    Row { task: "make it 9:16", calls, target: 1, wrong }
 }
 
 async fn black_gap(a: &mut Agent, ids: &[String]) -> Row {
     let id = a.made(json!([add(&ids[0], "V1", 0.0, 4.0), add(&ids[1], "V1", 6.0, 3.0), add(&ids[2], "V1", 9.0, 3.0), add(&ids[6], "A1", 0.0, 12.0)])).await;
     let read = a.tool("get_timeline", json!({ "id": id })).await.unwrap();
-    // (the warning says where, and the edit that fixes it)
+    // The warning holds the edit that fixes it, as JSON.
     let warning = read["warnings"].as_array().unwrap().iter().filter_map(Value::as_str).find(|w| w.starts_with("black from")).unwrap_or_default().to_string();
     let fix: Option<Value> = warning.find('{').and_then(|i| serde_json::from_str(&warning[i..warning.rfind('}')? + 1]).ok());
     let r = match fix {
@@ -156,7 +171,7 @@ async fn black_gap(a: &mut Agent, ids: &[String]) -> Row {
     wrong.extend(same("the gap's warning", warning.starts_with("black from 4 to 6 s"), true));
     wrong.extend(same("black at 4–6 s after", v["warnings"].to_string().contains("black from 4"), false));
     wrong.extend(r.err());
-    Row { task: "find the black gap and fix it", calls, target: 2, before: "2 (gaps listed; the fix worked out by hand)", wrong }
+    Row { task: "find the black gap and fix it", calls, target: 2, wrong }
 }
 
 async fn undo(a: &mut Agent, ids: &[String]) -> Row {
@@ -171,14 +186,14 @@ async fn undo(a: &mut Agent, ids: &[String]) -> Row {
     let mut wrong = same("tracks", &v["timeline"]["tracks"], &was["timeline"]["tracks"]);
     wrong.extend(same("rev", v["timeline"]["rev"].as_u64(), Some(rev + 1)));
     wrong.extend(r.err());
-    Row { task: "undo my last change", calls, target: 1, before: "not over MCP (no history)", wrong }
+    Row { task: "undo my last change", calls, target: 1, wrong }
 }
 
 async fn what_changed(a: &mut Agent, ids: &[String]) -> Row {
     let id = a.made(json!([add(&ids[0], "V1", 0.0, 4.0), add(&ids[1], "V1", 4.0, 4.0), add(&ids[6], "A1", 0.0, 8.0)])).await;
     let v = a.timeline(&id).await;
     let (rev, moved) = (v["timeline"]["rev"].as_u64().unwrap(), clip_id(&v, "V1", 1));
-    // (the user, in the page)
+    // As the user would, in the page.
     a.api("POST", &format!("/api/timelines/{id}/edit"), Some(json!({ "ops": [{ "op": "move_clips", "clips": [moved], "by": 2 }] })), None).await;
     a.api("POST", &format!("/api/timelines/{id}/edit"), Some(json!({ "ops": [{ "op": "update_track", "track": "A1", "muted": true }] })), None).await;
     let r = a.tool("get_timeline", json!({ "id": id, "since": rev })).await;
@@ -193,11 +208,11 @@ async fn what_changed(a: &mut Agent, ids: &[String]) -> Row {
         }
         Err(e) => wrong.push(e),
     }
-    Row { task: "what changed since rev N (the user edited too)", calls, target: 1, before: "not possible (diff an old copy by hand)", wrong }
+    Row { task: "what changed since rev N (the user edited too)", calls, target: 1, wrong }
 }
 
 async fn click_at_cuts(a: &mut Agent, ids: &[String]) -> Row {
-    let id = a.made(json!([add(&ids[0], "V1", 0.0, 3.0), add(&ids[1], "V1", 3.0, 4.0), add(&ids[2], "V1", 7.0, 1.5), add(&ids[3], "V1", 8.5, 3.5), add(&ids[4], "V1", 12.0, 3.0)])).await;
+    let id = a.made(one_after_another(ids, &[3.0, 4.0, 1.5, 3.5, 3.0])).await;
     let read = a.tool("get_timeline", json!({ "id": id })).await.unwrap();
     let cuts: Vec<f64> = read["timeline"]["tracks"][0]["clips"].as_array().unwrap().iter().skip(1).map(|c| c["start"].as_f64().unwrap()).collect();
     let mut ops = vec![json!({ "op": "add_track", "kind": "audio", "name": "SFX" })];
@@ -207,7 +222,7 @@ async fn click_at_cuts(a: &mut Agent, ids: &[String]) -> Row {
     let v = a.timeline(&id).await;
     let mut wrong = same("SFX", spans(&v, "SFX").iter().map(|c| c.1).collect::<Vec<_>>(), vec![3.0, 7.0, 8.5, 12.0]);
     wrong.extend(r.err());
-    Row { task: "put a sound effect at every cut", calls, target: 2, before: "2", wrong }
+    Row { task: "put a sound effect at every cut", calls, target: 2, wrong }
 }
 
 async fn stale_rev(a: &mut Agent, ids: &[String]) -> Row {
@@ -216,7 +231,6 @@ async fn stale_rev(a: &mut Agent, ids: &[String]) -> Row {
     a.api("POST", &format!("/api/timelines/{id}/edit"), Some(json!({ "ops": [{ "op": "update_track", "track": "V1", "name": "Pictures" }] })), None).await;
     let edit = |rev: u64| json!({ "id": id, "rev": rev, "ops": [{ "op": "update_clip", "clip": "Pictures#2", "duration": 2 }] });
     let mut wrong = vec![];
-    // (refused: it says what changed, and the revision it's at)
     if let Err(e) = a.tool("edit_timeline", edit(rev)).await {
         wrong.extend(same("says what changed", e.contains("renamed V1 → Pictures"), true));
         let now = e.split("again with rev ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|r| r.parse().ok()).unwrap_or(0);
@@ -227,7 +241,7 @@ async fn stale_rev(a: &mut Agent, ids: &[String]) -> Row {
     let calls = a.count();
     let v = a.timeline(&id).await;
     wrong.extend(same("Pictures", spans(&v, "Pictures"), vec![s(&ids[0], 0.0, 4.0), s(&ids[1], 4.0, 6.0)]));
-    Row { task: "edit after the user changed it (an old rev)", calls, target: 2, before: "3 (refused, read again, edit)", wrong }
+    Row { task: "edit after the user changed it (an old rev)", calls, target: 2, wrong }
 }
 
 async fn long_timeline(a: &mut Agent, ids: &[String]) -> Row {
@@ -245,5 +259,5 @@ async fn long_timeline(a: &mut Agent, ids: &[String]) -> Row {
         }
         Err(e) => wrong.push(e),
     }
-    Row { task: "edit a 600-clip timeline (the answer stays small)", calls, target: 1, before: "1 (a summary of every clip, ~26 KB)", wrong }
+    Row { task: "edit a 600-clip timeline (the answer stays small)", calls, target: 1, wrong }
 }

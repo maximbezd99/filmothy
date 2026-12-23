@@ -1,18 +1,14 @@
-//! ffmpeg and ffprobe, run as programs of their own (see build/ffmpeg.rs). They
-//! only read and write media: everything is handed over raw, through pipes
-//! (pixels, samples), and what's done with it is the app's own code.
-
 use serde::Deserialize;
 use std::{
-    io::Read,
+    collections::VecDeque,
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, Stdio},
+    thread::JoinHandle,
 };
 
-/// Where ffmpeg was found at build time (build/ffmpeg.rs).
 const BUILT_WITH: &str = env!("MOODBOARD_FFMPEG_DIR");
 
-/// The two programs, and what they can do.
 #[derive(Clone, Debug)]
 pub struct Ffmpeg {
     pub ffmpeg: PathBuf,
@@ -20,29 +16,23 @@ pub struct Ffmpeg {
     pub version: String,
 }
 
-/// What's in a media file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Probe {
-    /// Length in seconds, if known.
     pub seconds: Option<f64>,
-    /// Width and height of its picture, if it has one.
     pub size: Option<(u32, u32)>,
     pub has_audio: bool,
     pub has_video: bool,
-    /// The container's own start time: frames' times are counted from it.
+    /// The container's own start time: `frame_times` counts from it.
     pub start: f64,
-    /// Its picture's size as shown: turned as it says, its pixels' shape applied.
+    /// The picture's size as displayed: turned, and its pixels' shape applied.
     pub shown: Option<(u32, u32)>,
-    /// Its picture can be see-through.
     pub alpha: bool,
-    /// Its picture's colours are BT.601's (it says so, or it's small and says
-    /// nothing, as browsers take it), not BT.709's.
+    /// BT.601's colours, not BT.709's; so is small video that says nothing, as browsers take it.
     pub bt601: bool,
 }
 
 impl Ffmpeg {
-    /// The programs beside this one (the macOS app has its own), or else the
-    /// ones it was built with.
+    /// Beside this program first: the macOS app has its own there.
     pub fn find() -> Result<Ffmpeg, String> {
         let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
         let dirs = beside.into_iter().chain([PathBuf::from(BUILT_WITH)]);
@@ -55,21 +45,18 @@ impl Ffmpeg {
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
         let version = out(&["-hide_banner", "-version"])?.split_whitespace().nth(2).unwrap_or("?").to_string();
         let encoders = out(&["-hide_banner", "-encoders"])?;
-        // (video's made one way everywhere: with x264, which the ffmpeg the build fetches has)
         if !encoders.lines().any(|l| l.split_whitespace().nth(1) == Some("libx264")) {
             return Err(format!("{} has no libx264 to make H.264 video with: use the ffmpeg the build fetches", ffmpeg.display()));
         }
         Ok(Ffmpeg { ffmpeg, ffprobe, version })
     }
 
-    /// ffmpeg, quiet, never reading the terminal.
     pub fn command(&self) -> Command {
         let mut c = Command::new(&self.ffmpeg);
         c.args(["-hide_banner", "-nostdin", "-loglevel", "error"]).stdin(Stdio::null());
         c
     }
 
-    /// What's in a file.
     pub fn probe(&self, file: &Path) -> Result<Probe, String> {
         #[derive(Deserialize)]
         struct Out { #[serde(default)] streams: Vec<Stream>, format: Option<Format> }
@@ -88,13 +75,16 @@ impl Ffmpeg {
         #[derive(Deserialize)]
         struct Format { duration: Option<String>, start_time: Option<String> }
         let out = Command::new(&self.ffprobe)
-            .args(["-v", "error", "-print_format", "json", "-show_entries", "stream=codec_type,width,height,color_space,sample_aspect_ratio,pix_fmt:stream_side_data=rotation:stream_tags=rotate:stream_disposition=attached_pic:format=duration,start_time"])
+            .args(["-v", "error", "-print_format", "json", "-show_entries", concat!(
+                "stream=codec_type,width,height,color_space,sample_aspect_ratio,pix_fmt:stream_side_data=rotation",
+                ":stream_tags=rotate:stream_disposition=attached_pic:format=duration,start_time",
+            )])
             .arg(file).stdin(Stdio::null()).output().map_err(|e| format!("ffprobe doesn't run: {e}"))?;
         if !out.status.success() {
             return Err(format!("{} can't be read: {}", file.display(), String::from_utf8_lossy(&out.stderr).trim()));
         }
         let o: Out = serde_json::from_slice(&out.stdout).map_err(|e| format!("ffprobe said something unexpected: {e}"))?;
-        // (a song's cover picture isn't video)
+        // A song's cover picture is a video stream too.
         let video = o.streams.iter().find(|s| s.codec_type == "video" && s.disposition.attached_pic == 0);
         let num = |v: &Option<String>| v.as_deref().and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
         let format = o.format.as_ref();
@@ -123,8 +113,7 @@ impl Ffmpeg {
         })
     }
 
-    /// When each frame of a video is shown, in seconds from its start, in order.
-    /// (From its packets: nothing is decoded.)
+    /// In seconds from `start`, sorted; from the packets, nothing decoded.
     pub fn frame_times(&self, file: &Path, start: f64) -> Result<Vec<f64>, String> {
         let out = Command::new(&self.ffprobe)
             .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0"])
@@ -144,33 +133,42 @@ impl Ffmpeg {
     }
 }
 
-/// A running ffmpeg, stopped if it's dropped before it's done.
 pub struct Running {
     child: Child,
     pub out: Option<ChildStdout>,
+    /// Read as it comes: a damaged video makes ffmpeg say more than a pipe holds, and it would stop there.
+    said: Option<JoinHandle<String>>,
 }
 
 impl Running {
-    pub fn start(mut c: Command, piped_out: bool) -> Result<Running, String> {
-        c.stdout(if piped_out { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::piped());
+    pub fn with_output(c: Command) -> Result<Running, String> {
+        Running::start(c, Stdio::piped())
+    }
+
+    pub fn without_output(c: Command) -> Result<Running, String> {
+        Running::start(c, Stdio::null())
+    }
+
+    fn start(mut c: Command, stdout: Stdio) -> Result<Running, String> {
+        c.stdout(stdout).stderr(Stdio::piped());
         let mut child = c.spawn().map_err(|e| format!("ffmpeg doesn't run: {e}"))?;
         let out = child.stdout.take();
-        Ok(Running { child, out })
+        let said = child.stderr.take().map(|e| std::thread::spawn(move || last_lines(e)));
+        Ok(Running { child, out, said })
     }
 
     pub fn stdin(&mut self) -> Option<std::process::ChildStdin> {
         self.child.stdin.take()
     }
 
-    /// Wait for it to end. -> what it said went wrong, if it failed.
     pub fn finish(mut self) -> Result<(), String> {
         self.out = None;
-        let mut err = String::new();
-        if let Some(mut e) = self.child.stderr.take() {
-            let _ = e.read_to_string(&mut err);
-        }
         let status = self.child.wait().map_err(|e| e.to_string())?;
-        if status.success() { Ok(()) } else { Err(last_lines(&err)) }
+        if status.success() {
+            return Ok(());
+        }
+        let said = self.said.take().and_then(|s| s.join().ok()).unwrap_or_default();
+        Err(if said.is_empty() { "ffmpeg failed".into() } else { said })
     }
 }
 
@@ -183,23 +181,33 @@ impl Drop for Running {
     }
 }
 
-/// The end of what ffmpeg said (its last lines are the ones that matter).
-fn last_lines(err: &str) -> String {
-    let lines: Vec<&str> = err.lines().filter(|l| !l.trim().is_empty()).collect();
-    let tail = lines[lines.len().saturating_sub(3)..].join(" / ");
-    if tail.is_empty() { "ffmpeg failed".into() } else { tail }
+fn last_lines(stderr: impl Read) -> String {
+    let mut last = VecDeque::new();
+    for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+        let line = String::from_utf8_lossy(&line).trim().to_string();
+        if !line.is_empty() {
+            last.push_back(line);
+            if last.len() > 3 {
+                last.pop_front();
+            }
+        }
+    }
+    Vec::from(last).join(" / ")
 }
 
-/// Read exactly `buf.len()` bytes. -> false at the end of the stream.
 pub fn read_full(r: &mut impl Read, buf: &mut [u8]) -> bool {
+    read_most(r, buf) == buf.len()
+}
+
+pub fn read_most(r: &mut impl Read, buf: &mut [u8]) -> usize {
     let mut at = 0;
     while at < buf.len() {
         match r.read(&mut buf[at..]) {
-            Ok(0) => return false,
+            Ok(0) => break,
             Ok(n) => at += n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return false,
+            Err(_) => break,
         }
     }
-    true
+    at
 }

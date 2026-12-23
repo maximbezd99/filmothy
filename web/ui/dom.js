@@ -1,19 +1,14 @@
-// Small helpers for the page: finding and making elements, buttons, the toast, and
-// facts about the device.
-
 import { icon } from './icons.js';
 
 export const $ = (sel) => document.querySelector(sel);
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 export const MOD = isMac ? '⌘' : 'Ctrl';
-// A finger rather than a mouse: phones and tablets.
 export const coarse = matchMedia('(pointer: coarse)').matches;
 
-// The board's two layers: the viewport, and the board's elements in it (they move with the view).
 export const viewport = $('#viewport');
-export const world = $('#world');
+export const world = $('#world');   // in the viewport: the elements that move with the view
 
-// el('span', 'cls', 'text'), or el('img', 'cls', { alt: '', src }): with properties set.
+// el('span', 'cls', 'text'), or with properties: el('img', 'cls', { alt: '', src }).
 export function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -34,7 +29,7 @@ async function copyText(text) {
     t.remove();
   }
 }
-// A button that copies `text`, and shows that it did.
+
 export function copyButton(cls, title, text, after) {
   const b = el('button', cls, { type: 'button', title, innerHTML: icon('copy', 16) });
   b.onclick = async () => {
@@ -50,7 +45,6 @@ export function button(label, cls, onclick, type = 'button') {
   return el('button', 'btn ' + cls, { textContent: label, type, onclick });
 }
 
-// For an element's handlers: the board under it doesn't see the event.
 export const stopEvent = (e) => e.stopPropagation();
 
 export const isTyping = (e) => !!e.target.closest?.('input, textarea, [contenteditable]');
@@ -61,5 +55,6 @@ export function toast(msg, ms = 3200) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+  toastTimer = setTimeout(hideToast, ms);
 }
+export const hideToast = () => $('#toast').classList.remove('show');

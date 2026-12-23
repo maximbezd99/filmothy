@@ -1,11 +1,8 @@
-//! Decoding an H.264 track of an MP4 or MOV file, frame by frame.
-
 use super::measure::Yuv;
 use image::{RgbImage, imageops};
 use std::{fs::File, io::BufReader, path::Path};
 
-/// An H.264 track in an MP4 or MOV file.
-pub struct Source {
+pub struct H264Track {
     mp4: mp4::Mp4Reader<BufReader<File>>,
     track: u32,
     samples: u32,
@@ -15,7 +12,7 @@ pub struct Source {
     length_size: usize,
 }
 
-pub fn open(path: &Path) -> Result<Source, String> {
+pub fn open(path: &Path) -> Result<H264Track, String> {
     let f = File::open(path).map_err(|e| e.to_string())?;
     let size = f.metadata().map_err(|e| e.to_string())?.len();
     let mp4 = mp4::Mp4Reader::read_header(BufReader::new(f), size).map_err(|_| "not an MP4 or MOV file".to_string())?;
@@ -29,12 +26,11 @@ pub fn open(path: &Path) -> Result<Source, String> {
     let length_size = t.trak.mdia.minf.stbl.stsd.avc1.as_ref().map_or(4, |a| (a.avcc.length_size_minus_one & 3) as usize + 1);
     let samples = t.sample_count();
     let timescale = t.timescale().max(1) as f64;
-    Ok(Source { mp4, track, samples, timescale, params, length_size })
+    Ok(H264Track { mp4, track, samples, timescale, params, length_size })
 }
 
-/// Decode every frame, in file order: `each(sample, time, frame)`; it returns
-/// false to stop. -> how many frames were decoded.
-pub fn decode(src: &mut Source, mut each: impl FnMut(u32, f64, &Yuv) -> bool) -> usize {
+/// `each` gets the sample, its time in seconds and the frame, in file order; false stops. -> frames decoded.
+pub fn decode(src: &mut H264Track, mut each: impl FnMut(u32, f64, &Yuv) -> bool) -> usize {
     let mut dec = rusty_h264_decoder::Decoder::new();
     let mut done = 0;
     for s in 1..=src.samples {
@@ -64,8 +60,7 @@ pub fn decode(src: &mut Source, mut each: impl FnMut(u32, f64, &Yuv) -> bool) ->
     done
 }
 
-/// The picture as RGB, at most `max_edge` pixels wide or high (BT.709, as
-/// cameras and generators tag their videos; limited range).
+/// BT.709, limited range, as most videos are.
 pub fn to_rgb(f: &Yuv, max_edge: u32) -> RgbImage {
     let (w, h) = (f.w, f.h);
     let cw = w / 2;
@@ -85,4 +80,3 @@ pub fn to_rgb(f: &Yuv, max_edge: u32) -> RgbImage {
     }
     img
 }
-

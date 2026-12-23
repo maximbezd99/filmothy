@@ -1,22 +1,26 @@
-//! Property tests of timelines (`cargo test props`): whatever edits are made, in
-//! whatever order, a timeline stays one that can be played — clips on frames, in
-//! order, never over each other, each on a track it fits — and an edit that's
-//! refused changes nothing.
+//! Property tests of timelines: `cargo test props`.
 
 mod common;
 
 mod props {
     use crate::common::tempdir;
-    use moodboard::board::timeline::{Timeline, TrackKind, changes, read_ops};
+    use moodboard::board::timeline::{Edited, Op, Timeline, TrackKind, changes, read_ops};
     use moodboard::board::{Board, Kind, Place};
-    use proptest::prelude::*;
+    use moodboard::error::Result;
+    use proptest::{collection::vec, option::of, prelude::*};
     use serde_json::{Value, json};
     use std::collections::HashSet;
 
-    /// The items clips are made of: a sound 4 s long, a picture, two texts.
+    /// `sound` is 4 s long.
     struct Things {
         sound: String,
         items: Vec<String>,
+    }
+
+    fn edit_kept(b: &mut Board, id: &str, ops: &[Op], rev: Option<u64>) -> Result<Edited> {
+        let e = b.try_edit(id, None, ops, rev)?;
+        b.keep_edit(&e)?;
+        Ok(e)
     }
 
     fn wav(secs: f64) -> Vec<u8> {
@@ -49,12 +53,20 @@ mod props {
         Things { items: vec![sound.id.clone(), pic, a, c], sound: sound.id }
     }
 
-    /// An edit, with its numbers left to pick: which item, track or clip is said by
-    /// its place among them (wrapping), so most name something that's there.
+    /// Items, tracks and clips are said by their place among those there, wrapping.
     #[derive(Debug, Clone)]
     enum Edit {
         AddClip { item: usize, track: Option<usize>, new: bool, start: Option<f64>, duration: Option<f64>, from: Option<f64>, mode: u8 },
-        UpdateClip { clip: usize, track: Option<usize>, start: Option<f64>, duration: Option<f64>, from: Option<f64>, mode: u8, item: Option<usize>, ripple: bool },
+        UpdateClip {
+            clip: usize,
+            track: Option<usize>,
+            start: Option<f64>,
+            duration: Option<f64>,
+            from: Option<f64>,
+            mode: u8,
+            item: Option<usize>,
+            ripple: bool,
+        },
         RemoveClip { clip: usize, ripple: bool },
         Split { clip: usize, at: f64 },
         AddTrack { video: bool, at: Option<usize> },
@@ -76,31 +88,33 @@ mod props {
     }
 
     fn edit() -> impl Strategy<Value = Edit> {
-        let mode = 0u8..4;
+        let rarely_item = || prop_oneof![3 => Just(None), 1 => (0usize..4).prop_map(Some)];
+        let rarely_to = || prop_oneof![3 => Just(None), 1 => of(time())];
         prop_oneof![
-            4 => (0usize..4, proptest::option::of(0usize..6), any::<bool>(), proptest::option::of(time()), proptest::option::of(time()), proptest::option::of(0.0..5.0f64), mode.clone())
+            4 => (0usize..4, of(0usize..6), any::<bool>(), of(time()), of(time()), of(0.0..5.0f64), 0u8..4)
                 .prop_map(|(item, track, new, start, duration, from, mode)| Edit::AddClip { item, track, new, start, duration, from, mode }),
-            3 => (0usize..12, proptest::option::of(0usize..6), proptest::option::of(time()), proptest::option::of(time()), proptest::option::of(0.0..5.0f64), mode, prop_oneof![3 => Just(None), 1 => (0usize..4).prop_map(Some)], any::<bool>())
-                .prop_map(|(clip, track, start, duration, from, mode, item, ripple)| Edit::UpdateClip { clip, track, start, duration, from, mode, item, ripple }),
+            3 => (0usize..12, of(0usize..6), of(time()), of(time()), of(0.0..5.0f64), 0u8..4, rarely_item(), any::<bool>())
+                .prop_map(|(clip, track, start, duration, from, mode, item, ripple)| {
+                    Edit::UpdateClip { clip, track, start, duration, from, mode, item, ripple }
+                }),
             1 => (0usize..12, any::<bool>()).prop_map(|(clip, ripple)| Edit::RemoveClip { clip, ripple }),
             2 => (0usize..12, time()).prop_map(|(clip, at)| Edit::Split { clip, at }),
-            1 => (any::<bool>(), proptest::option::of(0usize..6)).prop_map(|(video, at)| Edit::AddTrack { video, at }),
+            1 => (any::<bool>(), of(0usize..6)).prop_map(|(video, at)| Edit::AddTrack { video, at }),
             1 => (0usize..6, 0u8..4, 0.0..5.0f64).prop_map(|(track, flag, volume)| Edit::UpdateTrack { track, flag, volume }),
             1 => (0usize..6, 0usize..7).prop_map(|(track, to)| Edit::MoveTrack { track, to }),
             1 => (0usize..6).prop_map(|track| Edit::RemoveTrack { track }),
             1 => prop_oneof![Just(24u32), Just(25), Just(30), Just(60), Just(0)].prop_map(Edit::Fps),
             1 => (0usize..4).prop_map(Edit::Aspect),
-            2 => (proptest::collection::vec(0usize..12, 1..4), -3.0..3.0f64, prop_oneof![3 => Just(None), 1 => proptest::option::of(time())], prop_oneof![4 => Just(0i64), 1 => -1i64..=1], any::<bool>())
+            2 => (vec(0usize..12, 1..4), -3.0..3.0f64, rarely_to(), prop_oneof![4 => Just(0i64), 1 => -1i64..=1], any::<bool>())
                 .prop_map(|(clips, by, to, tracks, overwrite)| Edit::MoveClips { clips, by, to, tracks, overwrite }),
             2 => (0usize..12, 0usize..12, any::<bool>()).prop_map(|(a, b, by_place)| Edit::Swap { a, b, by_place }),
-            2 => (time(), -3.0..3.0f64, proptest::option::of(0usize..6)).prop_map(|(at, by, track)| Edit::Shift { at, by, track }),
-            1 => (proptest::collection::vec(0usize..12, 1..4), any::<bool>()).prop_map(|(clips, ripple)| Edit::RemoveClips { clips, ripple }),
+            2 => (time(), -3.0..3.0f64, of(0usize..6)).prop_map(|(at, by, track)| Edit::Shift { at, by, track }),
+            1 => (vec(0usize..12, 1..4), any::<bool>()).prop_map(|(clips, ripple)| Edit::RemoveClips { clips, ripple }),
             1 => (0usize..6, time(), any::<bool>()).prop_map(|(track, at, all)| Edit::CloseGap { track, at, all }),
             1 => Just(Edit::Bogus),
         ]
     }
 
-    /// The edit as it's sent, naming what's on `tl`.
     fn json_of(e: &Edit, tl: &Timeline, th: &Things) -> Value {
         let clips: Vec<&str> = tl.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())).collect();
         let clip = |n: usize| clips.get(n % clips.len().max(1)).map_or("c99".to_string(), |c| c.to_string());
@@ -135,7 +149,9 @@ mod props {
                 json!({ "op": "swap_clips", "a": a, "b": b })
             }
             Edit::Shift { at, by, track: t } => json!({ "op": "shift", "at": at, "by": by, "tracks": t.map(|t| vec![track(t)]) }),
-            Edit::RemoveClips { clips: cs, ripple } => json!({ "op": "remove_clips", "clips": cs.iter().map(|c| clip(*c)).collect::<Vec<_>>(), "ripple": ripple }),
+            Edit::RemoveClips { clips: cs, ripple } => {
+                json!({ "op": "remove_clips", "clips": cs.iter().map(|c| clip(*c)).collect::<Vec<_>>(), "ripple": ripple })
+            }
             Edit::CloseGap { track: t, at, all } => json!({ "op": "close_gap", "track": track(*t), "at": at, "all_tracks": all }),
             Edit::Bogus => json!({ "op": "add_clip", "item": "nope" }),
         };
@@ -143,19 +159,18 @@ mod props {
         v
     }
 
-    /// The `n`th clip, said by its place on its track (`V1#2`, or from the end, `V1#-1`), or by a
-    /// moment it's on at (`V1@1.5`).
+    /// `V1#2`, `V1#-1` or `V1@1.5`.
     fn place(tl: &Timeline, n: usize) -> String {
-        let all: Vec<(String, usize, usize, f64, f64)> = tl.tracks.iter().flat_map(|t| t.clips.iter().enumerate().map(|(k, c)| (t.name.clone(), k, t.clips.len(), c.start, c.duration))).collect();
-        let Some((t, k, len, start, dur)) = all.get(n % all.len().max(1)).cloned() else { return "V1#1".into() };
+        let all: Vec<_> = tl.tracks.iter().flat_map(|t| (0..t.clips.len()).map(move |k| (t, k))).collect();
+        let Some((t, k)) = all.get(n % all.len().max(1)) else { return "V1#1".into() };
+        let c = &t.clips[*k];
         match n % 3 {
-            0 => format!("{t}#{}", k + 1),
-            1 => format!("{t}#-{}", len - k),
-            _ => format!("{t}@{}", start + dur / 2.0),
+            0 => format!("{}#{}", t.name, k + 1),
+            1 => format!("{}#-{}", t.name, t.clips.len() - k),
+            _ => format!("{}@{}", t.name, c.start + c.duration / 2.0),
         }
     }
 
-    /// What must always hold of a timeline.
     fn check(tl: &Timeline, th: &Things, b: &Board) {
         let fps = tl.fps as f64;
         let on_frame = |v: f64| (v * fps - (v * fps).round()).abs() < 1e-4;
@@ -168,10 +183,11 @@ mod props {
                 assert!(on_frame(c.start) && on_frame(c.duration), "{} is on frames: {} + {} at {fps} fps", c.id, c.start, c.duration);
                 assert!(c.start >= 0.0 && c.from >= 0.0 && c.duration * fps >= 1.0 - 1e-4, "{}: {} + {} from {}", c.id, c.start, c.duration, c.from);
                 let (s, e) = ((c.start * fps).round() as i64, ((c.start + c.duration) * fps).round() as i64);
-                assert!(s >= end, "clips on {} are in order and apart: {} starts at frame {s}, before {end}: {:?}", t.name, c.id, t.clips.iter().map(|c| (c.start, c.duration)).collect::<Vec<_>>());
+                assert!(s >= end, "clips on {} are in order and apart: {} starts at frame {s}, before {end}", t.name, c.id);
                 end = e;
                 let kind = b.item(&c.item).map(|i| i.kind).unwrap();
-                assert!(matches!((kind, t.kind), (Kind::Audio, TrackKind::Audio) | (Kind::Image | Kind::Text, TrackKind::Video)), "{:?} on a {:?} track", kind, t.kind);
+                let fits = if t.kind == TrackKind::Audio { kind == Kind::Audio } else { matches!(kind, Kind::Image | Kind::Text) };
+                assert!(fits, "{kind:?} on a {:?} track", t.kind);
                 if c.item == th.sound {
                     assert!(c.from + c.duration <= 4.0 + 0.5 / fps + 1e-6, "{} plays past the sound's end: {} + {}", c.id, c.from, c.duration);
                 }
@@ -179,7 +195,6 @@ mod props {
         }
     }
 
-    /// What changed is said: nothing if nothing did, and a line naming each clip that did.
     fn said_changes(before: &Timeline, now: &Timeline) {
         let lines = changes(before, now, &|_| "x".into());
         let same = Timeline { rev: now.rev, ..before.clone() } == *now;
@@ -201,8 +216,8 @@ mod props {
         for batch in edits {
             let (_, before) = b.timeline(&id).unwrap();
             let ops = read_ops(batch.iter().map(|e| json_of(e, &before, &th)).collect()).unwrap();
-            match b.edit_timeline(&id, &ops, Some(before.rev)) {
-                Ok((_, now, did)) => {
+            match edit_kept(&mut b, &id, &ops, Some(before.rev)) {
+                Ok(Edited { after: now, did, .. }) => {
                     assert_eq!(did.len(), ops.len());
                     assert_eq!(now.rev, before.rev + 1);
                     assert_eq!(b.timeline(&id).unwrap().1, now, "what's kept is what was made");
@@ -215,7 +230,6 @@ mod props {
             }
             let (_, now) = b.timeline(&id).unwrap();
             check(&now, &th, &b);
-            // (and as a whole, it's a timeline that's accepted back as it is)
             let (_, back) = b.replace_timeline(&id, now.clone(), Some(now.rev)).unwrap();
             assert_eq!(back.tracks, now.tracks);
             b.timeline_plan(&id).unwrap();
@@ -225,26 +239,25 @@ mod props {
     proptest! {
         #![proptest_config(ProptestConfig { cases: 96, failure_persistence: None, ..ProptestConfig::default() })]
         #[test]
-        fn timeline_edits_keep_it_playable(edits in proptest::collection::vec(proptest::collection::vec(edit(), 1..4), 1..24)) {
+        fn timeline_edits_keep_it_playable(edits in vec(vec(edit(), 1..4), 1..24)) {
             run(&edits);
         }
     }
 
-    /// A timeline with clips here and there on three tracks (a video track of pictures and titles
-    /// at `starts` there, another, and an audio track with the sound twice).
     fn spread(b: &mut Board, th: &Things, starts: &[f64]) -> String {
         let id = b.add_timeline("g", Timeline::new(1280, 720, 30), Place::default()).unwrap().id;
         let mut ops = vec![json!({ "op": "add_track", "kind": "video", "name": "V2" })];
         for (k, s) in starts.iter().enumerate() {
-            ops.push(json!({ "op": "add_clip", "item": th.items[1 + k % 3], "track": if k % 2 == 0 { "V1" } else { "V2" }, "start": s, "duration": 1.0, "mode": "overwrite" }));
+            let (item, track) = (&th.items[1 + k % 3], ["V1", "V2"][k % 2]);
+            ops.push(json!({ "op": "add_clip", "item": item, "track": track, "start": s, "duration": 1.0, "mode": "overwrite" }));
         }
         ops.push(json!({ "op": "add_clip", "item": th.sound, "track": "A1", "start": 0.5, "duration": 2.0 }));
         ops.push(json!({ "op": "add_clip", "item": th.sound, "track": "A1", "start": 4.0, "duration": 2.0 }));
-        b.edit_timeline(&id, &read_ops(ops).unwrap(), None).unwrap();
+        edit_kept(b, &id, &read_ops(ops).unwrap(), None).unwrap();
         id
     }
 
-    /// Every clip: (id, track, start, duration), in frames.
+    /// (id, track, start, duration) of each clip, in frames.
     fn layout(tl: &Timeline) -> Vec<(String, String, i64, i64)> {
         let f = |v: f64| (v * tl.fps as f64).round() as i64;
         let mut v: Vec<_> = tl.tracks.iter().flat_map(|t| t.clips.iter().map(|c| (c.id.clone(), t.id.clone(), f(c.start), f(c.duration)))).collect();
@@ -254,10 +267,13 @@ mod props {
 
     proptest! {
         #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
-        /// The group edits do what they say, and only that: moved clips keep their lengths and
-        /// how they sit to one another; what's before a shift doesn't move; nothing's lost.
         #[test]
-        fn group_edits_do_what_they_say(starts in proptest::collection::vec(0u32..300, 1..8), pick in proptest::collection::vec(0usize..12, 1..4), by in -90i64..90, at in 0u32..300) {
+        fn group_edits_do_what_they_say(
+            starts in vec(0u32..300, 1..8),
+            pick in vec(0usize..12, 1..4),
+            by in -90i64..90,
+            at in 0u32..300,
+        ) {
             let dir = tempdir::Dir::new();
             let mut b = Board::open(&dir.0).unwrap();
             let th = things(&mut b);
@@ -266,9 +282,8 @@ mod props {
             let old = layout(&before);
             let ids: Vec<String> = pick.iter().map(|k| old[k % old.len()].0.clone()).collect();
             let secs = by as f64 / 30.0;
-            // (moved together)
             let op = read_ops(vec![json!({ "op": "move_clips", "clips": ids, "by": secs })]).unwrap();
-            if let Ok((_, now, _)) = b.try_timeline_edit(&id, &op, None) {
+            if let Ok(Edited { after: now, .. }) = b.try_edit(&id, None, &op, None) {
                 let new = layout(&now);
                 prop_assert_eq!(new.len(), old.len());
                 for (o, n) in old.iter().zip(&new) {
@@ -278,13 +293,15 @@ mod props {
                     prop_assert_eq!(n.2, if moved { o.2 + by } else { o.2 }, "{} moved by {} frames, or not at all", o.0, by);
                 }
             } else {
-                // (refused: then they'd have run into something, or gone before 0)
-                let hits = old.iter().filter(|o| ids.contains(&o.0)).any(|o| o.2 + by < 0 || old.iter().any(|p| !ids.contains(&p.0) && p.1 == o.1 && p.2 < o.2 + by + o.3 && p.2 + p.3 > o.2 + by));
+                // Refused only if they'd run into something, or go before 0.
+                let (moved, rest): (Vec<_>, Vec<_>) = old.iter().partition(|o| ids.contains(&o.0));
+                let hits = moved.iter().map(|o| (&o.1, o.2 + by, o.2 + by + o.3)).any(|(track, from, to)| {
+                    from < 0 || rest.iter().any(|p| p.1 == *track && p.2 < to && p.2 + p.3 > from)
+                });
                 prop_assert!(hits, "a move that fits is made");
             }
-            // (everything from `at` on)
             let op = read_ops(vec![json!({ "op": "shift", "at": at as f64 / 30.0, "by": secs })]).unwrap();
-            if let Ok((_, now, _)) = b.try_timeline_edit(&id, &op, None) {
+            if let Ok(Edited { after: now, .. }) = b.try_edit(&id, None, &op, None) {
                 for (o, n) in old.iter().zip(&layout(&now)) {
                     prop_assert_eq!(n.2, if o.2 >= at as i64 { o.2 + by } else { o.2 }, "{} shifted if it starts from {}", o.0, at);
                     prop_assert_eq!(o.3, n.3);
@@ -292,9 +309,8 @@ mod props {
             } else {
                 prop_assert!(by < 0, "making room never fails");
             }
-            // (removed, the gaps closed: what's left keeps its length and order)
             let op = read_ops(vec![json!({ "op": "remove_clips", "clips": ids, "ripple": true })]).unwrap();
-            let (_, now, _) = b.try_timeline_edit(&id, &op, None).unwrap();
+            let now = b.try_edit(&id, None, &op, None).unwrap().after;
             let left = layout(&now);
             let unique: HashSet<&String> = ids.iter().collect();
             prop_assert_eq!(left.len(), old.len() - unique.len());
@@ -304,39 +320,41 @@ mod props {
                 prop_assert_eq!(n.3, o.3);
                 prop_assert_eq!(n.2, (o.2 - gone_before).max(0), "{} moved back by what was removed before it", o.0);
             }
-            // (a dry run keeps nothing)
             prop_assert_eq!(b.timeline(&id).unwrap().1, before);
         }
     }
 
-    /// Edit `op` tried (a dry run) on timeline `id`: its clips after, by (id, track, start, duration) in frames.
     fn tried(b: &Board, id: &str, op: Value) -> Option<Vec<(String, String, i64, i64)>> {
-        b.try_timeline_edit(id, &read_ops(vec![op]).unwrap(), None).ok().map(|(_, now, _)| layout(&now))
+        b.try_edit(id, None, &read_ops(vec![op]).unwrap(), None).ok().map(|e| layout(&e.after))
     }
 
     proptest! {
         #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
-        /// A clip said by its place on its track or by a moment is that clip; a swap trades two
-        /// clips' places and moves what's between by the difference in their lengths; a ripple
-        /// trim moves what follows by as much as the clip's end; `to` puts the first clip there.
         #[test]
-        fn handles_and_swaps_do_what_they_say(starts in proptest::collection::vec(0u32..300, 1..8), pick in 0usize..12, other in 0usize..12, frames in 1i64..60, to in 0u32..200) {
+        fn handles_and_swaps_do_what_they_say(
+            starts in vec(0u32..300, 1..8),
+            pick in 0usize..12,
+            other in 0usize..12,
+            frames in 1i64..60,
+            to in 0u32..200,
+        ) {
             let dir = tempdir::Dir::new();
             let mut b = Board::open(&dir.0).unwrap();
             let th = things(&mut b);
             let id = spread(&mut b, &th, &starts.iter().map(|f| *f as f64 / 30.0).collect::<Vec<_>>());
             let (_, tl) = b.timeline(&id).unwrap();
             let old = layout(&tl);
-            // (each way of saying a clip changes that clip)
             let (t, k) = tl.tracks.iter().enumerate().flat_map(|(t, tr)| (0..tr.clips.len()).map(move |k| (t, k))).nth(pick % old.len()).unwrap();
             let (tr, c) = (&tl.tracks[t], &tl.tracks[t].clips[k]);
-            for key in [c.id.clone(), format!("{}#{}", tr.name, k + 1), format!("{}#-{}", tr.name, tr.clips.len() - k), format!("{}@{}", tr.name, c.start + c.duration / 2.0), format!("{}@{}", t, c.start)] {
+            let (name, middle) = (&tr.name, c.start + c.duration / 2.0);
+            let by_place = [format!("{name}#{}", k + 1), format!("{name}#-{}", tr.clips.len() - k)];
+            let by_time = [format!("{name}@{middle}"), format!("{t}@{}", c.start)];
+            for key in [c.id.clone()].into_iter().chain(by_place).chain(by_time) {
                 let op = read_ops(vec![json!({ "op": "update_clip", "clip": key, "volume": 0.5 })]).unwrap();
-                let (_, now, _) = b.try_timeline_edit(&id, &op, None).unwrap();
+                let now = b.try_edit(&id, None, &op, None).unwrap().after;
                 let changed: Vec<&str> = now.tracks.iter().flat_map(|t| &t.clips).filter(|c| c.volume == 0.5).map(|c| c.id.as_str()).collect();
                 prop_assert_eq!(changed, vec![c.id.as_str()], "{} is {}", key, c.id);
             }
-            // (a swap on one track)
             let mate = &tr.clips[other % tr.clips.len()];
             if let Some(new) = tried(&b, &id, json!({ "op": "swap_clips", "a": c.id, "b": mate.id })) {
                 prop_assert!(mate.id != c.id, "a clip isn't swapped with itself");
@@ -350,13 +368,13 @@ mod props {
                     prop_assert_eq!((&o.1, o.3), (&n.1, n.3), "tracks and lengths kept");
                     let between = o.1 == tr.id && o.2 > f(x.start) && o.2 < f(y.start);
                     if o.0 != x.id && o.0 != y.id {
-                        prop_assert_eq!(n.2, if between { o.2 + f(y.duration) - f(x.duration) } else { o.2 }, "{} moved by the difference, if it's between", o.0);
+                        let by = if between { f(y.duration) - f(x.duration) } else { 0 };
+                        prop_assert_eq!(n.2, o.2 + by, "{} moved by the difference, if it's between", o.0);
                     }
                 }
             } else {
                 prop_assert_eq!(&mate.id, &c.id, "a swap on one track is always made");
             }
-            // (a ripple trim, shorter or longer)
             let len = (c.duration * 30.0).round() as i64;
             let want = if frames < len { frames } else { len + frames };
             if let Some(new) = tried(&b, &id, json!({ "op": "update_clip", "clip": c.id, "duration": want as f64 / 30.0, "ripple": true })) {
@@ -368,7 +386,6 @@ mod props {
             } else {
                 prop_assert!(want > len, "shortening a clip, rippling, is always made");
             }
-            // (moved to a moment)
             if let Some(new) = tried(&b, &id, json!({ "op": "move_clips", "clips": [c.id, mate.id], "to": to as f64 / 30.0 })) {
                 let first = new.iter().filter(|n| n.0 == c.id || n.0 == mate.id).map(|n| n.2).min().unwrap();
                 prop_assert_eq!(first, to as i64);
@@ -376,38 +393,38 @@ mod props {
         }
     }
 
-    /// Edits whose clips and tracks are said in other ways: by place, by a moment, by a number.
     #[test]
     fn edits_say_clips_and_tracks_any_way() {
         let dir = tempdir::Dir::new();
         let mut b = Board::open(&dir.0).unwrap();
         let th = things(&mut b);
         let id = spread(&mut b, &th, &[0.0, 1.0, 2.0, 3.0]);
-        // (a part made by a split, said by its moment in the same list; a track by its place)
         let ops = read_ops(vec![
             json!({ "op": "split_clip", "clip": "A1#1", "at": 1.0 }),
             json!({ "op": "split_clip", "clip": "A1@1.5", "at": 2.0 }),
             json!({ "op": "update_clip", "clip": "A1@1.5", "volume": 0.2 }),
             json!({ "op": "update_track", "track": 0, "name": "Top" }),
         ]).unwrap();
-        let (_, now, _) = b.edit_timeline(&id, &ops, None).unwrap();
+        let now = edit_kept(&mut b, &id, &ops, None).unwrap().after;
         let a1 = &now.tracks[now.track("A1").unwrap()].clips;
-        assert_eq!(a1.iter().map(|c| (c.start, c.duration, c.volume)).collect::<Vec<_>>(), [(0.5, 0.5, 1.0), (1.0, 1.0, 0.2), (2.0, 0.5, 1.0), (4.0, 2.0, 1.0)]);
+        let heard: Vec<_> = a1.iter().map(|c| (c.start, c.duration, c.volume)).collect();
+        assert_eq!(heard, [(0.5, 0.5, 1.0), (1.0, 1.0, 0.2), (2.0, 0.5, 1.0), (4.0, 2.0, 1.0)]);
         assert_eq!(now.tracks[0].name, "Top");
-        // (what isn't there is said, with what is)
         for (op, says) in [
             (json!({ "op": "remove_clip", "clip": "c99" }), "edit 1 (remove_clip): there's no clip \"c99\". The clips are: Top"),
             (json!({ "op": "remove_clip", "clip": "A1#9" }), "track A1 has 4 clips: #1 is the first, #-1 the last"),
             (json!({ "op": "remove_clip", "clip": "A1@3" }), "nothing is on track A1 at 3 s (the nearest is"),
-            (json!({ "op": "update_track", "track": "Music", "muted": true }), "there's no track \"Music\": there are Top t3 (video, place 0), V1 t1 (video, place 1), A1 t2 (audio, place 2)"),
+            (
+                json!({ "op": "update_track", "track": "Music", "muted": true }),
+                "there's no track \"Music\": there are Top t3 (video, place 0), V1 t1 (video, place 1), A1 t2 (audio, place 2)",
+            ),
         ] {
-            let e = b.edit_timeline(&id, &read_ops(vec![op]).unwrap(), None).unwrap_err();
+            let Err(e) = edit_kept(&mut b, &id, &read_ops(vec![op]).unwrap(), None) else { panic!("it was made") };
             assert!(e.msg.contains(says), "{}", e.msg);
         }
     }
 
-    /// Removing a clip and closing the gap moved what followed by a length that
-    /// wasn't on the timeline's frames (it had been trimmed at another frame rate).
+    /// Found: what followed moved by a length off the timeline's frames, trimmed at another frame rate.
     #[test]
     fn regression_ripple_by_a_length_off_the_frames() {
         use Edit::*;
@@ -426,8 +443,7 @@ mod props {
         ]);
     }
 
-    /// Clips that met at a moment between two frames at the new rate (24 to 60 fps)
-    /// were moved to different frames.
+    /// Found: clips that met between two frames at the new rate (24 to 60 fps) moved to different frames.
     #[test]
     fn regression_frame_rate_change_keeps_clips_that_met_together() {
         use Edit::*;

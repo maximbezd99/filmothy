@@ -1,21 +1,16 @@
-//! What's measured of each frame: a tiny grey copy, colour histograms,
-//! sharpness, a fingerprint and how much the brightness varies.
-
 const TW: usize = 64;
 const TH: usize = 36;
 
-/// What's measured of each frame.
 pub struct Feat {
-    /// Display time, seconds.
+    /// Display time, s.
     pub t: f64,
-    /// Which sample of the file (decode order).
     pub sample: u32,
     pub thumb: Vec<u8>,
-    /// Y, U and V histograms (16 bins each), each summing to 1.
+    /// Y, U and V, 16 bins each, each summing to 1.
     pub hist: [f32; 48],
     pub sharp: f32,
     pub hash: u64,
-    /// How much the brightness varies: near 0 for a blank frame.
+    /// Standard deviation of the brightness.
     pub spread: f32,
 }
 
@@ -27,7 +22,6 @@ pub struct Yuv<'a> {
     pub v: &'a [u8],
 }
 
-/// Average of the `w`×`h` plane over a `tw`×`th` grid.
 pub fn shrink(p: &[u8], w: usize, h: usize, tw: usize, th: usize) -> Vec<u8> {
     let mut out = vec![0u8; tw * th];
     for ty in 0..th {
@@ -45,13 +39,12 @@ pub fn shrink(p: &[u8], w: usize, h: usize, tw: usize, th: usize) -> Vec<u8> {
 }
 
 pub fn measure(f: &Yuv, t: f64, sample: u32) -> Feat {
-    // One pass over the whole picture: a 256-wide copy; the rest from that.
     let (sw, sh) = (256usize, (256 * f.h / f.w).clamp(8, 512));
     let small = shrink(f.y, f.w, f.h, sw, sh);
     let thumb = shrink(&small, sw, sh, TW, TH);
     let mut hist = [0f32; 48];
     let (cw, ch) = (f.w / 2, f.h / 2);
-    let every = (cw * ch / 4096).max(1);   // (some 4000 points of colour are plenty)
+    let every = (cw * ch / 4096).max(1);
     for (k, plane) in [&small[..], &f.u[..cw * ch], &f.v[..cw * ch]].into_iter().enumerate() {
         let step = if k == 0 { 1 } else { every };
         let mut n = 0.0;
@@ -63,7 +56,7 @@ pub fn measure(f: &Yuv, t: f64, sample: u32) -> Feat {
             *b /= n;
         }
     }
-    // Sharpness: how much a Laplacian varies, on the small copy.
+    // Sharpness: the variance of a Laplacian.
     let (mut sum, mut sq, mut n) = (0f64, 0f64, 0f64);
     for y in 1..sh - 1 {
         let (up, row, down) = (&small[(y - 1) * sw..y * sw], &small[y * sw..(y + 1) * sw], &small[(y + 1) * sw..(y + 2) * sw]);
@@ -75,7 +68,7 @@ pub fn measure(f: &Yuv, t: f64, sample: u32) -> Feat {
         }
     }
     let sharp = (sq / n - (sum / n).powi(2)) as f32;
-    // Fingerprint (dHash): is each of 8×8 cells brighter than the one to its right?
+    // dHash: is each of 8×8 cells brighter than the one to its right?
     let g = shrink(&thumb, TW, TH, 9, 8);
     let mut hash = 0u64;
     for y in 0..8 {
@@ -87,4 +80,3 @@ pub fn measure(f: &Yuv, t: f64, sample: u32) -> Feat {
     let spread = (thumb.iter().map(|&v| (v as f32 - mean).powi(2)).sum::<f32>() / thumb.len() as f32).sqrt();
     Feat { t, sample, thumb, hist, sharp, hash, spread }
 }
-

@@ -1,28 +1,12 @@
-// The pointer on the tracks. A click on a clip selects it (with Shift, ⌘ or Ctrl, adds it or
-// takes it away; with Alt, it and everything after it on its track, with Alt and Shift on
-// every track). A drag moves clips: the selection, if the clip is in it; with Alt, the clip
-// and everything after it; else the clip alone (which isn't selected for it). A drag at a
-// clip's end trims it. On the empty part of a track a drag draws a box that selects what it
-// touches, and a click puts the playhead there; on the ruler, it scrubs. Pressing alone
-// selects nothing.
+// The pointer on the tracks: selecting, moving and trimming clips, and scrubbing.
 
 import { toast } from '../ui/dom.js';
+import { select } from './actions.js';
 import { edit } from './edit.js';
-import { after, closest, edges, nearest, room } from './group.js';
-import { closeMenu } from './menu.js';
-import { roomOf, snap, snapTo } from './model.js';
+import { after, nearest, room } from './group.js';
+import { boardZoom, scale, SNAP_PX, timeAt } from './layout.js';
+import { closest, edges, roomOf, snap, snapTo } from './model.js';
 import { commit, flush, redraw } from './moves.js';
-import { markSelection, scale } from './panel.js';
-
-const SNAP_PX = 8;
-
-// The time at clientX in the lanes.
-export function timeAt(ctl, x) {
-  const r = ctl.inner.getBoundingClientRect();
-  return Math.max(0, (x - r.left) / zoomOf(ctl) / scale(ctl));
-}
-
-export const zoomOf = (ctl) => ctl.panel.getBoundingClientRect().width / ctl.panel.offsetWidth || 1;
 
 export const clipOf = (ctl, id) => {
   for (const t of ctl.it.timeline.tracks) for (const c of t.clips) if (c.id === id) return c;
@@ -33,8 +17,7 @@ const cap = (s) => s.replace(/^./, (c) => c.toUpperCase()) + '.';
 
 export function down(ctl, e) {
   e.stopPropagation();
-  closeMenu();
-  if (e.target.closest('button') || e.button !== 0) return;   // (the right button: its menu)
+  if (e.target.closest('button') || e.button !== 0) return;
   ctl.panel.focus({ preventScroll: true });
   if (!e.target.closest('.tl-inner')) return;
   flush(ctl);
@@ -47,8 +30,6 @@ export function down(ctl, e) {
   press(e, (m) => (end ? trim(ctl, e, c, clipEl, end, m) : drag(ctl, e, c, m)), () => click(ctl, e, c));
 }
 
-// After a press: `drag(m)` once the pointer has moved 3 px (it follows it from there), or `click()`
-// if it's let go before.
 function press(e, drag, click) {
   const x0 = e.clientX, y0 = e.clientY;
   const move = (m) => { if (Math.abs(m.clientX - x0) + Math.abs(m.clientY - y0) < 3) return; end(); drag(m); };
@@ -59,7 +40,6 @@ function press(e, drag, click) {
   addEventListener('pointercancel', end);
 }
 
-// Follow the pointer till it's let go (or Esc): `move(m)` as it moves, then `done(kept)`.
 function follow(first, move, done) {
   const up = () => end(true);
   const esc = (k) => { if (k.key === 'Escape') { k.preventDefault(); k.stopPropagation(); end(false); } };
@@ -78,13 +58,6 @@ function follow(first, move, done) {
   move(first);
 }
 
-// ---------- selecting ----------
-
-export function select(ctl, ids) {
-  ctl.sel = new Set(ids);
-  markSelection(ctl);
-}
-
 function click(ctl, e, c) {
   const tl = ctl.it.timeline, add = e.metaKey || e.ctrlKey;
   if (e.altKey) select(ctl, [...(add ? ctl.sel : []), ...after(tl, c, e.shiftKey)]);
@@ -95,17 +68,16 @@ function click(ctl, e, c) {
   } else select(ctl, [c.id]);
 }
 
-// A click on the empty part of a track: the playhead there; the selection let go of (unless adding to it).
 function clickEmpty(ctl, e) {
   ctl.player.seek(snap(ctl.it.timeline, timeAt(ctl, e.clientX)));
   if (!e.shiftKey && !e.metaKey && !e.ctrlKey && ctl.sel.size) select(ctl, []);
 }
 
-// The box drawn from where it was pressed: what it touches is selected (with Shift, ⌘ or Ctrl, too).
 function box(ctl, e0, first) {
-  const tl = ctl.it.timeline, k = scale(ctl), z = zoomOf(ctl);
+  const tl = ctl.it.timeline, k = scale(ctl), z = boardZoom(ctl);
   const keep = e0.shiftKey || e0.metaKey || e0.ctrlKey ? [...ctl.sel] : [];
-  const rows = [...ctl.inner.querySelectorAll('.tl-lane')].map((l) => [l.offsetTop, l.offsetTop + l.offsetHeight, tl.tracks.find((t) => t.id === l.dataset.track)]);
+  const rows = [...ctl.inner.querySelectorAll('.tl-lane')]
+    .map((l) => [l.offsetTop, l.offsetTop + l.offsetHeight, tl.tracks.find((t) => t.id === l.dataset.track)]);
   const mark = document.createElement('div');
   mark.className = 'tl-marquee';
   ctl.inner.append(mark);
@@ -128,13 +100,8 @@ function scrub(ctl, e) {
   follow(e, go, () => {});
 }
 
-// ---------- moving clips ----------
-
-// Clips moved together: shown where they'd go as the pointer moves (an edge snapping to another
-// clip's, the playhead or 0 nearby; along the tracks, and onto others of their kinds), never onto a
-// clip that stays (they go to the nearest place they fit). Let go: moved (moves.js).
 function drag(ctl, e0, c, first) {
-  const tl = ctl.it.timeline, fps = tl.fps, k = scale(ctl), z = zoomOf(ctl);
+  const tl = ctl.it.timeline, fps = tl.fps, k = scale(ctl), z = boardZoom(ctl);
   const ids = e0.altKey ? after(tl, c, e0.shiftKey) : ctl.sel.has(c.id) ? new Set(ctl.sel) : new Set([c.id]);
   const rooms = new Map();
   const roomAt = (n) => { if (!rooms.has(n)) rooms.set(n, room(tl, ids, n)); return rooms.get(n); };
@@ -142,14 +109,13 @@ function drag(ctl, e0, c, first) {
   const lanes = [...ctl.inner.querySelectorAll('.tl-lane')], tops = lanes.map((l) => l.offsetTop);
   const from = tl.tracks.findIndex((t) => t.clips.includes(c));
   const nodes = [...ids].map((id) => ctl.clipNodes.get(id)).filter(Boolean);
-  const to = edges(tl, ids, ctl.player.t), mine = [];
+  const to = edges(tl, ctl.player.t, ids), mine = [];
   for (const t of tl.tracks) for (const o of t.clips) if (ids.has(o.id)) mine.push(o.start, o.start + o.duration);
   let f = 0, n = 0;
   ctl.dragging = true;
   ctl.panel.classList.add('moving');
   for (const x of nodes) x.classList.add('lifted');
   follow(first, (m) => {
-    // (the track: the lane under the pointer, if they can all go that many down or up)
     const y = (m.clientY - ctl.inner.getBoundingClientRect().top) / z;
     const i = tops.findLastIndex((top) => y >= top);
     if (i >= 0 && y < tops[i] + lanes[i].offsetHeight && !roomAt(i - from).why) n = i - from;
@@ -160,7 +126,7 @@ function drag(ctl, e0, c, first) {
     }
     if (at) dt = at[1];
     f = nearest(roomAt(n), Math.round(dt * fps));
-    if (at && Math.abs(f / fps - dt) > 0.5 / fps) at = null;   // (not there after all: something's in the way)
+    if (at && Math.abs(f / fps - dt) > 0.5 / fps) at = null;   // a clip in the way kept it off the edge
     const dx = (f / fps) * k, dy = tops[from + n] - tops[from];
     for (const x of nodes) x.style.transform = `translate(${dx}px, ${dy}px)`;
     snapLine(ctl, at && at[0], k);
@@ -174,7 +140,6 @@ function drag(ctl, e0, c, first) {
   });
 }
 
-// A line down the tracks where what's dragged snapped to (none: `t` null).
 function snapLine(ctl, t, k) {
   if (t == null) { ctl.snapLine?.remove(); ctl.snapLine = null; return; }
   if (!ctl.snapLine) { ctl.snapLine = document.createElement('div'); ctl.snapLine.className = 'tl-snap'; }
@@ -182,10 +147,8 @@ function snapLine(ctl, t, k) {
   ctl.snapLine.style.left = t * k + 'px';
 }
 
-// Trimming one end of a clip: never into the next clip, nor (a video or sound) further than its
-// source goes. Shown as it's dragged; kept so till the server has it.
 function trim(ctl, e0, c, clipEl, how, first) {
-  const tl = ctl.it.timeline, k = scale(ctl), z = zoomOf(ctl);
+  const tl = ctl.it.timeline, k = scale(ctl), z = boardZoom(ctl);
   const track = tl.tracks.find((t) => t.clips.includes(c));
   if (track.locked) return toast(cap(`Can’t trim that: ${track.name} is locked`), 2500);
   const it = ctl.find(c);
@@ -194,8 +157,8 @@ function trim(ctl, e0, c, clipEl, how, first) {
   const frame = 1 / tl.fps, end = c.start + c.duration;
   const up1 = (t) => Math.ceil(t * tl.fps - 1e-6) / tl.fps, down1 = (t) => Math.floor(t * tl.fps + 1e-6) / tl.fps;
   const r = roomOf(track, c);
-  const earliest = up1(Math.max(r.before, timed ? c.start - from : 0));      // where its start can go
-  const latest = down1(Math.min(r.after, timed ? c.start + len - from : Infinity));   // and its end
+  const earliest = up1(Math.max(r.before, timed ? c.start - from : 0));
+  const latest = down1(Math.min(r.after, timed ? c.start + len - from : Infinity));
   const to = { start: c.start, duration: c.duration, from };
   const near = (t) => snapTo(tl, t, SNAP_PX / k, ctl.player.t, c.id);
   ctl.dragging = true;
@@ -222,7 +185,8 @@ function trim(ctl, e0, c, clipEl, how, first) {
     if (Math.abs(to.start - c.start) > 1e-6) op.start = to.start;
     if (Math.abs(to.duration - c.duration) > 1e-6) op.duration = to.duration;
     if (Math.abs(to.from - from) > 1e-6) op.from = to.from;
-    clipEl._left = clipEl._w = null;   // (drawn by hand: drawn again from the timeline next time)
+    clipEl._left = clipEl._w = null;   // styled by hand: makes the next draw write them
+    // Dragging lasts until the server has it, so that no redraw puts the clip back meanwhile.
     if (kept && Object.keys(op).length > 2) await edit(ctl.id, [op], 'Trim clip');
     ctl.dragging = false;
     redraw(ctl);

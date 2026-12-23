@@ -1,9 +1,8 @@
-//! What each tool does: reads its arguments, asks the app, and answers in
-//! the short form assistants get (see `present`).
-
 use super::args::{self, *};
-use super::present::{BRIEF_TEXT, Detail, page_name, present_board, present_generation, present_generations, present_item, present_page, px, tag_out, text_result};
-use super::view;
+use super::present::{
+    BRIEF_TEXT, Detail, page_name, present_board, present_generation, present_generations, present_item, present_page, px, tag_out, text_result,
+};
+use super::{timeline, view};
 use crate::app::{AppState, GenerateBody, Pick, RefInput, Shared, VideoBody, pick};
 use crate::board::{ItemPatch, TagColor, Zone, ZonePatch};
 use crate::error::{Error, Result};
@@ -11,27 +10,23 @@ use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-/// A tool's arguments, as its type. (Serde's "missing field `x`" is said as "missing `x`".)
 fn read<T: DeserializeOwned>(args: Value) -> Result<T> {
     serde_json::from_value(args).map_err(|e| Error::invalid(e.to_string().replace("missing field `", "missing `")))
 }
 
 pub async fn call(s: &Shared, name: &str, a: Value) -> Result<Value> {
-    if let Some(done) = super::timeline::call(s, name, a.clone()).await {
-        return done;
-    }
     match name {
         "list_boards" => Ok(list_boards(s).await),
         "open_board" => { s.open(&read::<OpenBoard>(a)?.name).await?; get_board(s).await }
         "create_board" => { s.create(&read::<Name>(a)?.name).await?; get_board(s).await }
         "rename_board" => { let a: RenameBoard = read(a)?; Ok(text_result(&json!({ "board": s.rename_board(&a.board, &a.name).await?.name }))) }
-        "delete_board" => { let a: args::Board = read(a)?; s.delete_board(&a.board).await?; Ok(text_result(&json!({ "deleted": a.board }))) }
+        "delete_board" => { let a: args::DeleteBoard = read(a)?; s.delete_board(&a.board).await?; Ok(text_result(&json!({ "deleted": a.board }))) }
         "get_board" => get_board(s).await,
         "get_page" => get_page(s, read(a)?).await,
         "get_item" => get_item(s, &read::<Id>(a)?.id).await,
         "create_page" => Ok(text_result(&json!({ "page": s.add_page(&read::<CreatePage>(a)?.name).await?.name }))),
         "rename_page" => { let a: RenamePage = read(a)?; Ok(text_result(&json!({ "page": s.rename_page(&a.page, &a.name).await?.name }))) }
-        "delete_page" => Ok(text_result(&json!({ "deleted": true, "removed_items": s.delete_page(&read::<args::Page>(a)?.page).await? }))),
+        "delete_page" => Ok(text_result(&json!({ "deleted": true, "removed_items": s.delete_page(&read::<args::DeletePage>(a)?.page).await? }))),
         "view_images" => view::images(s, read(a)?).await,
         "search" => view::search(s, read(a)?).await,
         "add_text" => { let a: AddText = read(a)?; item_result(s, s.add_text(&a.text, a.at.place(a.font_size, None)).await?).await }
@@ -44,14 +39,24 @@ pub async fn call(s: &Shared, name: &str, a: Value) -> Result<Value> {
         "list_image_models" => list_image_models(s, read(a)?).await,
         "list_video_models" => list_video_models(s).await,
         "generate_video" => generate_video(s, read(a)?).await,
-        "check_generation" => check_generation(s, &read::<Generation>(a)?.id).await,
+        "check_generation" => check_generation(s, &read::<CheckGeneration>(a)?.id).await,
         "dismiss_generation" => { let id = read::<Dismiss>(a)?.id; s.dismiss_video(&id).await?; Ok(text_result(&json!({ "dismissed": id }))) }
         "list_generations" => list_generations(s, read(a)?).await,
         "create_tag" => { let a: CreateTag = read(a)?; Ok(text_result(&tag_out(&s.add_tag(&a.name, color(a.color)?).await?))) }
         "update_tag" => { let a: UpdateTag = read(a)?; Ok(text_result(&tag_out(&s.update_tag(&a.tag, a.name.as_deref(), color(a.color)?, a.skip).await?))) }
-        "create_zone" => { let a: CreateZone = read(a)?; zone_result(s, &s.add_zone(&a.tag, a.page.as_deref(), [a.x, a.y, a.width, a.height], None).await?).await }
+        "create_zone" => {
+            let a: CreateZone = read(a)?;
+            zone_result(s, &s.add_zone(&a.tag, a.page.as_deref(), [a.x, a.y, a.width, a.height], None).await?).await
+        }
         "update_zone" => update_zone(s, read(a)?).await,
         "delete_zone" => { let id = read::<Id>(a)?.id; s.delete_zone(&id).await?; Ok(text_result(&json!({ "deleted": id }))) }
+        "create_timeline" => timeline::create(s, read(a)?).await,
+        "get_timeline" => timeline::get(s, read(a)?).await,
+        "edit_timeline" => timeline::edit(s, read(a)?).await,
+        "view_timeline" => timeline::view(s, read(a)?).await,
+        "timeline_levels" => timeline::levels(s, read(a)?).await,
+        "render_timeline" => timeline::render(s, read(a)?).await,
+        "check_render" => timeline::check(s, read(a)?).await,
         _ => Err(Error::invalid(format!("unknown tool `{name}`"))),
     }
 }
@@ -60,7 +65,6 @@ fn color(c: Option<String>) -> Result<Option<TagColor>> {
     c.map(|c| serde_json::from_value(json!(c)).map_err(|_| Error::invalid("unknown colour"))).transpose()
 }
 
-/// `references`: ids of image items on the board (or `{ "item": id }`).
 fn refs(list: Vec<Value>) -> Result<Vec<RefInput>> {
     list.into_iter().map(|r| match r {
         Value::String(id) => Ok(RefInput { item: id }),
@@ -68,8 +72,7 @@ fn refs(list: Vec<Value>) -> Result<Vec<RefInput>> {
     }).collect()
 }
 
-/// The reply to adding or changing an item: the short form (the assistant
-/// already knows what it sent).
+/// The short form: the assistant already knows what it sent.
 async fn item_result(s: &AppState, v: Value) -> Result<Value> {
     Ok(text_result(&brief(s, &v).await))
 }
@@ -138,9 +141,9 @@ async fn delete_item(s: &AppState, id: &str) -> Result<Value> {
 }
 
 async fn generate_image(s: &AppState, a: GenerateImage) -> Result<Value> {
-    let body = GenerateBody { prompt: a.prompt, model: a.model, aspect_ratio: a.aspect_ratio, references: refs(a.references)?, place: a.at.place(None, a.caption) };
+    let place = a.at.place(None, a.caption);
+    let body = GenerateBody { prompt: a.prompt, model: a.model, aspect_ratio: a.aspect_ratio, references: refs(a.references)?, place };
     let item = s.generate_image(body).await?;
-    // The short form, plus what it cost (the assistant wrote the prompt itself).
     let mut out = brief(s, &item).await;
     let g = &item["generation"];
     if let Some(c) = g["cost"].as_f64() {
@@ -198,7 +201,6 @@ async fn generate_video(s: &Shared, a: GenerateVideo) -> Result<Value> {
     })))
 }
 
-/// A generation by id, waiting a while if it's still running.
 async fn check_generation(s: &AppState, id: &str) -> Result<Value> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(45);
     loop {
@@ -225,7 +227,6 @@ async fn update_zone(s: &AppState, a: UpdateZone) -> Result<Value> {
     zone_result(s, &s.update_zone(&a.id, patch).await?).await
 }
 
-/// A zone as the zone tools answer with it.
 async fn zone_result(s: &AppState, z: &Zone) -> Result<Value> {
     let q = Pick { page: Some(z.page.clone()), tag: Some(z.tag.clone()), ..Default::default() };
     s.read(|b| {
