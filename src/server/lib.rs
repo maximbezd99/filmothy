@@ -1,4 +1,4 @@
-//! Moodboard: a local mood board, kept as a folder on disk, shown in the
+//! Filmothy: a local mood board, kept as a folder on disk, shown in the
 //! browser, and open to assistants over MCP.
 //!
 //! The modules are in layers; each uses only those below it

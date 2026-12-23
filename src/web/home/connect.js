@@ -13,8 +13,8 @@ export function connectModal() {
     box.append(
       el('h2', 'modal-title', 'Connect'),
       addressRow('MCP server', `${base}/mcp`),
-      addressRow('Add to Claude Code', `claude mcp add --transport http moodboard ${base}/mcp`),
-      addressRow('Add to Codex', `codex mcp add moodboard --url ${base}/mcp`),
+      addressRow('Add to Claude Code', `claude mcp add --transport http filmothy ${base}/mcp`),
+      addressRow('Add to Codex', `codex mcp add filmothy --url ${base}/mcp`),
       addressRow('REST API (OpenAPI spec)', `${base}/openapi.json`),
       keyRow(),
       foot,

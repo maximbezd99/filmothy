@@ -38,7 +38,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub const INDEX_FILE: &str = "moodboard.json";
+pub const INDEX_FILE: &str = "filmothy.json";
 pub const IMAGES_DIR: &str = "images";
 pub const VIDEOS_DIR: &str = "videos";
 pub const TEXTS_DIR: &str = "texts";
@@ -103,7 +103,7 @@ impl Board {
     }
 
     pub fn save(&mut self) -> Result<()> {
-        let tmp = self.root.join(".moodboard.json.tmp");
+        let tmp = self.root.join(".filmothy.json.tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&self.index)?)?;
         fs::rename(&tmp, self.root.join(INDEX_FILE))?;
         Ok(())

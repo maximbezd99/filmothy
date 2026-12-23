@@ -7,7 +7,7 @@ let tools, text, pic, clip;
 
 test('the protocol', async () => {
   const hello = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
-  assert.deepEqual([hello.id, hello.result.protocolVersion, hello.result.serverInfo.name], [1, '2025-06-18', 'moodboard']);
+  assert.deepEqual([hello.id, hello.result.protocolVersion, hello.result.serverInfo.name], [1, '2025-06-18', 'filmothy']);
   assert.match(hello.result.instructions, /mood board/);
   assert.match((await ask('initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, /^20\d\d-/);
   assert.deepEqual((await ask('ping')).result, {});
@@ -181,7 +181,7 @@ test('stdio: uses the app that’s running', () => stdio(t.server.port, envFor({
 
 test('stdio: starts by itself if it isn’t', async () => {
   const library = path.join(t.tmp, 'alone'), config = path.join(t.tmp, 'alone-config');
-  const env = { ...envFor({ config, openrouter: t.openrouter.base }), MOODBOARD_LIBRARY: library };
+  const env = { ...envFor({ config, openrouter: t.openrouter.base }), FILMOTHY_LIBRARY: library };
   await stdio(0, env, async (say, hear) => {
     say({ ...listBoards, params: { name: 'create_board', arguments: { name: 'Alone' } } }); await hear();
     say(listBoards); assert.deepEqual(JSON.parse((await hear()).result.content[0].text), [{ name: 'Alone', items: 0, open: true }]);

@@ -5,7 +5,7 @@ const { uploadAll, open, focus, timeline, streamsAsked } = require('./timeline-k
 
 async function watch(p, id, { stopAt = Infinity, during } = {}) {
   await p.evaluate(([id, stopAt]) => {
-    const h = moodboard.timeline(id), v = h.video;
+    const h = filmothy.timeline(id), v = h.video;
     const out = window.seen = { frames: [], level: [], streams: new Set(), clicked: null, done: false, waits: 0 };
     const c = Object.assign(document.createElement('canvas'), { width: 32, height: 18 }), cx = c.getContext('2d', { willReadFrequently: true });
     h.stage.closest('.tl').querySelector('.tl-play').addEventListener('click', () => {
@@ -144,11 +144,11 @@ run(async () => {
     { streams: s.streams, at, jumped: jumped.map((f) => f.t) });
 
   await p.route(/\/frame\?/, async (r) => { await wait(900); r.continue().catch(() => {}); });
-  await p.evaluate((id) => { const h = moodboard.timeline(id); h.pause(); h.seek(2.6); }, tl.id);
+  await p.evaluate((id) => { const h = filmothy.timeline(id); h.pause(); h.seek(2.6); }, tl.id);
   await p.click(PLAY);
   await H.until((s) => s.t > 4.8);
   const jump = await p.evaluate(async (id) => {
-    const h = moodboard.timeline(id), was = h.status().t, onScreen = thumb(h.video);
+    const h = filmothy.timeline(id), was = h.status().t, onScreen = thumb(h.video);
     h.forgetFrames();   // nothing kept to show at once
     await h.dropBuffered(0, 4);
     h.seek(1);
@@ -167,10 +167,10 @@ run(async () => {
   await H.pause();
 
   // Far from where it was paused, so that nothing on screen can stand in for it.
-  await p.evaluate((id) => { const h = moodboard.timeline(id); h.stop(); h.forgetFrames(); h.seek(5.6); }, tl.id);
+  await p.evaluate((id) => { const h = filmothy.timeline(id); h.stop(); h.forgetFrames(); h.seek(5.6); }, tl.id);
   await p.waitForTimeout(400);
   const veiled = await p.evaluate((id) => {
-    const h = moodboard.timeline(id);
+    const h = filmothy.timeline(id);
     return h.status().screen.stale && getComputedStyle(h.stage, '::before').opacity > 0.5;
   }, tl.id);
   const clear = await H.until((s) => !s.screen.stale, { timeout: 5000 }).then(() => true, () => false);
@@ -178,7 +178,7 @@ run(async () => {
   await p.unroute(/\/frame\?/);
 
   const scrub = await p.evaluate(async (id) => {
-    const h = moodboard.timeline(id), out = { veiled: [], at: [] }, next = () => new Promise((r) => requestAnimationFrame(r));
+    const h = filmothy.timeline(id), out = { veiled: [], at: [] }, next = () => new Promise((r) => requestAnimationFrame(r));
     const look = async (t) => { h.seek(t); await next(); await next(); return h.status(); };
     h.seek(0.5);
     h.play();
@@ -215,19 +215,19 @@ run(async () => {
   const asked = [];
   p.on('request', (r) => { const m = /\/frame\?.*width=(\d+)/.exec(r.url()); if (m) asked.push(+m[1]); });
   const zoom = (k) => p.evaluate(([id, k]) => {
-    const r = moodboard.timeline(id).stage.getBoundingClientRect();
-    moodboard.zoomAt(r.x + r.width / 2, r.y + r.height / 2, moodboard.view.s * k);
+    const r = filmothy.timeline(id).stage.getBoundingClientRect();
+    filmothy.zoomAt(r.x + r.width / 2, r.y + r.height / 2, filmothy.view.s * k);
   }, [tl.id, k]);
   await zoom(1 / 4);
   await p.waitForTimeout(500);
-  await p.evaluate((id) => { const h = moodboard.timeline(id); h.forgetFrames(); h.seek(1); }, tl.id);
+  await p.evaluate((id) => { const h = filmothy.timeline(id); h.forgetFrames(); h.seek(1); }, tl.id);
   await p.waitForTimeout(1000);
   const w0 = (await H.status()).still.width;
   await zoom(4);
   await H.until((s, w0) => s.still.width > w0, { arg: w0, timeout: 5000 }).catch(() => {});
   const w1 = (await H.status()).still.width;
   ok('zoomed in on: its frame again, sharper', w1 > w0 && asked.some((w) => w > w0), { before: w0, after: w1, asked });
-  await p.evaluate(() => moodboard.fit && moodboard.fit());
+  await p.evaluate(() => filmothy.fit && filmothy.fit());
 
   // Within 2.5 s, not at the next try at a larger size, 20 s on.
   const streams = streamsAsked(p), videoAsked = (since) => streams.filter((a) => a.at >= since && a.part === 'video');
@@ -235,7 +235,7 @@ run(async () => {
   await p.waitForTimeout(600);
   // Not a seek's own waits: the browser reports one whenever it's told to play while seeking.
   const waits = () => p.evaluate((id) => {
-    const h = moodboard.timeline(id);
+    const h = filmothy.timeline(id);
     window.waits = 0;
     h.video.addEventListener('waiting', () => { if (h.status().began && !h.video.seeking) window.waits++; });
   }, tl.id);
@@ -260,7 +260,7 @@ run(async () => {
     { width: out9.stream.width, waits: waited9, playing: out9.playing });
   const asks = videoAsked(from9b).map((a) => a.t);
   ok('zoomed out: made smaller from where what\'s there runs out', asks.length === 1 && asks[0] >= kept9 - 0.1, { asks, there: kept9 });
-  await p.evaluate(() => moodboard.fit && moodboard.fit());
+  await p.evaluate(() => filmothy.fit && filmothy.fit());
 
   const Q = H.sel + '.tl-qual', choose = async (name) => { await p.click(Q); await p.click(`.tl-menu-item:has-text("${name}")`); };
   const said = () => p.$eval(Q, (b) => [b.textContent, b.title]);
@@ -286,7 +286,7 @@ run(async () => {
   const s10 = await H.status(), fulls = streams.filter((a) => a.at >= from10 && a.quality === 'full').map((a) => a.part);
   const full = {
     said: await said(), size: s10.stream?.size, waits: await p.evaluate(() => window.waits), playing: s10.playing,
-    kept: await p.evaluate(() => localStorage.getItem('moodboard:preview-quality')),
+    kept: await p.evaluate(() => localStorage.getItem('filmothy:preview-quality')),
   };
   await H.pause();
   ok('chosen Full while it plays: its pictures and sound made as exported, then on without waiting',

@@ -1,8 +1,8 @@
 //! What playing a timeline in the page costs the server, and how soon it shows. It takes a minute or more:
 //! `cargo test --release --test preview -- --ignored --nocapture`. Only a release build on Linux is held to the targets.
 
-use moodboard::board::{Board, Place, timeline::{Op, Timeline}};
-use moodboard::media::{ffmpeg::Ffmpeg, render::{self, Drawing, LiveRequest, Pace, Plan, Progress, Quality, Sources}};
+use filmothy::board::{Board, Place, timeline::{Op, Timeline}};
+use filmothy::media::{ffmpeg::Ffmpeg, render::{self, Drawing, LiveRequest, Pace, Plan, Progress, Quality, Sources}};
 use serde_json::json;
 use std::{
     fs,
@@ -94,7 +94,7 @@ fn ffmpeg(ff: &Ffmpeg, args: &[&str]) {
 
 /// Kept between runs.
 fn sources(ff: &Ffmpeg) -> PathBuf {
-    let dir = std::env::temp_dir().join("moodboard-preview-sources-1");
+    let dir = std::env::temp_dir().join("filmothy-preview-sources-1");
     if dir.join("done").exists() {
         return dir;
     }
@@ -227,7 +227,7 @@ fn preview() {
     }
     let ff = Ffmpeg::find().expect("no ffmpeg: build with it (see build.rs)");
     let src = sources(&ff);
-    let dir = Dir(std::env::temp_dir().join(format!("moodboard-preview-{}", std::process::id())));
+    let dir = Dir(std::env::temp_dir().join(format!("filmothy-preview-{}", std::process::id())));
     let (board, scratch) = (dir.0.join("board"), dir.0.join("scratch"));
     for d in [&board, &scratch] {
         fs::create_dir_all(d).unwrap();

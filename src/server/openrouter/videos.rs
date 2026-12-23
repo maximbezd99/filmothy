@@ -241,7 +241,7 @@ impl Client {
     pub async fn submit_video(&self, key: &str, req: &Value) -> Result<(String, String), Error> {
         // It may have started even though we didn't hear back, and trying again would pay twice.
         const UNSURE: &str = "the video may have been started anyway, so check openrouter.ai/activity before trying again";
-        let resp = self.http.post(self.url("/videos")).bearer_auth(key).header("X-Title", "Moodboard")
+        let resp = self.http.post(self.url("/videos")).bearer_auth(key).header("X-Title", "Filmothy")
             .timeout(Duration::from_secs(180)).json(req).send().await
             .map_err(|e| if e.is_connect() { unreachable(e) } else { Error::upstream(format!("OpenRouter didn't answer — {UNSURE}")) })?;
         let status = resp.status();

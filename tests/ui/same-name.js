@@ -8,10 +8,10 @@ const SIZES = [[1344, 756], [400, 300]];
 
 // The colour in the middle of an item, once the graphics card has drawn it.
 async function colorOf(page, id) {
-  await page.waitForFunction((id) => moodboard.items.has(id), id);
+  await page.waitForFunction((id) => filmothy.items.has(id), id);
   await page.waitForTimeout(2000);
   const at = await page.evaluate((id) => {
-    const { x, y, w } = moodboard.items.get(id), { view } = moodboard;
+    const { x, y, w } = filmothy.items.get(id), { view } = filmothy;
     return { x: view.x + (x + w / 2) * view.s, y: view.y + (y + 40) * view.s };
   }, id);
   const picture = await page.screenshot({ clip: { ...at, width: 1, height: 1 } });

@@ -5,7 +5,7 @@
 import { el } from '../ui/dom.js';
 import { menu } from './menu.js';
 
-const KEY = 'moodboard:preview-quality';
+const KEY = 'filmothy:preview-quality';
 const STREAM_WIDTHS = [320, 480, 640, 960, 1280];
 const STREAM_MOST = 1280;
 const FRAME_WIDTHS = [320, 480, 640, 960, 1280, 1920, 2560, 3840];   // few, so that frames are reused

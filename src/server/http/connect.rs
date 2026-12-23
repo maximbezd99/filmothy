@@ -47,8 +47,8 @@ pub async fn callback(State(s): State<Shared>, Query(a): Query<Answer>) -> (Stat
         }
     };
     let (status, title, text) = match result {
-        Ok(()) => (StatusCode::OK, "Connected", "You can close this tab and go back to Moodboard.".to_string()),
-        Err(e) => (StatusCode::BAD_REQUEST, "Not connected", format!("{}. Go back to Moodboard to try again.", escape(&e))),
+        Ok(()) => (StatusCode::OK, "Connected", "You can close this tab and go back to Filmothy.".to_string()),
+        Err(e) => (StatusCode::BAD_REQUEST, "Not connected", format!("{}. Go back to Filmothy to try again.", escape(&e))),
     };
     (status, Html(format!(
         "<!DOCTYPE html><meta charset=utf-8><meta name=viewport content='width=device-width'>\

@@ -1,4 +1,4 @@
-# Moodboard
+# Filmothy
 
 A local mood board. One Rust binary (axum) serves the REST API, an MCP server for assistants, and the browser UI in `src/web/`, which is plain ES modules built into the binary. A board is a folder on disk with an index file. People and assistants work on it at the same time, so every change shows in every open page within a second.
 
@@ -28,7 +28,7 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 | `src/web/board/` | Elements for the few items in use, the pointer, the view, editing, sync. `kinds.js` is how it reaches each kind of item. |
 | `src/web/timeline/`, `src/web/organize/`, `src/web/generate/`, `src/web/home/` | Timelines; tags, zones, pages and search; generating; the home screen. |
 | `src/web/character/` | Characters: the card, its window, and generating one. Built on `src/web/generate/`. |
-| `src/web/main.js` | Installs everything, in a fixed order. `src/web/debug.js` is `window.moodboard`, for tests and the console. |
+| `src/web/main.js` | Installs everything, in a fixed order. `src/web/debug.js` is `window.filmothy`, for tests and the console. |
 
 ## How a request flows
 
@@ -43,11 +43,11 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 
 ## Building and testing
 
-Set `MOODBOARD_FFMPEG_DIR` to a folder with `ffmpeg` and `ffprobe`, or the build downloads them. The binary holds a copy of `src/web/`, served under `/v/<version>/` (`src/server/http/ui.rs`): build again after changing the UI.
+Set `FILMOTHY_FFMPEG_DIR` to a folder with `ffmpeg` and `ffprobe`, or the build downloads them. The binary holds a copy of `src/web/`, served under `/v/<version>/` (`src/server/http/ui.rs`): build again after changing the UI.
 
 ```sh
-export MOODBOARD_FFMPEG_DIR=/usr/bin
-cargo build && cd tests/ui && MOODBOARD_BIN=../../target/debug/moodboard node run.js zones timeline-play   # some browser suites
+export FILMOTHY_FFMPEG_DIR=/usr/bin
+cargo build && cd tests/ui && FILMOTHY_BIN=../../target/debug/filmothy node run.js zones timeline-play   # some browser suites
 cargo test --test timelines --test props      # the board's rules, on random edits
 cargo test --test architecture --test web     # the structure of the code
 cargo test --test timeline --test agent_timeline   # exports, and assistants' edits

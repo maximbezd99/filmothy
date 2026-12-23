@@ -1,4 +1,4 @@
-//! `cargo app [--open]`: builds target/app/Moodboard.app, for Apple Silicon Macs.
+//! `cargo app [--open]`: builds target/app/Filmothy.app, for Apple Silicon Macs.
 
 use std::{
     fs,
@@ -6,8 +6,8 @@ use std::{
     process::{Command, exit},
 };
 
-const NAME: &str = "Moodboard";
-const ID: &str = "app.moodboard.Moodboard";
+const NAME: &str = "Filmothy";
+const ID: &str = "app.filmothy.Filmothy";
 const TARGET: &str = "aarch64-apple-darwin";
 
 fn main() {
@@ -20,16 +20,16 @@ fn main() {
     // The board, with its window
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     run(Command::new(cargo).current_dir(&root).args(["build", "--release", "--features", "app", "--target", TARGET]), "build the board");
-    let binary = root.join("target").join(TARGET).join("release/moodboard");
+    let binary = root.join("target").join(TARGET).join("release/filmothy");
 
-    // The bundle: Moodboard.app/Contents/{Info.plist, MacOS/moodboard, Resources/AppIcon.icns}
+    // The bundle: Filmothy.app/Contents/{Info.plist, MacOS/filmothy, Resources/AppIcon.icns}
     let app = root.join("target/app").join(format!("{NAME}.app"));
     let _ = fs::remove_dir_all(&app);
     let contents = app.join("Contents");
     for d in ["MacOS", "Resources"] {
         fs::create_dir_all(contents.join(d)).unwrap();
     }
-    fs::copy(&binary, contents.join("MacOS/moodboard")).unwrap();
+    fs::copy(&binary, contents.join("MacOS/filmothy")).unwrap();
     ffmpeg(&binary, &contents);
     fs::write(contents.join("Info.plist"), info_plist(&version(&root))).unwrap();
     icon(&root.join("src/app/macos/icon.png"), &contents.join("Resources/AppIcon.icns"));
@@ -43,7 +43,7 @@ fn main() {
     println!("\nBuilt {}", app.display());
     println!("  Open it:          open {}", app.strip_prefix(&root).unwrap_or(&app).display());
     println!("  Or keep it:       move it into /Applications");
-    println!("  For AI assistants: {NAME}.app/Contents/MacOS/moodboard mcp   (MCP over stdin/stdout)");
+    println!("  For AI assistants: {NAME}.app/Contents/MacOS/filmothy mcp   (MCP over stdin/stdout)");
     if open {
         run(Command::new("open").arg(&app), "open the app");
     }
@@ -103,7 +103,7 @@ fn info_plist(version: &str) -> String {
   <key>CFBundleName</key><string>{NAME}</string>
   <key>CFBundleDisplayName</key><string>{NAME}</string>
   <key>CFBundleIdentifier</key><string>{ID}</string>
-  <key>CFBundleExecutable</key><string>moodboard</string>
+  <key>CFBundleExecutable</key><string>filmothy</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>{version}</string>

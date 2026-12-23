@@ -68,9 +68,9 @@ test('everything is still there after a restart', async () => {
 test('a damaged board is refused and left as it is', async () => {
   fs.mkdirSync(t.folder('Broken'));
   const half = '{"version":1,"items":[{"id":"a","ki';
-  fs.writeFileSync(t.folder('Broken', 'moodboard.json'), half);
-  await t.refused(400, /moodboard\.json is not valid/, 'POST', '/api/open', { name: 'Broken' });
-  assert.equal(fs.readFileSync(t.folder('Broken', 'moodboard.json'), 'utf8'), half);
+  fs.writeFileSync(t.folder('Broken', 'filmothy.json'), half);
+  await t.refused(400, /filmothy\.json is not valid/, 'POST', '/api/open', { name: 'Broken' });
+  assert.equal(fs.readFileSync(t.folder('Broken', 'filmothy.json'), 'utf8'), half);
   assert.equal((await t.get('/api/board')).name, 'First');
 });
 

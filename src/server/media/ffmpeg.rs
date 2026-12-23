@@ -7,7 +7,7 @@ use std::{
     thread::JoinHandle,
 };
 
-const BUILT_WITH: &str = env!("MOODBOARD_FFMPEG_DIR");
+const BUILT_WITH: &str = env!("FILMOTHY_FFMPEG_DIR");
 
 #[derive(Clone, Debug)]
 pub struct Ffmpeg {

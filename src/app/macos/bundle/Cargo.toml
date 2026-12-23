@@ -1,4 +1,4 @@
-# `cargo app`: builds the board with its window (the `app` feature) and puts Moodboard.app
+# `cargo app`: builds the board with its window (the `app` feature) and puts Filmothy.app
 # together around it. Only std: it uses the tools every Mac has (sips, iconutil, codesign).
 [package]
 name = "bundle"

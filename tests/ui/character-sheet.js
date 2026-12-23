@@ -39,7 +39,7 @@ async function checkOwnStyle(page, other) {
   await page.keyboard.press('Escape');
   for (let n = 0; n < 2; n++) await page.keyboard.press('Control+z');
   await until(page, (c) => c.style === id);
-  await page.waitForFunction((id) => moodboard.board.styles.some((s) => s.id === id && !s.removed), id);
+  await page.waitForFunction((id) => filmothy.board.styles.some((s) => s.id === id && !s.removed), id);
   ok('undone: it’s back', true);
 }
 
@@ -64,7 +64,7 @@ async function checkFormats(page) {
   const [image] = await waitForImages(page, 1);
   ok('generated in that shape', image.w === 360, image.w);
   await page.evaluate((id) => fetch('/api/items/' + id, { method: 'DELETE' }), image.id);
-  await page.waitForFunction((id) => !moodboard.items.has(id), image.id);
+  await page.waitForFunction((id) => !filmothy.items.has(id), image.id);
   await page.keyboard.press('Control+z');
 }
 

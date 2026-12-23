@@ -36,8 +36,8 @@ async function checkForm(desktop, start, end) {
     await desktop.fill('#gen-search', words);
     await desktop.keyboard.press('Enter');
   };
-  ok('shape follows frame', await desktop.evaluate(() => moodboard.gen.aspect) === '9:16');
-  ok('length fitted to veo', await desktop.evaluate(() => moodboard.gen.duration) === 4, await price());
+  ok('shape follows frame', await desktop.evaluate(() => filmothy.gen.aspect) === '9:16');
+  ok('length fitted to veo', await desktop.evaluate(() => filmothy.gen.duration) === 4, await price());
   await shot(desktop, '2-panel');
   const priceWithSound = await price();
   await desktop.click('.gen-sound');
@@ -47,9 +47,9 @@ async function checkForm(desktop, start, end) {
   await shot(desktop, '3-menu');
   await chooseModel('runway');
   const fitted = await desktop.evaluate(() =>
-    [moodboard.gen.duration, moodboard.gen.resolution, document.querySelector('.gen-sound').disabled].join());
+    [filmothy.gen.duration, filmothy.gen.resolution, document.querySelector('.gen-sound').disabled].join());
   ok('runway fitted', fitted === '4,720p,true', await price());
-  await desktop.evaluate((id) => moodboard.addRefs([moodboard.refFromItem(moodboard.items.get(id))], 'end'), end.id);
+  await desktop.evaluate((id) => filmothy.addRefs([filmothy.refFromItem(filmothy.items.get(id))], 'end'), end.id);
   ok('warns on end frame', /can't end/.test(await warning()));
   await desktop.click('#gen-model');
   await chooseModel('wan');
@@ -90,7 +90,7 @@ async function checkHistory(desktop) {
   await desktop.click('.gd-modal .gd-regen');
   await desktop.waitForTimeout(500);
   const again = await desktop.evaluate(() => {
-    const { mode, model, refs, aspect } = moodboard.gen;
+    const { mode, model, refs, aspect } = filmothy.gen;
     return [mode, model, refs.map((ref) => ref.role).join('+'), aspect].join();
   });
   ok('again keeps choices', again === 'video,alibaba/wan-3.0,start+end,9:16', again);
@@ -104,7 +104,7 @@ async function checkRefusal(desktop) {
   await desktop.click('#add-gen');
   await desktop.click('#gen-mode-image');
   await desktop.waitForTimeout(400);
-  ok('image mode back', await desktop.evaluate(() => moodboard.gen.model === 'google/gemini-3.1-flash-image'
+  ok('image mode back', await desktop.evaluate(() => filmothy.gen.model === 'google/gemini-3.1-flash-image'
     && document.querySelector('#gen-opts').hidden && !!document.querySelector('.gen-row #gen-aspects')));
   await shot(desktop, '9-image');
   await desktop.click('#gen-close');
@@ -122,7 +122,7 @@ async function checkAddingFiles(desktop) {
 }
 
 async function showPanelOnPhone(phone) {
-  await phone.evaluate(() => moodboard.setLocked(false));
+  await phone.evaluate(() => filmothy.setLocked(false));
   await phone.click('#add-gen');
   await phone.click('#gen-mode-video');
   await phone.waitForSelector('#gen-opts select');

@@ -1,8 +1,8 @@
 //! Whether exports and the preview's stream show what the timeline says, frame for frame, and how fast they're made:
 //! `cargo test --release --test timeline -- --nocapture`. Speed is only held to its targets in a release build.
 
-use moodboard::board::{Board, Place, timeline::{Op, Timeline}};
-use moodboard::media::{ffmpeg::Ffmpeg, render::{self, Drawing, LiveRequest, Pace, Plan, Progress, Quality, Sources}};
+use filmothy::board::{Board, Place, timeline::{Op, Timeline}};
+use filmothy::media::{ffmpeg::Ffmpeg, render::{self, Drawing, LiveRequest, Pace, Plan, Progress, Quality, Sources}};
 use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}, time::Instant};
 
@@ -133,7 +133,7 @@ impl Report {
 #[test]
 fn renders() {
     let Ok(ff) = Ffmpeg::find() else { panic!("no ffmpeg: build with it (see build.rs)") };
-    let dir = Dir(std::env::temp_dir().join(format!("moodboard-eval-{}", std::process::id())));
+    let dir = Dir(std::env::temp_dir().join(format!("filmothy-eval-{}", std::process::id())));
     let (src, board, scratch) = (dir.0.join("src"), dir.0.join("board"), dir.0.join("scratch"));
     for d in [&src, &board, &scratch] {
         fs::create_dir_all(d).unwrap();

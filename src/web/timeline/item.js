@@ -131,7 +131,7 @@ export function install() {
   });
 }
 
-// For the browser tests and the console, as moodboard.timeline(id).
+// For the browser tests and the console, as filmothy.timeline(id).
 export function timelineHandle(id) {
   const ctl = ctlOf(id);
   if (!ctl) return null;

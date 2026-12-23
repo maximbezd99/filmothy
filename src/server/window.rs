@@ -30,7 +30,7 @@ const LINKS_TO_BROWSER: &str = r#"(() => {
 pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
-        .with_title("Moodboard")
+        .with_title("Filmothy")
         .with_title_hidden(true)
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(480.0, 360.0))
@@ -78,8 +78,8 @@ fn open_in_browser(url: &str) {
 
 /// Without an Edit menu, copy, paste and undo don't work in a web view.
 fn menu() -> Menu {
-    let about = AboutMetadata { name: Some("Moodboard".into()), version: Some(env!("CARGO_PKG_VERSION").into()), ..Default::default() };
-    let app = Submenu::with_items("Moodboard", true, &[
+    let about = AboutMetadata { name: Some("Filmothy".into()), version: Some(env!("CARGO_PKG_VERSION").into()), ..Default::default() };
+    let app = Submenu::with_items("Filmothy", true, &[
         &Item::about(None, Some(about)),
         &Item::separator(),
         &Item::services(None),

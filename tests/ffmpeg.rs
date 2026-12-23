@@ -1,4 +1,4 @@
-use moodboard::media::ffmpeg::{Ffmpeg, Running, read_most};
+use filmothy::media::ffmpeg::{Ffmpeg, Running, read_most};
 use std::{process::Command, sync::mpsc, time::Duration};
 
 fn ffmpeg(args: &[&str]) -> Command {

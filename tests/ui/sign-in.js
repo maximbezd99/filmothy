@@ -2,7 +2,7 @@
 const fs = require('fs'), path = require('path');
 const { BASE, api, errors, chromium, ok, openBoard, request, run, shot } = require('./browser');
 
-const KEY_FILE = path.join(process.env.CONFIG, 'moodboard/openrouter.key');
+const KEY_FILE = path.join(process.env.CONFIG, 'filmothy/openrouter.key');
 const OVER_THE_NETWORK = '127.0.0.2';   // not 'localhost', but somewhere WebGPU is allowed
 
 run(async () => {
@@ -26,12 +26,12 @@ run(async () => {
 
   let page = await open('127.0.0.1');
   await page.route('**/api/settings', (route) => route.fulfill({ status: 500, json: { error: 'no answer' } }));
-  await page.evaluate(() => moodboard.connectModal());
+  await page.evaluate(() => filmothy.connectModal());
   await page.waitForFunction(() => /Can’t check: no answer/.test(document.querySelector('.key-status').textContent));
   ok('when the key can’t be checked, it says so', true);
   await page.unroute('**/api/settings');
   await page.keyboard.press('Escape');
-  await page.evaluate(() => moodboard.connectModal());
+  await page.evaluate(() => filmothy.connectModal());
   await page.waitForTimeout(400);
   await shot(page, '50-connect');
   const buttons = await page.$$eval('.connect-row .btn', (found) => found.map((button) => button.textContent));
@@ -55,7 +55,7 @@ run(async () => {
   ok('no tokens in settings', !/at\d|rt\d|signed/.test(JSON.stringify(await api('GET', '/api/settings'))));
 
   page = await open(OVER_THE_NETWORK);
-  await page.evaluate(() => moodboard.signInModal());
+  await page.evaluate(() => filmothy.signInModal());
   signIn = await openSignIn(page);
   const code = await signIn.textContent('#c');
   await signIn.close();
@@ -65,7 +65,7 @@ run(async () => {
   ok('wrong code explained', true, await page.textContent('.sign-error'));
   await page.fill('.modal .field', code);
   await page.click(signInButton);
-  await page.waitForFunction(() => moodboard.$('#modal-root').hidden);
+  await page.waitForFunction(() => filmothy.$('#modal-root').hidden);
   ok('OpenRouter by code', true);
 
   const kling = await Promise.all([

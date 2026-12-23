@@ -105,13 +105,13 @@ run(async () => {
 
   await focus(p, tl.id);
   const H = timeline(p, tl.id);
-  await p.evaluate((id) => { window.__v = moodboard.timeline(id).video; }, tl.id);
+  await p.evaluate((id) => { window.__v = filmothy.timeline(id).video; }, tl.id);
   await p.evaluate(watching, ['seen', null]);
   await p.click(H.sel + '.tl-play');
   await H.until((s, t) => s.t > t, { arg: MUTE, timeout: 30000 });
   let asked = 0;
   p.on('request', (r) => { if (/\/live\?.*part=audio/.test(r.url())) asked++; });
-  const mutedAt = await p.evaluate((id) => moodboard.timeline(id).video.currentTime, tl.id);
+  const mutedAt = await p.evaluate((id) => filmothy.timeline(id).video.currentTime, tl.id);
   await p.click(`${H.sel}.tl-head[data-track="${hummed.id}"] .tl-muted`);
   await H.until((s, t) => s.t > t, { arg: JUMP[0], timeout: 30000 });
   const remade = asked;   // the jump may ask again too

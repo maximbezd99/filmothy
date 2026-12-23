@@ -1,22 +1,22 @@
 // Runs the board in folders of its own: never the real boards, settings or key.
 const { spawn, spawnSync } = require('child_process'), fs = require('fs'), path = require('path');
 const ROOT = path.resolve(__dirname, '../..');
-// `cargo test` sets MOODBOARD_BIN to the one it has built.
-const BIN = process.env.MOODBOARD_BIN || path.join(ROOT, 'target/debug/moodboard' + (process.platform === 'win32' ? '.exe' : ''));
+// `cargo test` sets FILMOTHY_BIN to the one it has built.
+const BIN = process.env.FILMOTHY_BIN || path.join(ROOT, 'target/debug/filmothy' + (process.platform === 'win32' ? '.exe' : ''));
 
 exports.BIN = BIN;
 exports.build = () => {
-  if (process.env.MOODBOARD_BIN) return BIN;
+  if (process.env.FILMOTHY_BIN) return BIN;
   const r = spawnSync('cargo', ['build', '--quiet'], { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'] });
   if (r.status !== 0) throw Error('the board doesn’t build');
   return BIN;
 };
 
 exports.envFor = ({ config, openrouter, key, pollMs = 700 }) => {
-  const env = { ...process.env, XDG_CONFIG_HOME: config, OPENROUTER_BASE_URL: openrouter, OPENROUTER_API_KEY: key || '', MOODBOARD_POLL_MS: String(pollMs) };
+  const env = { ...process.env, XDG_CONFIG_HOME: config, OPENROUTER_BASE_URL: openrouter, OPENROUTER_API_KEY: key || '', FILMOTHY_POLL_MS: String(pollMs) };
   // Only Linux uses XDG_CONFIG_HOME.
   if (process.platform !== 'linux') Object.assign(env, { HOME: config, USERPROFILE: config, APPDATA: config, LOCALAPPDATA: config });
-  delete env.MOODBOARD_LIBRARY;
+  delete env.FILMOTHY_LIBRARY;
   return env;
 };
 

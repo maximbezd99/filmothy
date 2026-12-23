@@ -2,7 +2,7 @@ const { test } = require('node:test'), fs = require('fs'), path = require('path'
 const t = setup({ name: 'b', key: '' });
 const start = (origin) => t.post('/api/connect/openrouter/start', { origin });
 const visit = async (url) => (await fetch(url)).text();
-const key = () => { try { return fs.readFileSync(path.join(t.config, 'moodboard', 'openrouter.key'), 'utf8').trim(); } catch { return null; } };
+const key = () => { try { return fs.readFileSync(path.join(t.config, 'filmothy', 'openrouter.key'), 'utf8').trim(); } catch { return null; } };
 const connected = async () => (await t.get('/api/settings')).openrouter.connected;
 const codeFor = async (s) => /<b id=c>(.*?)</.exec(await visit(s.url))[1];
 

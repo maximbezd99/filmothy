@@ -1,7 +1,7 @@
 //! Everyday timeline edits over MCP, each done right and in few calls, and wrong ones refused helpfully:
 //! `cargo test --test agent_timeline -- --nocapture` prints each next to its target.
 
-use moodboard::media::ffmpeg::Ffmpeg;
+use filmothy::media::ffmpeg::Ffmpeg;
 use serde_json::{Value, json};
 use std::{fs, io::{BufRead, BufReader, Read}, path::{Path, PathBuf}, process::{Child, Command}, time::Duration};
 
@@ -21,14 +21,14 @@ impl Drop for App {
 }
 
 fn start(dir: &Path) -> App {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_moodboard"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_filmothy"))
         .args(["--no-open", "--port", "0", "--library", dir.join("library").to_str().unwrap()])
         .env("XDG_CONFIG_HOME", dir.join("config")).env("OPENROUTER_API_KEY", "").env("OPENROUTER_BASE_URL", "http://127.0.0.1:9")
-        .env_remove("MOODBOARD_LIBRARY").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
+        .env_remove("FILMOTHY_LIBRARY").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
         .spawn().unwrap();
     let mut said = BufReader::new(child.stderr.take().unwrap());
     let base = said.by_ref().lines().map_while(Result::ok)
-        .find_map(|l| l.strip_prefix("Moodboard running at ").map(String::from)).expect("the app starts");
+        .find_map(|l| l.strip_prefix("Filmothy running at ").map(String::from)).expect("the app starts");
     std::thread::spawn(move || std::io::copy(&mut said, &mut std::io::sink()));
     App(child, base)
 }
@@ -153,7 +153,7 @@ mod errors;
 #[test]
 fn agent_edits() {
     let Ok(ff) = Ffmpeg::find() else { panic!("no ffmpeg: build with it (see build.rs)") };
-    let dir = Dir(std::env::temp_dir().join(format!("moodboard-agent-eval-{}", std::process::id())));
+    let dir = Dir(std::env::temp_dir().join(format!("filmothy-agent-eval-{}", std::process::id())));
     let media = dir.0.join("media");
     fs::create_dir_all(&media).unwrap();
     make_media(&ff, &media);

@@ -41,7 +41,7 @@ run(async () => {
   await togglesTwice('space after click', pressSpace);
   await togglesTwice('play button', () => page.mouse.click(32, 650));
 
-  const viewNow = () => page.evaluate(() => JSON.stringify(moodboard.view));
+  const viewNow = () => page.evaluate(() => JSON.stringify(filmothy.view));
   const view = await viewNow();
   await page.mouse.move(500, 300);
   await page.mouse.wheel(0, 200);

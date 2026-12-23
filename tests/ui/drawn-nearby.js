@@ -14,16 +14,16 @@ async function addTexts() {
 }
 
 const waitForItem = (page, id, wanted) => page.waitForFunction(([id, wanted]) => {
-  const item = moodboard.items.get(id);
+  const item = filmothy.items.get(id);
   return item && Object.entries(wanted).every(([key, value]) => item[key] === value);
 }, [id, wanted]);
-const itemX = (page, id) => page.evaluate((id) => moodboard.items.get(id).x, id);
-const countDrawn = (page) => page.evaluate(() => moodboard.nodes.size);
+const itemX = (page, id) => page.evaluate((id) => filmothy.items.get(id).x, id);
+const countDrawn = (page) => page.evaluate(() => filmothy.nodes.size);
 
 async function checkWhatIsDrawn(page) {
   const inDocument = await page.evaluate(() => document.querySelectorAll('.item').length);
-  const wrongHeights = await page.evaluate(() => [...moodboard.nodes].filter(([id, node]) => {
-    const box = moodboard.boxes.get(id);
+  const wrongHeights = await page.evaluate(() => [...filmothy.nodes].filter(([id, node]) => {
+    const box = filmothy.boxes.get(id);
     return Math.abs(node.offsetHeight - (box.y1 - box.y0)) > 1.5;
   }).length);
   const atRest = { drawn: await countDrawn(page), inDocument, missing: await countMissing(page), wrongHeights };
@@ -33,10 +33,10 @@ async function checkWhatIsDrawn(page) {
   let missing = 0, most = 0;
   for (let i = 0; i < 40; i++) {
     await page.evaluate((i) => {
-      moodboard.view.y -= 330;
-      moodboard.view.x -= i % 2 ? 300 : -200;
-      if (i % 8 === 7) moodboard.zoomAt(500, 350, [0.25, 1, 0.03, 1][(i >> 3) % 4]);
-      else moodboard.applyView();
+      filmothy.view.y -= 330;
+      filmothy.view.x -= i % 2 ? 300 : -200;
+      if (i % 8 === 7) filmothy.zoomAt(500, 350, [0.25, 1, 0.03, 1][(i >> 3) % 4]);
+      else filmothy.applyView();
       return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }, i);
     missing += await countMissing(page);
@@ -48,7 +48,7 @@ async function checkWhatIsDrawn(page) {
 async function checkChangesFarAway(page, updates, ids) {
   await setView(page, { x: 0, y: -7000, s: 1 });
   await page.waitForTimeout(300);
-  ok('first one not drawn', await page.evaluate((id) => !moodboard.nodes.has(id), ids[0]));
+  ok('first one not drawn', await page.evaluate((id) => !filmothy.nodes.has(id), ids[0]));
 
   updates.length = 0;
   await api('PATCH', '/api/items/' + ids[0], { text: 'changed far away' });
@@ -58,7 +58,7 @@ async function checkChangesFarAway(page, updates, ids) {
   ok('only the change is sent', update.items.length === 1 && update.removed.length === 0, updates.at(-1).length + ' bytes');
   updates.length = 0;
   await api('DELETE', '/api/items/' + ids[5]);
-  await page.waitForFunction((id) => !moodboard.items.has(id), ids[5]);
+  await page.waitForFunction((id) => !filmothy.items.has(id), ids[5]);
   for (let i = 0; i < 40 && !updates.length; i++) await page.waitForTimeout(50);
   ok('removal too', JSON.parse(updates.at(-1)).removed.join() === ids[5]);
   const near = await api('POST', '/api/texts', { text: 'new here', x: 100, y: 7100, w: 320 });
@@ -96,21 +96,21 @@ async function checkSelection(page, near, last) {
   ok('drag', draggedTo === 260, draggedTo);
   await setView(page, START);
   await page.waitForTimeout(250);
-  ok('selected stays drawn', await page.evaluate((id) => moodboard.nodes.has(id) && moodboard.selectedId === id, near));
+  ok('selected stays drawn', await page.evaluate((id) => filmothy.nodes.has(id) && filmothy.selectedId === id, near));
   await page.click('.undo-btn >> nth=0');
   await waitForItem(page, near, { x: 160 });
   ok('undo out of view', true);
 
-  await page.evaluate((id) => moodboard.focusItem(id), last);
+  await page.evaluate((id) => filmothy.focusItem(id), last);
   await page.waitForTimeout(600);
   ok('go to a far item', await page.evaluate((id) => {
-    const box = moodboard.nodes.get(id).getBoundingClientRect();
-    return box.x > 0 && box.right < 1000 && box.y > 0 && box.bottom < 700 && moodboard.selectedId === id;
+    const box = filmothy.nodes.get(id).getBoundingClientRect();
+    return box.x > 0 && box.right < 1000 && box.y > 0 && box.bottom < 700 && filmothy.selectedId === id;
   }, last));
-  await page.evaluate(() => moodboard.fit());
+  await page.evaluate(() => filmothy.fit());
   await page.waitForTimeout(700);
-  ok('fit', await page.evaluate(() => moodboard.view.s <= 0.26));
-  await page.evaluate(() => moodboard.select(null));
+  ok('fit', await page.evaluate(() => filmothy.view.s <= 0.26));
+  await page.evaluate(() => filmothy.select(null));
   await setView(page, START);
   await page.waitForTimeout(400);
 }
@@ -140,7 +140,7 @@ async function checkOrderAtEqualHeight(page) {
   await setView(page, { x: -7800, y: 200 });
   await page.waitForTimeout(300);
   ok('order kept', await page.evaluate(([under, over]) => {
-    const { nodes } = moodboard;
+    const { nodes } = filmothy;
     return !!(nodes.get(under).compareDocumentPosition(nodes.get(over)) & Node.DOCUMENT_POSITION_FOLLOWING);
   }, [under.id, over.id]));
 }
@@ -156,7 +156,7 @@ run(async () => {
     if (/api\/board\?since/.test(response.url())) updates.push(await response.text().catch(() => ''));
   });
   await openBoard(page);
-  await page.waitForFunction((count) => moodboard.items.size === count, COUNT + 1);
+  await page.waitForFunction((count) => filmothy.items.size === count, COUNT + 1);
   await setView(page, START);
   await page.waitForTimeout(500);
 

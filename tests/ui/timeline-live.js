@@ -10,7 +10,7 @@ const made = (src, hz) => video(
 );
 
 function listening(id) {
-  const h = moodboard.timeline(id), v = h.video, W = window.W;
+  const h = filmothy.timeline(id), v = h.video, W = window.W;
   W.tones = [];
   const c = Object.assign(document.createElement('canvas'), { width: 32, height: 18 }), cx = c.getContext('2d', { willReadFrequently: true });
   // Reading pixels back waits for the GPU, emulated and slow here: W.light leaves it out.
@@ -74,7 +74,7 @@ run(async () => {
   const toggle = async (which) => {
     await p.evaluate((id) => document.addEventListener('click', () => {
       window.W.clicked = performance.now();
-      window.W.clickedT = moodboard.timeline(id).video.currentTime;
+      window.W.clickedT = filmothy.timeline(id).video.currentTime;
     }, { capture: true, once: true }), tl.id);
     const from = await now(), sent = Date.now();
     await p.click(`${T}.tl-head[data-track="${top.id}"] .tl-${which}`);

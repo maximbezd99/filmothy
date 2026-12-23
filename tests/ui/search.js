@@ -30,9 +30,9 @@ run(async () => {
 
   const page = await newPage({ viewport: { width: 1300, height: 800 } }, 6000);
   await openBoard(page);
-  await page.waitForFunction(() => moodboard.items.size === 2);
+  await page.waitForFunction(() => filmothy.items.size === 2);
   const isReadyToType = () => page.evaluate(() => {
-    const { box, input } = moodboard.search;
+    const { box, input } = filmothy.search;
     return !box.hidden && document.activeElement === input;
   });
 
@@ -48,53 +48,53 @@ run(async () => {
     rows.filter((row) => /^Text/.test(row)).length === 2 && rows.some((row) => /^Text · (Default, Clips|Clips, Default)/.test(row)), rows);
   await shot(page, '1-results');
   await api('PATCH', '/api/items/' + fox.id, { x: 20 });
-  await page.waitForFunction((id) => moodboard.all.get(id).x === 20, fox.id);
+  await page.waitForFunction((id) => filmothy.all.get(id).x === 20, fox.id);
   const still = [await isReadyToType(), await page.inputValue('#search-input'), (await page.evaluate(listRows)).length];
   ok('a change from elsewhere leaves it open, as it was', still.join() === ['true', 'fox in the snow', rows.length].join(), still);
 
   const foxAt = await page.evaluate(() =>
-    moodboard.search.results.findIndex((hit) => moodboard.all.get(hit.id)?.text?.includes('fox')));
+    filmothy.search.results.findIndex((hit) => filmothy.all.get(hit.id)?.text?.includes('fox')));
   for (let i = 0; i < foxAt; i++) await page.keyboard.press('ArrowDown');
-  const picked = await page.evaluate(() => [moodboard.search.at, +document.querySelector('.search-row.picked')?.dataset.at]);
+  const picked = await page.evaluate(() => [filmothy.search.at, +document.querySelector('.search-row.picked')?.dataset.at]);
   ok('arrow keys pick', picked[0] === foxAt && picked[1] === foxAt, [picked, foxAt]);
   await page.keyboard.press('Enter');
   await page.waitForTimeout(500);
-  const pageShown = () => page.evaluate(() => moodboard.pageName(moodboard.currentPage));
-  const shown = [await pageShown(), await page.evaluate(() => moodboard.items.get(moodboard.selectedId)?.text)];
+  const pageShown = () => page.evaluate(() => filmothy.pageName(filmothy.currentPage));
+  const shown = [await pageShown(), await page.evaluate(() => filmothy.items.get(filmothy.selectedId)?.text)];
   ok('Enter: the one on this page, no page change', shown[0] === 'Default' && /fox/.test(shown[1]), shown);
 
   const [videoAt, hit] = await page.evaluate((id) => {
-    const at = moodboard.search.results.findIndex((hit) => hit.id === id);
-    return [at, moodboard.search.results[at]];
+    const at = filmothy.search.results.findIndex((hit) => hit.id === id);
+    return [at, filmothy.search.results[at]];
   }, video.id);
   await page.click(`.search-row[data-at="${videoAt}"]`);
-  await page.waitForFunction((id) => moodboard.selectedId === id, video.id);
+  await page.waitForFunction((id) => filmothy.selectedId === id, video.id);
   await page.waitForFunction((moment) => {
-    const player = moodboard.nodes.get(moodboard.selectedId)?.querySelector('video');
+    const player = filmothy.nodes.get(filmothy.selectedId)?.querySelector('video');
     return player && Math.abs(player.currentTime - moment) < 0.05;
   }, hit.at);
   ok('a video: its page, then the moment', await pageShown() === 'Clips', hit);
   await page.waitForTimeout(400);   // (the view moves there for a moment)
   const edges = await page.evaluate((id) => ({
-    right: moodboard.nodes.get(id).getBoundingClientRect().right, panel: moodboard.search.box.getBoundingClientRect().left,
+    right: filmothy.nodes.get(id).getBoundingClientRect().right, panel: filmothy.search.box.getBoundingClientRect().left,
   }), video.id);
   ok('shown beside the panel, not under it', edges.right <= edges.panel + 1, edges);
   await shot(page, '2-video');
 
   await page.focus('#search-input');
   await page.keyboard.press('Escape');
-  ok('Esc in the field closes it', await page.evaluate(() => moodboard.search.box.hidden));
+  ok('Esc in the field closes it', await page.evaluate(() => filmothy.search.box.hidden));
   await page.keyboard.press('Control+f');
   ok('Ctrl+F opens this search, not the browser’s', await isReadyToType());
   await page.keyboard.press('Escape');
 
   await api('POST', '/api/texts', { text: 'SLOW: an owl at night', x: 0, y: 600 });
-  await page.waitForFunction(() => moodboard.$('#search-btn').classList.contains('indexing'), null, { timeout: 4000 });
-  const buttonTitle = () => page.evaluate(() => moodboard.$('#search-btn').title);
+  await page.waitForFunction(() => filmothy.$('#search-btn').classList.contains('indexing'), null, { timeout: 4000 });
+  const buttonTitle = () => page.evaluate(() => filmothy.$('#search-btn').title);
   const title = await buttonTitle();
   ok('a ring while it gets ready', /Getting the board ready to search: 0 of 1/.test(title), title);
   await page.screenshot({ path: process.env.OUT + '/3-ring.png', clip: { x: 1100, y: 0, width: 200, height: 80 } });
-  await page.waitForFunction(() => !moodboard.$('#search-btn').classList.contains('indexing'), null, { timeout: 8000 });
+  await page.waitForFunction(() => !filmothy.$('#search-btn').classList.contains('indexing'), null, { timeout: 8000 });
   ok('gone when it’s done', await buttonTitle() === 'Search (⌘F)');
   ok('no errors', !errors.length, errors);
 });

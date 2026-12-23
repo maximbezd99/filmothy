@@ -32,7 +32,7 @@ const installed = () => !!findChrome();
 
 // With ELEMENTS=1, all items near the screen have an element, not only the ones in use:
 // most tests look at items through their elements.
-const giveAllElements = () => document.addEventListener('DOMContentLoaded', () => { moodboard.testing.allElements = true; });
+const giveAllElements = () => document.addEventListener('DOMContentLoaded', () => { filmothy.testing.allElements = true; });
 
 // Taking a picture sometimes hangs with this kind of WebGPU, though the page goes on. They're for people to look at: go on without.
 function withPatientScreenshots(page) {
@@ -70,7 +70,7 @@ async function newPage(options, timeout = 8000) {
 
 async function openBoard(page, url = BASE) {
   await page.goto(url);
-  await page.evaluate(() => moodboard.scriptsReady);
+  await page.evaluate(() => filmothy.scriptsReady);
 }
 
 const shot = (page, name) => page.screenshot({ path: path.join(process.env.OUT, name + '.png') });
@@ -78,11 +78,11 @@ const shot = (page, name) => page.screenshot({ path: path.join(process.env.OUT, 
 const itemSelector = (id) => `.item[data-id="${id}"]`;
 
 // `view`: any of { x, y, s }.
-const setView = (page, view) => page.evaluate((v) => { Object.assign(moodboard.view, v); moodboard.applyView(); }, view);
+const setView = (page, view) => page.evaluate((v) => { Object.assign(filmothy.view, v); filmothy.applyView(); }, view);
 
 // How many items in view neither the graphics card nor an element shows.
 const countMissing = (page) => page.evaluate(() => {
-  const { view, vpRect, items, nodes, boxes, scene, inside } = moodboard;
+  const { view, vpRect, items, nodes, boxes, scene, inside } = filmothy;
   const screen = {
     x0: -view.x / view.s, y0: -view.y / view.s,
     x1: (vpRect.width - view.x) / view.s, y1: (vpRect.height - view.y) / view.s,
@@ -93,8 +93,8 @@ const countMissing = (page) => page.evaluate(() => {
 
 // Waits till the view is at rest and the graphics card has all its pictures.
 const waitTillStill = (page) => page.waitForFunction(() => {
-  const { making, todo } = moodboard.scene.stats();
-  return !making && !todo && !moodboard.moving;
+  const { making, todo } = filmothy.scene.stats();
+  return !making && !todo && !filmothy.moving;
 }, null, { timeout: 45000 });
 
 async function centerOf(page, selector) {

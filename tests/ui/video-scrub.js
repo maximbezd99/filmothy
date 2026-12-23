@@ -46,7 +46,7 @@ run(async () => {
   ok('scrub before ever playing', s.paused && Math.abs(s.t / 3 - 0.75) < 0.05, s);
   await shot(p, '91-scrub');
   await p.mouse.up();
-  ok('item not moved, not selected', await p.evaluate((i) => !document.querySelector('.item.selected') && moodboard.items.get(i.id).x === i.x, v));
+  ok('item not moved, not selected', await p.evaluate((i) => !document.querySelector('.item.selected') && filmothy.items.get(i.id).x === i.x, v));
 
   await away();
   s = await st();
@@ -85,11 +85,11 @@ run(async () => {
   for (const z of [0.3, 2]) {
     await p.evaluate(({ z, s }) => {
       const r = document.querySelector(s + '.vid').getBoundingClientRect();
-      moodboard.zoomAt(r.x + r.width / 2, r.y + r.height / 2, z);
+      filmothy.zoomAt(r.x + r.width / 2, r.y + r.height / 2, z);
     }, { z, s: V });
     await p.waitForTimeout(700);
     at = await bar();
-    const b = await (await p.$(V + '.vid-bar')).boundingBox(), scale = await p.evaluate(() => moodboard.view.s);
+    const b = await (await p.$(V + '.vid-bar')).boundingBox(), scale = await p.evaluate(() => filmothy.view.s);
     ok('zoom ' + z, Math.abs(b.width - 400 * z) < 2 && b.height > 9 && scale === z && b.height < 40, [scale, b.width, b.height]);
     await shot(p, `93-zoom${z}`);
   }

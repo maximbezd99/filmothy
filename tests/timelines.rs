@@ -4,9 +4,9 @@ mod common;
 
 mod props {
     use crate::common::tempdir;
-    use moodboard::board::timeline::{Edited, Op, Timeline, TrackKind, changes, read_ops};
-    use moodboard::board::{Board, Kind, Place};
-    use moodboard::error::Result;
+    use filmothy::board::timeline::{Edited, Op, Timeline, TrackKind, changes, read_ops};
+    use filmothy::board::{Board, Kind, Place};
+    use filmothy::error::Result;
     use proptest::{collection::vec, option::of, prelude::*};
     use serde_json::{Value, json};
     use std::collections::HashSet;

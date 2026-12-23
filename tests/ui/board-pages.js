@@ -10,7 +10,7 @@ const WINDOWS = [
 // What's wrong with where the add bar is, and lock, undo and redo (under it, where they aren't in the zoom bar).
 function misplacedBars() {
   const boxOf = (selector) => {
-    const box = moodboard.$(selector)?.getBoundingClientRect();
+    const box = filmothy.$(selector)?.getBoundingClientRect();
     return box?.width ? box : null;
   };
   const wrong = [];
@@ -23,7 +23,7 @@ function misplacedBars() {
       if (other !== bar && boxOf(other) && overlaps(boxOf(other))) wrong.push(`${bar} over ${other}`);
     }
   }
-  if (!['#lock-btn', '.undo-btn'].every((selector) => moodboard.$(selector)?.getBoundingClientRect().width > 0)) {
+  if (!['#lock-btn', '.undo-btn'].every((selector) => filmothy.$(selector)?.getBoundingClientRect().width > 0)) {
     wrong.push('lock or undo not shown');
   }
   return wrong.join(', ');
@@ -31,20 +31,20 @@ function misplacedBars() {
 
 const board = () => api('GET', '/api/board');
 const countFiles = () => fs.readdirSync(process.env.LIBRARY + '/six/images').length;
-const goTo = (page, id) => page.evaluate((id) => moodboard.showPage(id), id);
-const deleteItem = (page, id) => page.evaluate((id) => moodboard.deleteItem(id), id);
-const waitForCount = (page, count) => page.waitForFunction((n) => moodboard.items.size === n, count);
+const goTo = (page, id) => page.evaluate((id) => filmothy.showPage(id), id);
+const deleteItem = (page, id) => page.evaluate((id) => filmothy.deleteItem(id), id);
+const waitForCount = (page, count) => page.waitForFunction((n) => filmothy.items.size === n, count);
 const undo = (page) => page.click('.undo-btn >> nth=0'), redo = (page) => page.click('.undo-btn >> nth=1');
 
 async function moveMenuText(page, id) {
   await page.evaluate((id) => {
-    moodboard.closePopover();
-    moodboard.select(id);
+    filmothy.closePopover();
+    filmothy.select(id);
     document.querySelector(`.item[data-id="${id}"] .pg-move-btn`).click();
   }, id);
   await page.waitForSelector('.pg-menu');
   const text = await page.textContent('.pg-menu');
-  await page.evaluate(() => moodboard.closePopover());
+  await page.evaluate(() => filmothy.closePopover());
   return text;
 }
 
@@ -105,27 +105,27 @@ async function checkSharedEdits(page, picture, pictureRef) {
   ok('MCP: says where else', changed.also_on?.[0]?.page === 'Default' && changed.also_on[0].id === picture.id, changed);
   await page.waitForSelector(itemSelector(picture.id) + '.lb-disabled');
   ok('change from the other page is seen live', await page.evaluate((id) => {
-    const item = moodboard.items.get(id);
+    const item = filmothy.items.get(id);
     return item.caption === 'shared cap' && item.x !== 700 && item.tags.length === 1;
   }, picture.id));
-  await page.evaluate((id) => moodboard.changeItem(id, 'Enable', { priority: 'default' }), picture.id);
+  await page.evaluate((id) => filmothy.changeItem(id, 'Enable', { priority: 'default' }), picture.id);
   await page.waitForTimeout(300);
   ok('and back', ((await api('GET', '/api/items/' + pictureRef.id)).priority || 'default') === 'default');
 }
 
 async function checkPickers(page, pictureRef) {
-  await page.evaluate(() => moodboard.openGen({ mode: 'image' }));
-  await page.waitForFunction(() => moodboard.modelInfo(moodboard.gen.model));
+  await page.evaluate(() => filmothy.openGen({ mode: 'image' }));
+  await page.waitForFunction(() => filmothy.modelInfo(filmothy.gen.model));
   await page.click('#gen-prompt');
   await page.keyboard.type('@');
   await page.waitForSelector('.at-cell');
   ok('@ lists it once', (await page.$$('.at-cell')).length === 1);
   await page.click('.at-cell');
-  await page.evaluate((item) => moodboard.addRefs([moodboard.refFromItem(item)]), pictureRef);
-  ok('attached once', await page.evaluate(() => moodboard.gen.refs.length === 1));
+  await page.evaluate((item) => filmothy.addRefs([filmothy.refFromItem(item)]), pictureRef);
+  ok('attached once', await page.evaluate(() => filmothy.gen.refs.length === 1));
   await page.evaluate(() => {
-    moodboard.gen.refs = [];
-    moodboard.$('#gen-prompt').value = '';
+    filmothy.gen.refs = [];
+    filmothy.$('#gen-prompt').value = '';
   });
   await page.click('#gen-close');
 }
@@ -134,7 +134,7 @@ async function checkShowingTheOriginal(page, moods, film, picture, pictureRef) {
   await goTo(page, moods.id);
   await page.waitForSelector(itemSelector(pictureRef.id));
   const showOriginal = itemSelector(pictureRef.id) + ' .pg-move-btn';
-  await page.evaluate((id) => moodboard.select(id), pictureRef.id);
+  await page.evaluate((id) => filmothy.select(id), pictureRef.id);
   ok('reference: show original', /^Show original \(on “Default”\)/.test(await page.getAttribute(showOriginal, 'title')));
   await page.hover(showOriginal);
   await page.waitForTimeout(400);
@@ -145,8 +145,8 @@ async function checkShowingTheOriginal(page, moods, film, picture, pictureRef) {
   ok('original moved: the reference follows, live',
     await page.$eval(itemSelector(pictureRef.id) + ' img', (img) => img.naturalWidth > 0));
   await page.click(showOriginal);
-  await page.waitForFunction((id) => moodboard.selectedId === id, picture.id);
-  ok('goes to it on its new page', await page.evaluate((id) => moodboard.currentPage === id, film.id));
+  await page.waitForFunction((id) => filmothy.selectedId === id, picture.id);
+  ok('goes to it on its new page', await page.evaluate((id) => filmothy.currentPage === id, film.id));
   ok('MCP: original', (await mcp('get_item', { id: pictureRef.id })).original?.page === 'Film');
   ok('MCP: a reference is not moved', /can't be moved/.test((await mcp('update_item', { id: pictureRef.id, page: 'Default' })).error));
 }
@@ -157,7 +157,7 @@ async function checkRemovingHere(page, moods, picture, pictureRef) {
   await page.waitForSelector(itemSelector(pictureRef.id));
   await page.waitForTimeout(300);
   await deleteItem(page, pictureRef.id);
-  await page.waitForFunction(() => /Still on “Default”/.test(moodboard.$('#toast').textContent));
+  await page.waitForFunction(() => /Still on “Default”/.test(filmothy.$('#toast').textContent));
   ok('removed here only', countFiles() === 1 && (await board()).items.length === 2);
   await undo(page);
   await page.waitForSelector(itemSelector(pictureRef.id));
@@ -169,11 +169,11 @@ async function checkRemovingHere(page, moods, picture, pictureRef) {
 
 async function checkMenuAfterZooming(page) {
   const [stays, goes] = await page.evaluate(async () => {
-    const wait = (ms) => new Promise((done) => setTimeout(done, ms)), { view } = moodboard;
-    const zoomBy = (k) => moodboard.zoomAt(300, 300, view.s * k);
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms)), { view } = filmothy;
+    const zoomBy = (k) => filmothy.zoomAt(300, 300, view.s * k);
     zoomBy(.8);
     await wait(50);
-    moodboard.$('.page-btn').click();
+    filmothy.$('.page-btn').click();
     await wait(400);
     const open = !!document.querySelector('.pg-menu');
     zoomBy(1.25);
@@ -188,17 +188,17 @@ async function checkNamingAPage(page, picture) {
   await page.click('.pg-add');
   await page.keyboard.type('Half');
   await api('PATCH', '/api/items/' + picture.id, { caption: 'changed meanwhile' });
-  await page.waitForFunction((id) => moodboard.all.get(id).caption === 'changed meanwhile', picture.id);
+  await page.waitForFunction((id) => filmothy.all.get(id).caption === 'changed meanwhile', picture.id);
   await page.waitForTimeout(200);
   const typed = await page.$eval('.pg-input', (input) => input.value), before = (await board()).pages.length;
   await page.keyboard.type(' done');
   await page.keyboard.press('Enter');
-  await page.waitForFunction((count) => moodboard.board.pages.length === count, before + 1);
+  await page.waitForFunction((count) => filmothy.board.pages.length === count, before + 1);
   const { pages } = await board();
   ok('a change from elsewhere while a page is named: typing goes on, no page half named',
     typed === 'Half' && before === 3 && pages.at(-1).name === 'Half done', [typed, before, pages.map((p) => p.name)]);
   await api('DELETE', '/api/pages/' + pages.at(-1).id);
-  await page.waitForFunction((count) => moodboard.board.pages.length === count, before);
+  await page.waitForFunction((count) => filmothy.board.pages.length === count, before);
 }
 
 async function checkApiAndMcp(picture, video) {

@@ -25,12 +25,12 @@ async function open({ ignore, url = BASE, width = 1300 } = {}) {
 
 async function focus(p, id) {
   await p.waitForSelector(itemSelector(id) + ' .tl-clip');
-  await p.evaluate((id) => moodboard.focusItem(id), id);
+  await p.evaluate((id) => filmothy.focusItem(id), id);
   await p.waitForTimeout(1500);
 }
 
 function timeline(p, id) {
-  const call = (what, ...args) => p.evaluate(([id, what, args]) => moodboard.timeline(id)[what](...args), [id, what, args]);
+  const call = (what, ...args) => p.evaluate(([id, what, args]) => filmothy.timeline(id)[what](...args), [id, what, args]);
   return {
     sel: itemSelector(id) + ' ',
     status: () => call('status'),
@@ -39,7 +39,7 @@ function timeline(p, id) {
     forgetFrames: () => call('forgetFrames'),
     // `test` runs in the page, so it sees nothing but its arguments.
     until: (test, { arg, timeout = 30000, polling = 100 } = {}) => p.waitForFunction(([id, test, arg]) => {
-      const h = moodboard.timeline(id);
+      const h = filmothy.timeline(id);
       return h && (0, eval)(test)(h.status(), arg);
     }, [id, String(test), arg], { timeout, polling }),
   };
@@ -47,7 +47,7 @@ function timeline(p, id) {
 
 // Runs in the page and records into window.W. W.look adds to each frame unless W.light; W.off pauses it.
 function watchFrames(id) {
-  const h = moodboard.timeline(id), v = h.video, W = window.W = { frames: [], waits: [], veiled: [], dry: [], pauses: [], plays: [] };
+  const h = filmothy.timeline(id), v = h.video, W = window.W = { frames: [], waits: [], veiled: [], dry: [], pauses: [], plays: [] };
   const frame = (now, md) => {
     v.requestVideoFrameCallback(frame);
     if (W.off) return;

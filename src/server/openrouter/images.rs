@@ -147,7 +147,7 @@ impl Client {
                 .collect::<Vec<_>>());
         }
         let failed = |e: Error| ImageAnswer { image: Err(e), cost: None, provider: None, openrouter_id: None };
-        let resp = match self.http.post(self.url("/images")).bearer_auth(key).header("X-Title", "Moodboard")
+        let resp = match self.http.post(self.url("/images")).bearer_auth(key).header("X-Title", "Filmothy")
             .timeout(GENERATE_TIMEOUT).json(&req).send().await
         {
             Ok(r) => r,

@@ -125,7 +125,7 @@ fn uses(s: &Source) -> BTreeSet<String> {
     // main.rs uses the library by its name.
     if s.module == "main" {
         for (m, _) in LAYERS {
-            if t.contains(&format!("moodboard::{m}")) {
+            if t.contains(&format!("filmothy::{m}")) {
                 out.insert(m.to_string());
             }
         }

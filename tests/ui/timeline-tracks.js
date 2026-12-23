@@ -69,13 +69,13 @@ run(async () => {
   await p.waitForTimeout(1500);
   ok('three quick trims, three quick undos: as before', same(layout(await get()), before4), [before4[0], layout(await get())[0]]);
 
-  await p.evaluate(() => { Object.assign(moodboard.view, { x: 20, y: 20, s: 0.8 }); moodboard.applyView(); }); await p.waitForTimeout(800);
+  await p.evaluate(() => { Object.assign(filmothy.view, { x: 20, y: 20, s: 0.8 }); filmothy.applyView(); }); await p.waitForTimeout(800);
   const t5 = await get(), c0 = t5.tracks[0].clips;
   const lane = await p.locator(T + '.tl-lane').first().boundingBox();
   const px = await p.evaluate((id) => { const n = document.querySelector(`.item[data-id="${id}"] .tl-scroll`); return n.getBoundingClientRect().left; }, tl.id);
   const k = (await H.view()).onScreen;
   const xAt = (t) => px + t * k;
-  const from = await p.evaluate((id) => { const r = moodboard.nodes.get(id).getBoundingClientRect(); return [r.x + 20, r.y + 20]; }, pic.id);
+  const from = await p.evaluate((id) => { const r = filmothy.nodes.get(id).getBoundingClientRect(); return [r.x + 20, r.y + 20]; }, pic.id);
   const to = [xAt(c0[0].start + c0[0].duration * 0.3), lane.y + lane.height / 2];
   await p.mouse.move(...from); await p.mouse.down();
   for (let i = 1; i <= 15; i++) await p.mouse.move(from[0] + (to[0] - from[0]) * i / 15, from[1] + (to[1] - from[1]) * i / 15);
@@ -132,7 +132,7 @@ run(async () => {
 
   const vc = (await get()).tracks[0].clips.find((c) => c.item === v.id);
   const vbox = await p.locator(`${T}.tl-clip[data-clip="${vc.id}"]`).boundingBox();
-  const shape = await p.evaluate((id) => { const it = moodboard.all.get(id); return it.iw / it.ih; }, v.id);
+  const shape = await p.evaluate((id) => { const it = filmothy.all.get(id); return it.iw / it.ih; }, v.id);
   await p.mouse.click(vbox.x + vbox.width / 2, vbox.y + vbox.height / 2, { button: 'right' }); await p.waitForTimeout(200);
   const fit = await p.$$eval('.tl-menu-item.choice', (ns) => ns.map((n) => [n.querySelector('.tl-menu-label').textContent, n.getAttribute('aria-checked')]));
   await shot(p, 'clip-menu');

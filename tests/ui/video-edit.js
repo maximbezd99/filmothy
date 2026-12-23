@@ -75,7 +75,7 @@ async function picture({ p, T, H, tl, at, rulerY }) {
 }
 
 async function drop({ p, T, at, get }, words) {
-  const from = await p.evaluate((id) => { const r = moodboard.nodes.get(id).getBoundingClientRect(); return [r.x + 15, r.y + 10]; }, words.id);
+  const from = await p.evaluate((id) => { const r = filmothy.nodes.get(id).getBoundingClientRect(); return [r.x + 15, r.y + 10]; }, words.id);
   const lane = await p.locator(T + '.tl-lane').first().boundingBox();
   await p.mouse.move(...from);
   await p.mouse.down();
@@ -85,7 +85,7 @@ async function drop({ p, T, at, get }, words) {
   await wait(SAVED);
   const added = (await get()).clips.find((c) => c.item === words.id);
   ok('dropped onto the track: a clip', added && added.track_name === 'V1' && Math.abs(added.start - 3.2) < 0.15, added);
-  const back = await p.evaluate((id) => { const it = moodboard.all.get(id); return [it.x, it.y]; }, words.id);
+  const back = await p.evaluate((id) => { const it = filmothy.all.get(id); return [it.x, it.y]; }, words.id);
   ok('the text stays where it was', back[0] === words.x && back[1] === words.y, back);
   return added;
 }
@@ -141,7 +141,7 @@ async function plays({ p, T, tl, at, rulerY }) {
   const clock = await p.locator(T + '.tl-clock').textContent();
   ok('it plays', !/^0:00\.00/.test(clock), clock);
   const how = await p.evaluate((id) => {
-    const h = moodboard.timeline(id), s = h.status();
+    const h = filmothy.timeline(id), s = h.status();
     return { stream: !!s.stream, near: Math.abs(h.video.currentTime - s.t) < 0.1, sound: !h.video.muted, shown: s.screen.live };
   }, tl.id);
   ok('it plays the video the server makes as it plays, with its sound; the playhead goes by it',
@@ -151,7 +151,7 @@ async function plays({ p, T, tl, at, rulerY }) {
 
 async function wheel({ p, T }) {
   const look = () => p.evaluate((sel) => {
-    const { x, y, s } = moodboard.view, n = document.querySelector(sel + '.tl-scroll');
+    const { x, y, s } = filmothy.view, n = document.querySelector(sel + '.tl-scroll');
     return { x, y, s, left: n.scrollLeft, right: n.scrollWidth - n.clientWidth - n.scrollLeft };
   }, T);
   // The first track where it's in view: zooming may have scrolled the tracks.
@@ -167,10 +167,10 @@ async function wheel({ p, T }) {
     const still = before.x === after.x && before.y === after.y;
     return { before, after, still, board: [before.x - after.x, before.y - after.y], tracks: after.left - before.left };
   };
-  await p.evaluate(() => moodboard.select(null));
+  await p.evaluate(() => filmothy.select(null));
   const ruler = await p.locator(T + '.tl-ruler').boundingBox();
   await p.mouse.click(ruler.x + 20, ruler.y + 8);
-  ok('a click on the tracks doesn\'t select the timeline', await p.evaluate(() => !moodboard.selectedId));
+  ok('a click on the tracks doesn\'t select the timeline', await p.evaluate(() => !filmothy.selectedId));
 
   await overTracks();
   let r = await turn(0, 120);
@@ -212,7 +212,7 @@ run(async () => {
   ok('tracks drawn', (await p.locator(T + '.tl-head').count()) === 2 && (await p.locator(T + '.tl-clip').count()) === 2);
   await picture(await layout());
 
-  await p.evaluate(() => moodboard.fit());
+  await p.evaluate(() => filmothy.fit());
   await wait(1200);
   const bars = await p.locator(`.item[data-id="${tone.id}"] .aud-wave i`).count();
   ok('a sound shows its shape', bars === 96, bars);

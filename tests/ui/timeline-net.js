@@ -76,7 +76,7 @@ run(async () => {
   await play(L);
   // Waits for the stream to settle: after the slow link above, it may be made smaller first.
   await L.until((s) => s.t > 1 && s.stream?.lanes.video.ahead > 3 && !s.stream.lanes.video.replacing, { timeout: 20000 });
-  const { client } = await p.evaluate((id) => ({ client: moodboard.timeline(id).client }), long.id);
+  const { client } = await p.evaluate((id) => ({ client: filmothy.timeline(id).client }), long.id);
   sent = Date.now();
   from = await now();
   // Asking as the same page makes the server stop the stream it was sending.
@@ -96,7 +96,7 @@ run(async () => {
   ok('cut off part way: it plays on, without a pause', how.waits === 0 && how.gap < 250 && how.went > (to - from) / 1000 - 0.5, how);
 
   // Stops first, as what's buffered may reach the end already.
-  const anew = (t) => p.evaluate(([id, t]) => { const h = moodboard.timeline(id); h.pause(); h.stop(); h.seek(t); h.play(); }, [long.id, t]);
+  const anew = (t) => p.evaluate(([id, t]) => { const h = filmothy.timeline(id); h.pause(); h.stop(); h.seek(t); h.play(); }, [long.id, t]);
   let failing = 3;
   await p.route(/\/live\?.*part=video/, (r) => (failing-- > 0 ? r.abort('connectionreset') : r.continue()));
   sent = Date.now();
@@ -120,7 +120,7 @@ run(async () => {
   Object.assign(way, { down: false, rate: 0 });
   const steady = (s) => s.stream && Object.values(s.stream.lanes).every((l) => !l.fails) && s.stream.lanes.video.ahead > 2;
   const on = await p.waitForFunction(([id, steady]) => {
-    const h = moodboard.timeline(id);
+    const h = filmothy.timeline(id);
     return h.video.readyState >= 3 && (0, eval)(steady)(h.status());
   }, [long.id, String(steady)], { timeout: 20000, polling: 100 }).then(() => true, () => false);
   const recovered = Math.round((await now()) - from);

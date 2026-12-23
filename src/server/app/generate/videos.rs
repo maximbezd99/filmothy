@@ -145,7 +145,7 @@ impl AppState {
     async fn wait_for(&self, g: &Generation, job: &Job) -> (std::result::Result<Vec<u8>, String>, Option<f64>) {
         // An image comes to the one who asked, or not at all.
         if job.polling_url.is_empty() {
-            return (Err("Moodboard was closed while this was being made, so it never arrived".into()), None);
+            return (Err("Filmothy was closed while this was being made, so it never arrived".into()), None);
         }
         let poll = self.settings.video_poll;
         let mut wait = poll;

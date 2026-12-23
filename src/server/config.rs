@@ -70,7 +70,7 @@ pub struct Recent {
 
 impl Config {
     pub fn file() -> Option<PathBuf> {
-        dirs::config_dir().map(|d| d.join("moodboard").join("config.json"))
+        dirs::config_dir().map(|d| d.join("filmothy").join("config.json"))
     }
 
     pub fn load() -> Config {

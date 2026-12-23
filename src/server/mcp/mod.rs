@@ -1,4 +1,4 @@
-//! MCP server: over HTTP at `POST /mcp`, or over stdio with `moodboard mcp`.
+//! MCP server: over HTTP at `POST /mcp`, or over stdio with `filmothy mcp`.
 
 mod args;
 mod calls;
@@ -26,7 +26,7 @@ const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "
 
 fn instructions(port: u16) -> String {
     format!(
-        "Moodboard is a free-form mood board. The user is looking at the open board live in their \
+        "Filmothy is a free-form mood board. The user is looking at the open board live in their \
 browser (http://127.0.0.1:{port}); every change you make appears there within a second.\n\
 Tools act on the board that is currently open (see open_board / create_board).\n\
 Coordinates are canvas pixels at 100% zoom: x grows to the right, y grows downward, and an item's \
@@ -86,7 +86,7 @@ pub async fn handle(s: &Shared, msg: Value) -> Option<Value> {
             json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "moodboard", "title": "Moodboard", "version": env!("CARGO_PKG_VERSION") },
+                "serverInfo": { "name": "filmothy", "title": "Filmothy", "version": env!("CARGO_PKG_VERSION") },
                 "instructions": instructions(s.port),
             })
         }
@@ -165,7 +165,7 @@ pub async fn stdio(target: Target) {
                     Err(e) => {
                         let id = serde_json::from_str::<Value>(&line).ok().and_then(|m| m.get("id").cloned());
                         id.filter(|v| !v.is_null()).map(|id| {
-                            rpc_error(id, -32603, &format!("Moodboard app is not reachable: {e}")).to_string()
+                            rpc_error(id, -32603, &format!("Filmothy app is not reachable: {e}")).to_string()
                         })
                     }
                 }

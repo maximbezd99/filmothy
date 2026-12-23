@@ -23,7 +23,7 @@ const slots = (page) => page.$$eval('.ref-slot', (found) =>
 const warning = (page) => page.textContent('.ref-warn');
 const prompt = (page) => page.$eval('#gen-prompt', (field) => field.value);
 const pickPicture = (page, n) => page.click(`.ref-pick-cell >> nth=${n}`);
-const waitForModel = (page) => page.waitForFunction(() => moodboard.modelInfo(moodboard.gen.model));
+const waitForModel = (page) => page.waitForFunction(() => filmothy.modelInfo(filmothy.gen.model));
 
 async function chooseModel(page, words) {
   await page.click('#gen-model');
@@ -54,7 +54,7 @@ async function checkFrames(page) {
   await page.click('.ref-slot[data-role=start]');
   await pickPicture(page, 1);
   ok('both frames', await roles(page) === 'Start,End');
-  const frames = () => page.evaluate(() => [moodboard.withRole('start')[0].item, moodboard.withRole('end')[0].item]);
+  const frames = () => page.evaluate(() => [filmothy.withRole('start')[0].item, filmothy.withRole('end')[0].item]);
   const before = await frames();
   await page.click('.ref-chip .ref-role');
   await page.waitForTimeout(200);
@@ -112,9 +112,9 @@ async function checkRenumbering(page, hero, second) {
   await page.click('#add-gen');
   await page.fill('#gen-prompt', '');
   await chooseModel(page, 'veo 3.1 fast');
-  await page.evaluate((ids) => moodboard.addRefs(ids.map((id) => moodboard.refFromItem(moodboard.items.get(id)))), [hero.id, second.id]);
+  await page.evaluate((ids) => filmothy.addRefs(ids.map((id) => filmothy.refFromItem(filmothy.items.get(id)))), [hero.id, second.id]);
   await page.fill('#gen-prompt', 'A @Image1 and @Image2 here');
-  ok('Veo: 8 s with references', await page.evaluate(() => moodboard.gen.duration) === 8,
+  ok('Veo: 8 s with references', await page.evaluate(() => filmothy.gen.duration) === 8,
     await page.textContent('#gen-model .chip-price') + ' | ' + await page.getAttribute('#gen-go', 'title'));
   await shot(page, '27-price');
   await page.hover('.ref-chip');
@@ -138,12 +138,12 @@ async function checkImageMode(page) {
     await roles(page) === 'Image 1' && await page.isVisible('.gen-attach') && !(await page.$('.ref-slot')), await roles(page));
   await page.click('#gen-mode-video');
   await page.evaluate(() => {
-    moodboard.gen.refs = [];
-    moodboard.renderGenControls();
+    filmothy.gen.refs = [];
+    filmothy.renderGenControls();
   });
-  const itemCount = await page.evaluate(() => moodboard.items.size);
+  const itemCount = await page.evaluate(() => filmothy.items.size);
   await page.evaluate(pastePicture);
-  await page.waitForFunction((count) => moodboard.items.size === count, itemCount + 1);
+  await page.waitForFunction((count) => filmothy.items.size === count, itemCount + 1);
   ok('pasted image goes to the board, not attached', await roles(page) === '');
   ok('no upload for references', !(await page.$('#gen input[type=file]')));
   const refused = await request('POST', '/api/videos/generate', { prompt: 'x', references: [{ url: 'https://example.com/a.png' }] });
@@ -154,8 +154,8 @@ async function checkImageMode(page) {
 async function checkGeneratingAgain(page, hero) {
   const generateAgain = async () => {
     await page.evaluate(async () => {
-      const { generations } = await moodboard.request('GET', '/api/generations');
-      moodboard.openGen(await moodboard.remake(generations.find((generation) => /rides/.test(generation.prompt))));
+      const { generations } = await filmothy.request('GET', '/api/generations');
+      filmothy.openGen(await filmothy.remake(generations.find((generation) => /rides/.test(generation.prompt))));
     });
     await page.waitForTimeout(300);
   };
@@ -170,12 +170,12 @@ async function checkGeneratingAgain(page, hero) {
 }
 
 async function checkFromToolbar(page, second, third) {
-  await page.evaluate(() => moodboard.openGen({ mode: 'video', refs: [] }));
+  await page.evaluate(() => filmothy.openGen({ mode: 'video', refs: [] }));
   await page.waitForTimeout(200);
   await chooseModel(page, 'wan');
-  await page.evaluate((id) => moodboard.addRefs([moodboard.refFromItem(moodboard.items.get(id))]), second.id);
+  await page.evaluate((id) => filmothy.addRefs([filmothy.refFromItem(filmothy.items.get(id))]), second.id);
   await page.evaluate((id) => {
-    moodboard.select(id);
+    filmothy.select(id);
     document.querySelector(`.item[data-id="${id}"] [title="Use in a video…"]`).click();
   }, third.id);
   ok('frames not offered next to references',
@@ -190,7 +190,7 @@ async function checkReloading(page) {
   let newVersion = 'new';
   await page.evaluate(() => {
     for (const node of document.querySelectorAll('.generating')) {
-      if (!moodboard.isJobNode(node)) moodboard.deleteItem(node.closest('.item').dataset.id);
+      if (!filmothy.isJobNode(node)) filmothy.deleteItem(node.closest('.item').dataset.id);
     }
     window.old = true;
     document.querySelector('#gen-prompt').value = 'half written';
@@ -215,7 +215,7 @@ async function checkReloading(page) {
     await page.evaluate(() => window.old && document.querySelector('#gen-prompt').value === 'half written'));
   const loaded = page.waitForEvent('load');
   await page.evaluate(() => {
-    moodboard.gen.refs = [];
+    filmothy.gen.refs = [];
     document.querySelector('#gen-prompt').value = '';
   });
   await changeBoard(2, 300);
@@ -230,7 +230,7 @@ async function checkReloading(page) {
 async function checkFullscreen(page, clip) {
   const video = itemSelector(clip.id);
   await page.evaluate((id) => {
-    moodboard.setLocked(true);
+    filmothy.setLocked(true);
     for (const node of document.querySelectorAll('.item.video, .generating')) if (node.dataset.id !== id) node.style.display = 'none';
   }, clip.id);
   await page.hover(video + ' .vid');

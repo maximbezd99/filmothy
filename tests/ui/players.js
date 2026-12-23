@@ -23,7 +23,7 @@ run(async () => {
   await openBoard(page);
   await page.waitForTimeout(300);
   await setView(page, { x: 30, y: 30, s: 1 });
-  await page.waitForFunction(() => moodboard.items.size === 12 && [...moodboard.items.values()].every((item) => item.poster),
+  await page.waitForFunction(() => filmothy.items.size === 12 && [...filmothy.items.values()].every((item) => item.poster),
     null, { timeout: 25000 });
   const onlyStills = () => !document.querySelector('#world video')
     && [...document.querySelectorAll('.vid-still')].every((still) => still.naturalWidth > 0);
@@ -36,7 +36,7 @@ run(async () => {
   const stateOf = (i) => page.evaluate(([id, video]) => {
     const player = document.querySelector(video + 'video'), box = document.querySelector(video + '.vid');
     return {
-      has: !!player, paused: player?.paused, time: player?.currentTime, frame: !!box.querySelector('canvas.vid-still'), at: moodboard.videoAt(id),
+      has: !!player, paused: player?.paused, time: player?.currentTime, frame: !!box.querySelector('canvas.vid-still'), at: filmothy.videoAt(id),
       line: parseFloat(document.querySelector(video + '.vid-bar i').style.width || 0), started: box.classList.contains('started'),
     };
   }, [ids[i], videos[i]]);
@@ -98,7 +98,7 @@ run(async () => {
   await page.waitForTimeout(200);
   const dragged = await stateOf(7);
   ok('dragging a line gets a player', dragged.has && Math.abs(dragged.time - 1.5) < 0.3 && await countPlayers() <= 3, dragged);
-  await page.evaluate((id) => moodboard.focusItem(id), ids[11]);
+  await page.evaluate((id) => filmothy.focusItem(id), ids[11]);
   await page.waitForTimeout(500);
   ok('selecting', await countPlayers() <= 3);
   ok('no errors', !errors.length, errors);

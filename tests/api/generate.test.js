@@ -204,7 +204,7 @@ test('the key only goes to OpenRouter', async () => {
 });
 
 test('settings: keys are checked, kept to the user and never shown', async () => {
-  const keyFile = path.join(t.config, 'moodboard', 'openrouter.key'), or = async () => (await t.get('/api/settings')).openrouter;
+  const keyFile = path.join(t.config, 'filmothy', 'openrouter.key'), or = async () => (await t.get('/api/settings')).openrouter;
   assert.deepEqual((({ connected, from_env, hint }) => [connected, from_env, hint])(await or()), [true, true, '…tkey']);
   await t.refused(400, /didn't accept that key/, 'PUT', '/api/settings/openrouter', { key: 'wrong' });
   await t.refused(400, /paste your/, 'PUT', '/api/settings/openrouter', { key: ' ' });
@@ -212,7 +212,7 @@ test('settings: keys are checked, kept to the user and never shown', async () =>
   const s = await t.put('/api/settings/openrouter', { key: ` ${KEY}\n` });
   assert.deepEqual([s.openrouter.from_env, s.openrouter.file_managed, fs.readFileSync(keyFile, 'utf8').trim()], [false, true, KEY]);
   if (process.platform !== 'win32') assert.equal(fs.statSync(keyFile).mode & 0o777, 0o600);
-  assert.ok(!JSON.stringify(s).includes(KEY) && !fs.readFileSync(path.join(t.config, 'moodboard', 'config.json'), 'utf8').includes(KEY));
+  assert.ok(!JSON.stringify(s).includes(KEY) && !fs.readFileSync(path.join(t.config, 'filmothy', 'config.json'), 'utf8').includes(KEY));
   const own = path.join(t.tmp, 'my.key'); fs.writeFileSync(own, '\n' + KEY + '\n');
   assert.equal((await t.put('/api/settings/openrouter', { file: own })).openrouter.file_managed, false);
   assert.ok(!fs.existsSync(keyFile));

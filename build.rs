@@ -94,10 +94,10 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
 }
 
 /// ffmpeg and ffprobe, which the app runs beside it: one pinned release, downloaded once into a cache
-/// every build shares. `MOODBOARD_FFMPEG_DIR=<folder with ffmpeg and ffprobe>` uses those instead.
+/// every build shares. `FILMOTHY_FFMPEG_DIR=<folder with ffmpeg and ffprobe>` uses those instead.
 fn ffmpeg() {
-    println!("cargo:rerun-if-env-changed=MOODBOARD_FFMPEG_DIR");
-    let dir = match env::var_os("MOODBOARD_FFMPEG_DIR").filter(|d| !d.is_empty()) {
+    println!("cargo:rerun-if-env-changed=FILMOTHY_FFMPEG_DIR");
+    let dir = match env::var_os("FILMOTHY_FFMPEG_DIR").filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d),
         None => download_ffmpeg().unwrap_or_else(|e| no_ffmpeg(&e)),
     };
@@ -109,7 +109,7 @@ fn ffmpeg() {
             no_ffmpeg(&format!("{} doesn't run", exe.display()));
         }
     }
-    println!("cargo:rustc-env=MOODBOARD_FFMPEG_DIR={}", dir.display());
+    println!("cargo:rustc-env=FILMOTHY_FFMPEG_DIR={}", dir.display());
 }
 
 fn exe(tool: &str) -> String {
@@ -121,7 +121,7 @@ fn download_ffmpeg() -> Result<PathBuf, String> {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let platform = format!("{os}-{arch}");
     let &(_, folder, ffmpeg_sum, ffprobe_sum) = FFMPEG_BUILDS.iter().find(|b| b.0 == platform)
-        .ok_or_else(|| format!("there's no ffmpeg build for {platform} to download: set MOODBOARD_FFMPEG_DIR to a folder with ffmpeg and ffprobe"))?;
+        .ok_or_else(|| format!("there's no ffmpeg build for {platform} to download: set FILMOTHY_FFMPEG_DIR to a folder with ffmpeg and ffprobe"))?;
     let dir = ffmpeg_cache()?.join(format!("{FFMPEG_VERSION}-{platform}"));
     fs::create_dir_all(&dir).map_err(|e| format!("couldn't make {}: {e}", dir.display()))?;
     for (tool, sum) in [("ffmpeg", ffmpeg_sum), ("ffprobe", ffprobe_sum)] {
@@ -145,12 +145,12 @@ fn ffmpeg_cache() -> Result<PathBuf, String> {
     let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from);
     let base = env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
         .or_else(|| home.map(|h| h.join(".cache")))
-        .ok_or("no home folder to keep ffmpeg in: set MOODBOARD_FFMPEG_DIR")?;
-    Ok(base.join("moodboard").join("ffmpeg"))
+        .ok_or("no home folder to keep ffmpeg in: set FILMOTHY_FFMPEG_DIR")?;
+    Ok(base.join("filmothy").join("ffmpeg"))
 }
 
 fn get(url: &str) -> Result<Vec<u8>, String> {
-    let fail = |e: &dyn std::fmt::Display| format!("couldn't download {url}: {e} (set MOODBOARD_FFMPEG_DIR to use an ffmpeg you have)");
+    let fail = |e: &dyn std::fmt::Display| format!("couldn't download {url}: {e} (set FILMOTHY_FFMPEG_DIR to use an ffmpeg you have)");
     let mut body = ureq::get(url).call().map_err(|e| fail(&e))?.into_body();
     let mut bytes = vec![];
     body.as_reader().read_to_end(&mut bytes).map_err(|e| fail(&e))?;
@@ -178,6 +178,6 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn no_ffmpeg(why: &str) -> ! {
-    eprintln!("\nffmpeg is needed to build Moodboard: {why}\n");
+    eprintln!("\nffmpeg is needed to build Filmothy: {why}\n");
     std::process::exit(1)
 }

@@ -6,23 +6,23 @@ const DESKTOP = { viewport: { width: 1200, height: 800 } };
 const IMAGES = '**/api/images/generate';
 
 async function make(page, prompt) {
-  await page.evaluate(() => moodboard.openGen({ mode: 'image', refs: [] }));
+  await page.evaluate(() => filmothy.openGen({ mode: 'image', refs: [] }));
   await page.fill('#gen-prompt', prompt);
-  await page.waitForFunction(() => moodboard.gen.model);
+  await page.waitForFunction(() => filmothy.gen.model);
   await page.keyboard.press('Enter');
 }
 
 const itemsOf = (page, kind) => page.evaluate((kind) => (
-  [...moodboard.items.values()].filter((it) => it.kind === kind)
-    .map(({ id, x, y, w }) => ({ id, x, y, w, selected: moodboard.selectedId === id }))
+  [...filmothy.items.values()].filter((it) => it.kind === kind)
+    .map(({ id, x, y, w }) => ({ id, x, y, w, selected: filmothy.selectedId === id }))
 ), kind);
 
 const count = (page, kind, n) => page.waitForFunction(([kind, n]) => (
-  [...moodboard.items.values()].filter((it) => it.kind === kind).length === n
+  [...filmothy.items.values()].filter((it) => it.kind === kind).length === n
 ), [kind, n]);
 
 const waitTillServerHas = (page) => page.waitForFunction(() => {
-  const all = [...moodboard.items.values()].filter((it) => it.kind === 'making');
+  const all = [...filmothy.items.values()].filter((it) => it.kind === 'making');
   return all.length && all.every((it) => !it.id.startsWith('job:here-'));
 });
 
@@ -36,7 +36,7 @@ async function grab(page, id, dx, dy) {
 }
 
 const pointOn = (page, id) => page.evaluate((id) => {
-  const { x, y, w } = moodboard.items.get(id), { view, vpRect } = moodboard;
+  const { x, y, w } = filmothy.items.get(id), { view, vpRect } = filmothy;
   return [vpRect.left + view.x + (x + w / 2) * view.s, vpRect.top + view.y + y * view.s + 60];
 }, id);
 
@@ -49,7 +49,7 @@ async function checkMoving(page, other) {
   await page.mouse.up();
   const [moved] = await itemsOf(page, 'making');
   ok('it’s dragged', moved.x === first.x + 180 && moved.y === first.y - 90, [first, moved]);
-  await other.waitForFunction((x) => [...moodboard.items.values()].some((it) => it.kind === 'making' && it.x === x), moved.x);
+  await other.waitForFunction((x) => [...filmothy.items.values()].some((it) => it.kind === 'making' && it.x === x), moved.x);
   ok('other windows see it move', true);
   await checkResizing(page, moved);
   await count(page, 'image', 1);
@@ -72,9 +72,9 @@ async function checkResizing(page, before) {
   ok('it can’t be deleted, and says so', (await itemsOf(page, 'making')).length === 1);
   await page.keyboard.press('Enter');
   await page.dblclick('.generating');
-  ok('nothing to edit on it', !(await page.evaluate(() => moodboard.editing)));
+  ok('nothing to edit on it', !(await page.evaluate(() => filmothy.editing)));
   await page.keyboard.press('Control+z');
-  await page.waitForFunction((w) => [...moodboard.items.values()].some((it) => it.kind === 'making' && it.w === w), before.w);
+  await page.waitForFunction((w) => [...filmothy.items.values()].some((it) => it.kind === 'making' && it.w === w), before.w);
   ok('resizing is undone', true);
 }
 

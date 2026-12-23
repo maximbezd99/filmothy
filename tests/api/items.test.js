@@ -87,7 +87,7 @@ test('delete and restore', async () => {
   await t.refused(400, /already on the board/, 'POST', '/api/items/restore', { item: d.item, trashed: d.trashed });
   await t.delete('/api/items/' + a.id);
   await t.refused(404, /no longer in \.trash/, 'POST', '/api/items/restore', { item: d.item, trashed: '.trash/nope.png' });
-  await t.refused(404, /no longer in \.trash/, 'POST', '/api/items/restore', { item: d.item, trashed: 'moodboard.json' });
+  await t.refused(404, /no longer in \.trash/, 'POST', '/api/items/restore', { item: d.item, trashed: 'filmothy.json' });
   const again = await t.upload(png(9, 9, 99), 'name=gone.png');
   const both = await t.post('/api/items/restore', { item: d.item, trashed: d.trashed });
   assert.equal(again.file, a.file); assert.notEqual(both.file, again.file);

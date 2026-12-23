@@ -6,12 +6,12 @@ mod common;
 // In a module, so that `cargo test props` finds them by name.
 mod props {
     use crate::common::{self, Live, large, tempdir};
-    use moodboard::app::{Store, TextKeys, find_preview_image, views::item_value, wanted};
-    use moodboard::board::{
+    use filmothy::app::{Store, TextKeys, find_preview_image, views::item_value, wanted};
+    use filmothy::board::{
         Board, Deleted, Generation, GenerationStatus, INDEX_FILE, Index, Item, ItemPatch, Keyframe, Kind, Place, ZonePatch,
         sanitize, tag_name, text_height,
     };
-    use moodboard::media::keyframes::{BLANK, Feat, choose};
+    use filmothy::media::keyframes::{BLANK, Feat, choose};
     use proptest::prelude::*;
     use serde_json::Value;
     use std::collections::{HashMap, HashSet};
@@ -300,7 +300,7 @@ mod props {
         let mut live = Live::new(Board::open(&dir.0).unwrap());
         let (keys, failed, mut undo) = (std::sync::Mutex::new(TextKeys::default()), HashSet::new(), vec![]);
         let mut store = Store::load(&dir.0);
-        let send = |store: &mut Store, found: Vec<(String, moodboard::app::Source)>| {
+        let send = |store: &mut Store, found: Vec<(String, filmothy::app::Source)>| {
             for (k, _) in found {
                 store.add(&k, &[0.5; 768]).unwrap();
             }

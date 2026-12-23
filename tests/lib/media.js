@@ -1,11 +1,11 @@
 // Videos made for the tests, and the sound in what the app makes.
 const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
 
-const FF = path.join(process.env.MOODBOARD_FFMPEG_DIR || '/usr/bin', 'ffmpeg');
+const FF = path.join(process.env.FILMOTHY_FFMPEG_DIR || '/usr/bin', 'ffmpeg');
 
 // `picture` and `sound`: ffmpeg's lavfi sources.
 function video(picture, sound, args = []) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moodboard-video-')), out = path.join(dir, 'v.mp4');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'filmothy-video-')), out = path.join(dir, 'v.mp4');
   execFileSync(FF, ['-v', 'error', '-f', 'lavfi', '-i', picture, '-f', 'lavfi', '-i', sound, ...args,
     '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', out]);
   const bytes = fs.readFileSync(out);

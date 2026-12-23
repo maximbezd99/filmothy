@@ -17,23 +17,23 @@ run(async () => {
   const kinds = (await callTool('view_images')).result.content.map((part) => part.type);
   ok('MCP sees the still', kinds.includes('image'), kinds.join());
 
-  await desktop.evaluate(() => moodboard.setLocked(true));
+  await desktop.evaluate(() => filmothy.setLocked(true));
   await desktop.click(video + ' .vid-play');
   await desktop.waitForTimeout(500);
   ok('plays while locked', await desktop.$eval(video + ' video', (player) => !player.paused));
   const { x } = await desktop.evaluate(() => {
-    moodboard.setLocked(false);
-    return { ...moodboard.view };
+    filmothy.setLocked(false);
+    return { ...filmothy.view };
   });
   await setView(desktop, { x: x - 5000 });
   await desktop.waitForTimeout(400);
   ok('stops when scrolled away', await desktop.evaluate((id) => {
-    const players = [...document.querySelectorAll('video'), moodboard.spare.get(id)?.querySelector('video')];
+    const players = [...document.querySelectorAll('video'), filmothy.spare.get(id)?.querySelector('video')];
     return players.every((player) => !player || player.paused);
   }, id));
   await setView(desktop, { x });
 
-  await desktop.evaluate((id) => moodboard.deleteItem(id), id);
+  await desktop.evaluate((id) => filmothy.deleteItem(id), id);
   await desktop.waitForFunction((video) => !document.querySelector(video), video);
   await desktop.evaluate(() => document.activeElement.blur());
   await desktop.keyboard.press('Control+z');
@@ -52,7 +52,7 @@ run(async () => {
   await phone.waitForFunction(() => !document.querySelector('.generating'));
   ok('dismissed on both', true);
 
-  await phone.evaluate(() => moodboard.setLocked(false));
+  await phone.evaluate(() => filmothy.setLocked(false));
   await phone.click('#add-gen');
   await phone.click('#gen-mode-video');
   await phone.waitForSelector('#gen-opts select');

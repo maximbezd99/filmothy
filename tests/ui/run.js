@@ -32,7 +32,7 @@ function start(cmd, args, o) { const p = spawn(cmd, args, o); running.add(p); p.
   const asked = process.argv.slice(2), names = asked.length ? asked : Object.keys(SUITES);
   for (const n of names) if (!SUITES[n]) { console.error(`No test "${n}". There are: ${Object.keys(SUITES).join(', ')}`); process.exit(2); }
   // Everything in its own folder: never the real boards, settings or key.
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moodboard-ui-')), bin = path.join(tmp, 'moodboard');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'filmothy-ui-')), bin = path.join(tmp, 'filmothy');
   fs.copyFileSync(build(), bin);
   fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT);
   const tidy = () => { for (const p of running) p.kill('SIGKILL'); fs.rmSync(tmp, { recursive: true, force: true }); };

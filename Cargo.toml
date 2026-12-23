@@ -1,5 +1,5 @@
 [package]
-name = "moodboard"
+name = "filmothy"
 version = "0.1.0"
 edition = "2024"
 
@@ -7,7 +7,7 @@ edition = "2024"
 path = "src/server/lib.rs"
 
 [[bin]]
-name = "moodboard"
+name = "filmothy"
 path = "src/server/main.rs"
 
 [dependencies]

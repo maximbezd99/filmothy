@@ -130,7 +130,7 @@ function keyModal(then, back) {
       el('h2', 'modal-title', 'OpenRouter key'),
       el('p', 'modal-sub', s?.connected || s?.file
         ? 'Paste a new key, or choose a file that holds one. It’s checked with OpenRouter before it’s saved.'
-        : 'Moodboard generates images and videos with OpenRouter, which offers models from Google, OpenAI, Black Forest Labs and others. '
+        : 'Filmothy generates images and videos with OpenRouter, which offers models from Google, OpenAI, Black Forest Labs and others. '
           + 'Add your OpenRouter API key to start.'),
       form,
     );
@@ -151,10 +151,10 @@ function keyField(file) {
     toggle.textContent = fromFile ? 'Paste the key instead' : 'Use a key file instead';
     if (fromFile) {
       help.textContent = 'A text file with your OpenRouter key in it. '
-        + 'Moodboard reads the key from that file each time and doesn’t copy it anywhere.';
+        + 'Filmothy reads the key from that file each time and doesn’t copy it anywhere.';
     } else {
       const a = el('a', '', { textContent: 'openrouter.ai/keys', href: 'https://openrouter.ai/keys', target: '_blank', rel: 'noopener' });
-      help.replaceChildren('Create one at ', a, '. It’s saved in its own file in Moodboard’s settings folder, readable only by you. '
+      help.replaceChildren('Create one at ', a, '. It’s saved in its own file in Filmothy’s settings folder, readable only by you. '
         + 'What you generate is billed to your OpenRouter account.');
     }
     input.focus();

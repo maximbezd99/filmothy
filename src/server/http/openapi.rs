@@ -6,8 +6,8 @@ use utoipa::{OpenApi, openapi::server::Server};
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "Moodboard API",
-        description = "Control the Moodboard app: open and create boards, and add, move, edit and remove \
+        title = "Filmothy API",
+        description = "Control the Filmothy app: open and create boards, and add, move, edit and remove \
 items. Item endpoints act on the board that's open in the app; changes show up in the app within a second.\n\n\
 Coordinates are canvas pixels at 100% zoom: x grows to the right, y grows downward, and an item's x/y is \
 its top-left corner.",

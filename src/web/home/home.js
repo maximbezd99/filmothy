@@ -13,7 +13,7 @@ export async function showHome() {
   state.board = null;
   $('#board').hidden = true;
   $('#home').hidden = false;
-  document.title = 'Moodboard';
+  document.title = 'Filmothy';
   try {
     const st = await api('GET', '/api/state');
     state.home = st.home || '';

@@ -46,7 +46,7 @@ run(async () => {
   await waitTillStill(page);
 
   const touch = touchWith(await page.context().newCDPSession(page));
-  const stateNow = () => page.evaluate(() => ({ ...memory, zoom: moodboard.view.s }));
+  const stateNow = () => page.evaluate(() => ({ ...memory, zoom: filmothy.view.s }));
   const pinch = async (from, step) => {
     const fingers = (i) => [[195 - from - i * step, 400], [195 + from + i * step, 400]];
     await touch('touchStart', fingers(0));

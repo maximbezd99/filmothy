@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-use moodboard::app::views::Views;
-use moodboard::board::{Board, Changes, ItemPatch};
+use filmothy::app::views::Views;
+use filmothy::board::{Board, Changes, ItemPatch};
 
 pub fn large(n: usize) -> (tempdir::Dir, Board) {
     let dir = tempdir::Dir::new();
@@ -77,7 +77,7 @@ pub mod tempdir {
         pub fn new() -> Dir {
             use std::sync::atomic::{AtomicU64, Ordering};
             static N: AtomicU64 = AtomicU64::new(0);
-            let p = std::env::temp_dir().join(format!("moodboard-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+            let p = std::env::temp_dir().join(format!("filmothy-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
             std::fs::create_dir_all(&p).unwrap();
             Dir(p)
         }

@@ -11,7 +11,7 @@ fn node(dir: &str, args: &[&str]) {
     let status = Command::new("node")
         .args(args)
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))
-        .env("MOODBOARD_BIN", env!("CARGO_BIN_EXE_moodboard"))
+        .env("FILMOTHY_BIN", env!("CARGO_BIN_EXE_filmothy"))
         .status()
         .unwrap_or_else(|e| panic!("couldn't run node ({e}): these tests need Node 18 or newer"));
     assert!(status.success(), "{dir} failed: see above");

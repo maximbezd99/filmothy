@@ -15,7 +15,7 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool, env: Env
     let listener = bind(port).await;
     let port = listener.local_addr().unwrap().port();
     let http = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (compatible; moodboard/0.1)")
+        .user_agent("Mozilla/5.0 (compatible; filmothy/0.1)")
         .timeout(Duration::from_secs(30))
         .build()
         .expect("http client");
@@ -31,7 +31,7 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool, env: Env
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
     let url = format!("http://127.0.0.1:{port}");
-    eprintln!("Moodboard running at {url}");
+    eprintln!("Filmothy running at {url}");
     eprintln!("  MCP endpoint: {url}/mcp");
     eprintln!("  Boards: {}", state.library.dir.display());
     if let Some(cfg) = Config::file() {

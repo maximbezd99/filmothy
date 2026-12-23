@@ -18,7 +18,7 @@ async function open(options) {
   return page;
 }
 
-const itemsOf = (page, kind) => page.evaluate((kind) => [...moodboard.items.values()].filter((it) => it.kind === kind), kind);
+const itemsOf = (page, kind) => page.evaluate((kind) => [...filmothy.items.values()].filter((it) => it.kind === kind), kind);
 const characterOn = async (page) => (await itemsOf(page, 'character'))[0];
 
 // The character, once `fits(it)`; null if that takes over 2 s.
@@ -34,7 +34,7 @@ async function until(page, fits) {
 const waitForWindow = (page) => page.waitForSelector('.chr-modal .chr-style, .chr-modal .chr-tile');
 
 const waitForImages = async (page, n) => {
-  await page.waitForFunction((n) => [...moodboard.items.values()].filter((it) => it.kind === 'image').length >= n, n);
+  await page.waitForFunction((n) => [...filmothy.items.values()].filter((it) => it.kind === 'image').length >= n, n);
   return itemsOf(page, 'image');
 };
 

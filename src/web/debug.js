@@ -1,4 +1,4 @@
-// window.moodboard: the page's handle for the browser tests (tests/ui) and for looking around
+// window.filmothy: the page's handle for the browser tests (tests/ui) and for looking around
 // from the browser's console. What changes is behind getters, so it's always current.
 
 import { draw, drawnArea, spare } from './board/draw.js';
@@ -32,7 +32,7 @@ import * as popover from './ui/popover.js';
 import { signInModal } from './ui/sign-in.js';
 
 export function exposeHandle(scriptsReady) {
-  window.moodboard = {
+  window.filmothy = {
     scriptsReady,      // resolves once everything is installed and the graphics card is ready
     testing,
     get board() { return state.board; },

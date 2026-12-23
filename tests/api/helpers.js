@@ -74,7 +74,7 @@ function setup({ name, key = openrouter.KEY, models, elsewhere } = {}) {
 
   before(async () => {
     board.build();
-    t.tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moodboard-api-'));
+    t.tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'filmothy-api-'));
     t.library = path.join(t.tmp, 'library'); t.config = path.join(t.tmp, 'config');
     t.openrouter = await openrouter.start({ models, elsewhere: typeof elsewhere === 'function' ? await elsewhere() : elsewhere });
     await start();

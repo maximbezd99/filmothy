@@ -1,7 +1,7 @@
 //! The environment is read here, and only here.
 
-use moodboard::mcp::{self, Target};
-use moodboard::run::{Env, is_running, open_browser, start_server};
+use filmothy::mcp::{self, Target};
+use filmothy::run::{Env, is_running, open_browser, start_server};
 use std::{path::PathBuf, time::Duration};
 
 const DEFAULT_PORT: u16 = 7878;
@@ -10,26 +10,26 @@ fn env(library: Option<PathBuf>) -> Env {
     let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     Env {
         library: library.filter(|l| !l.as_os_str().is_empty())
-            .or_else(|| dirs::data_local_dir().map(|d| d.join("moodboard").join("boards")))
-            .unwrap_or_else(|| PathBuf::from("moodboard-boards")),
+            .or_else(|| dirs::data_local_dir().map(|d| d.join("filmothy").join("boards")))
+            .unwrap_or_else(|| PathBuf::from("filmothy-boards")),
         // Tests against a stand-in server make it shorter.
-        video_poll: Duration::from_millis(var("MOODBOARD_POLL_MS").and_then(|v| v.parse().ok()).unwrap_or(10_000)),
+        video_poll: Duration::from_millis(var("FILMOTHY_POLL_MS").and_then(|v| v.parse().ok()).unwrap_or(10_000)),
         openrouter_key: var("OPENROUTER_API_KEY"),
         openrouter_base: var("OPENROUTER_BASE_URL"),
-        log_files: std::env::var_os("MOODBOARD_LOG_FILES").is_some(),
+        log_files: std::env::var_os("FILMOTHY_LOG_FILES").is_some(),
     }
 }
 
 /// A local mood board.
 #[derive(clap::Parser)]
 #[command(
-    name = "moodboard",
-    about = "moodboard - a local mood board",
+    name = "filmothy",
+    about = "filmothy - a local mood board",
     after_help = "\
 Boards are kept in the app's data folder, one folder per board:
-  macOS    ~/Library/Application Support/moodboard/boards
-  Linux    ~/.local/share/moodboard/boards
-  Windows  %LOCALAPPDATA%\\moodboard\\boards
+  macOS    ~/Library/Application Support/filmothy/boards
+  Linux    ~/.local/share/filmothy/boards
+  Windows  %LOCALAPPDATA%\\filmothy\\boards
 
 The running app also serves MCP over HTTP at http://127.0.0.1:7878/mcp
 and a REST API under /api, described at http://127.0.0.1:7878/openapi.json."
@@ -46,7 +46,7 @@ struct Cli {
     #[arg(long)]
     no_open: bool,
     /// Keep boards in DIR instead of the usual place
-    #[arg(long, value_name = "DIR", env = "MOODBOARD_LIBRARY")]
+    #[arg(long, value_name = "DIR", env = "FILMOTHY_LIBRARY")]
     library: Option<PathBuf>,
 }
 
@@ -73,7 +73,7 @@ fn main() {
     let window = runtime.block_on(run());
     #[cfg(all(feature = "app", target_os = "macos"))]
     if let Some(url) = window {
-        moodboard::window::show(url, runtime);
+        filmothy::window::show(url, runtime);
     }
     #[cfg(not(all(feature = "app", target_os = "macos")))]
     {
@@ -84,7 +84,7 @@ fn main() {
 }
 
 fn say_ffmpeg(dir: bool) {
-    match moodboard::media::ffmpeg::Ffmpeg::find() {
+    match filmothy::media::ffmpeg::Ffmpeg::find() {
         Ok(f) if dir => println!("{}", f.ffmpeg.parent().unwrap_or(&f.ffmpeg).display()),
         Ok(f) => println!("ffmpeg {} at {}", f.version, f.ffmpeg.display()),
         Err(e) => {
@@ -114,7 +114,7 @@ async fn run() -> Option<String> {
 
     if mcp_mode {
         let target = if is_running(port).await {
-            eprintln!("moodboard mcp: using the app already running on port {port}");
+            eprintln!("filmothy mcp: using the app already running on port {port}");
             Target::Remote(reqwest::Client::new(), format!("http://127.0.0.1:{port}/mcp"))
         } else {
             Target::Local(start_server(port, None, false, env).await)
@@ -125,7 +125,7 @@ async fn run() -> Option<String> {
 
     if is_running(port).await {
         let url = format!("http://127.0.0.1:{port}");
-        eprintln!("Moodboard is already running at {url}");
+        eprintln!("Filmothy is already running at {url}");
         if let Some(name) = board {
             let _ = reqwest::Client::new()
                 .post(format!("{url}/api/open"))

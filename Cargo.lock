@@ -855,6 +855,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "filmothy"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "clap",
+ "dirs",
+ "futures-core",
+ "getrandom 0.4.4",
+ "half",
+ "image",
+ "imagesize",
+ "mp4",
+ "muda",
+ "notify",
+ "proptest",
+ "reqwest",
+ "rusty_h264-decoder",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tao",
+ "tokio",
+ "tower-http 0.7.1",
+ "ureq",
+ "utoipa",
+ "wry",
+ "zip",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1854,37 +1885,6 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "moodboard"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64",
- "clap",
- "dirs",
- "futures-core",
- "getrandom 0.4.4",
- "half",
- "image",
- "imagesize",
- "mp4",
- "muda",
- "notify",
- "proptest",
- "reqwest",
- "rusty_h264-decoder",
- "serde",
- "serde_json",
- "sha2",
- "tao",
- "tokio",
- "tower-http 0.7.1",
- "ureq",
- "utoipa",
- "wry",
- "zip",
 ]
 
 [[package]]

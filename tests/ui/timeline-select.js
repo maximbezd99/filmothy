@@ -196,7 +196,7 @@ run(async () => {
   ok('undone too', same(places(await get()), t8));
 
   await api('POST', `/api/timelines/${tl.id}/edit`, { ops: [{ op: 'update_clip', clip: f, start: 9 }] });
-  await p.waitForFunction(([id, f]) => moodboard.timeline(id).view().timeline.tracks[1].clips.some((x) => x.id === f && x.start === 9), [tl.id, f]);
+  await p.waitForFunction(([id, f]) => filmothy.timeline(id).view().timeline.tracks[1].clips.some((x) => x.id === f && x.start === 9), [tl.id, f]);
   const t9 = places(await get());   // V1: a 0–2, b 2–4, c 4–6, d 8.2–10.2; V2: e 1–3, f 9–11
   await p.mouse.dblclick(xAt(7), y1); await settle();
   now = places(await get());

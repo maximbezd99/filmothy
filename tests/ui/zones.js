@@ -56,8 +56,8 @@ const savedZones = async () => (await api('GET', '/api/board')).zones;
 const drawnZone = async () => (await savedZones())[2];
 const savedX = async (id) => (await api('GET', '/api/items/' + id)).x;
 const zoneSelector = (id) => `.zone[data-zone="${id}"] `, labelSelector = (id) => zoneSelector(id) + '.zone-label';
-const waitForZones = (page, count) => page.waitForFunction((count) => moodboard.boardZones().length === count, count);
-const deselect = (page) => page.evaluate(() => moodboard.selectZone(null));
+const waitForZones = (page, count) => page.waitForFunction((count) => filmothy.boardZones().length === count, count);
+const deselect = (page) => page.evaluate(() => filmothy.selectZone(null));
 
 async function goTo(page, view) {
   await setView(page, view);
@@ -65,14 +65,14 @@ async function goTo(page, view) {
 }
 
 async function checkDrawing(page) {
-  const countCaught = () => page.evaluate(() => moodboard.scene.stats().caught);
+  const countCaught = () => page.evaluate(() => filmothy.scene.stats().caught);
   await goTo(page, HOME_VIEW);
   ok('zones shown', await page.evaluate(() =>
-    moodboard.zoneViews.size === 2 && document.querySelector('.zone.skip .zone-label').textContent === 'Old takes'));
+    filmothy.zoneViews.size === 2 && document.querySelector('.zone.skip .zone-label').textContent === 'Old takes'));
   await shot(page, 'z1');
-  ok('page and server agree', await page.evaluate(() => moodboard.boardZones().every((zone) => {
-    const byServer = [...moodboard.items.values()].filter((item) => item.zone_tags?.includes(zone.tag)).map((item) => item.id);
-    return moodboard.itemsIn(zone).sort().join() === byServer.sort().join();
+  ok('page and server agree', await page.evaluate(() => filmothy.boardZones().every((zone) => {
+    const byServer = [...filmothy.items.values()].filter((item) => item.zone_tags?.includes(zone.tag)).map((item) => item.id);
+    return filmothy.itemsIn(zone).sort().join() === byServer.sort().join();
   })));
 
   await page.click('#add-zone');
@@ -89,7 +89,7 @@ async function checkDrawing(page) {
   await shot(page, 'z2');
   await page.keyboard.press('Enter');
   await waitForZones(page, 3);
-  await page.waitForFunction(() => moodboard.selectedZone && moodboard.selectedZone !== 'new');
+  await page.waitForFunction(() => filmothy.selectedZone && filmothy.selectedZone !== 'new');
   const zone = await drawnZone();
   ok('drawn and saved', zone.x === 1720 && zone.y === -80 && zone.w === 640 && zone.h === 1080, zone);
   ok('outline gone', await countCaught() === 0);
@@ -126,7 +126,7 @@ async function checkMoving(page, id, inZone) {
   ok('move: the frame only', zone.x === 1780 && zone.y === -40 && await savedX(inZone) === itemX, zone);
   zone = await dragPart(labelSelector(id), 10, 0, 'Shift');
   ok('with Shift: what is in it too', zone.x === 1800 && await savedX(inZone) === itemX + 20
-    && await page.evaluate((id) => moodboard.items.get(id).x, inZone) === itemX + 20);
+    && await page.evaluate((id) => filmothy.items.get(id).x, inZone) === itemX + 20);
   for (let i = 0; i < 2; i++) {
     await page.keyboard.press('Control+z');
     await page.waitForTimeout(400);
@@ -156,11 +156,11 @@ async function checkMenu(page, id) {
 
 async function checkTags(page, ids) {
   const agents = await mcp('create_zone', { tag: 'Agent', x: 0, y: 1500, width: 400, height: 300 });
-  await page.waitForFunction((id) => moodboard.zoneViews.has(id), agents.id);
+  await page.waitForFunction((id) => filmothy.zoneViews.has(id), agents.id);
   await mcp('delete_zone', { id: agents.id });
-  await page.waitForFunction((id) => !moodboard.zoneViews.has(id), agents.id);
+  await page.waitForFunction((id) => !filmothy.zoneViews.has(id), agents.id);
   ok('agent: shows and goes at once', true);
-  const chipOf = (id, chip) => page.evaluate(([id, chip]) => moodboard.nodes.get(id).querySelector(chip)?.textContent, [id, chip]);
+  const chipOf = (id, chip) => page.evaluate(([id, chip]) => filmothy.nodes.get(id).querySelector(chip)?.textContent, [id, chip]);
   ok('no unseen chips', !await page.$('.lb-chip'));
   const text = itemSelector(ids[0]) + ' .text';
   await page.hover(text);
@@ -170,13 +170,13 @@ async function checkTags(page, ids) {
   await goTo(page, HOME_VIEW);
   const box = await (await page.$(text)).boundingBox();
   await drag(page, [box.x + 8, box.y + 8], [box.x + 8, box.y + 560], 4);
-  await page.waitForFunction((id) => !moodboard.items.get(id).zone_tags, ids[0]);
+  await page.waitForFunction((id) => !filmothy.items.get(id).zone_tags, ids[0]);
   ok('dragged out: tag gone', await chipOf(ids[0], '.lb-chip') === undefined);
   await page.hover(itemSelector(ids[1]));
 }
 
 async function checkSelecting(page, id) {
-  const viewY = () => page.evaluate(() => moodboard.view.y);
+  const viewY = () => page.evaluate(() => filmothy.view.y);
   const startY = await viewY();
   await drag(page, [280, 590], [280, 560], 3);
   ok('empty space in a zone pans', await viewY() === startY - 30);
@@ -187,7 +187,7 @@ async function checkSelecting(page, id) {
   });
   await page.mouse.click(frame.x, frame.y + 200);
   await page.waitForSelector('.zone-menu');
-  ok('a click on the edge selects it', await page.evaluate(() => moodboard.selectedZone) === id);
+  ok('a click on the edge selects it', await page.evaluate(() => filmothy.selectedZone) === id);
   await page.keyboard.press('Escape');
   await deselect(page);
 
@@ -228,10 +228,10 @@ async function checkLeavingItUnfinished(page) {
 }
 
 async function checkNames(page, id) {
-  await page.evaluate(() => moodboard.setLocked(true));
+  await page.evaluate(() => filmothy.setLocked(true));
   const pointerEvents = await page.$eval(labelSelector(id), (label) => getComputedStyle(label).pointerEvents);
   ok('locked: name not in the way', pointerEvents === 'none');
-  await page.evaluate(() => moodboard.setLocked(false));
+  await page.evaluate(() => filmothy.setLocked(false));
 
   const zonesShown = () => page.evaluate(() => [...document.querySelectorAll('.zone.on')].map((zone) => ({
     width: zone.getBoundingClientRect().width, narrow: zone.hasAttribute('data-narrow'),
@@ -257,9 +257,9 @@ async function checkNames(page, id) {
 async function checkPhone() {
   const phone = await newPage(PHONE, 30000);
   await openBoard(phone);
-  await phone.waitForFunction(() => moodboard.items.size > 100);
+  await phone.waitForFunction(() => filmothy.items.size > 100);
   await phone.waitForTimeout(600);
-  await phone.evaluate(() => moodboard.setLocked(false));
+  await phone.evaluate(() => filmothy.setLocked(false));
   await setView(phone, { s: .4, x: 30, y: 160 });
   await phone.waitForTimeout(400);
   await phone.touchscreen.tap(...await phone.$eval('.zone-label', (label) => {
@@ -270,7 +270,7 @@ async function checkPhone() {
   await phone.waitForTimeout(400);
   await shot(phone, 'z6');
   ok('phone: bars do not overlap', await phone.evaluate(() => {
-    const dock = moodboard.$('#dock').getBoundingClientRect(), zoom = moodboard.$('.zoom').getBoundingClientRect();
+    const dock = filmothy.$('#dock').getBoundingClientRect(), zoom = filmothy.$('.zoom').getBoundingClientRect();
     return (zoom.bottom <= dock.top || zoom.left >= dock.right) && dock.right <= innerWidth;
   }));
 }
@@ -282,7 +282,7 @@ run(async () => {
 
   const page = await newPage({ viewport: { width: 1300, height: 800 } }, 6000);
   await openBoard(page);
-  await page.waitForFunction(() => moodboard.items.size === 161);
+  await page.waitForFunction(() => filmothy.items.size === 161);
   await page.waitForTimeout(500);
   await checkDrawing(page);
   const { id } = await drawnZone();

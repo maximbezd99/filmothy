@@ -183,7 +183,7 @@ async function checkPanel(page) {
 
 async function checkPhone(page) {
   await page.waitForSelector('.chr-btn', { state: 'attached' });
-  await page.evaluate(() => moodboard.setLocked(false));
+  await page.evaluate(() => filmothy.setLocked(false));
   await page.evaluate(() => [...document.querySelectorAll('.chr-btn')].find((b) => b.textContent === 'Edit').click());
   await waitForWindow(page);
   await page.waitForTimeout(700);

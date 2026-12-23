@@ -123,6 +123,6 @@ function checkVersion(now) {
   const busy = state.editing || busyIds().size || modalOpen() || hooks.unfinished.some((f) => f())
     || [...document.querySelectorAll('video')].some((v) => !v.paused);
   if (!busy) return location.reload();
-  if (!saidUpdated) toast('Moodboard was updated. This page reloads when you’re done here.', 6000);
+  if (!saidUpdated) toast('Filmothy was updated. This page reloads when you’re done here.', 6000);
   saidUpdated = true;
 }

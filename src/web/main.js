@@ -116,7 +116,7 @@ async function start() {
     if (st.board) showBoard(st.board);
     else home.showHome();
   } catch (err) {
-    document.body.textContent = 'Couldn’t reach Moodboard. Is the app still running? (' + err.message + ')';
+    document.body.textContent = 'Couldn’t reach Filmothy. Is the app still running? (' + err.message + ')';
   }
 }
 
@@ -128,6 +128,6 @@ function sayNoGpu() {
       + 'Safari from version 26.'
     : `It needs WebGPU, which browsers only allow on https:// addresses and on localhost. This one is ${location.origin}. `
       + `With Tailscale, “tailscale serve --bg ${location.port || 80}” on the computer it runs on gives it an https:// address.`;
-  box.append(el('h1', '', 'Moodboard can’t draw here'), el('p', '', why));
+  box.append(el('h1', '', 'Filmothy can’t draw here'), el('p', '', why));
   document.body.replaceChildren(box);
 }

@@ -2,8 +2,8 @@
 
 #![cfg(kani)]
 
-use moodboard::http::byte_range;
-use moodboard::media::{keyframes::shrink, mp4::boxes, sniff::sniff_video};
+use filmothy::http::byte_range;
+use filmothy::media::{keyframes::shrink, mp4::boxes, sniff::sniff_video};
 
 /// Found: `from + MAX_PART` could go past `u64::MAX`.
 #[kani::proof]
