@@ -8,6 +8,12 @@ pub const MAX_UPLOAD: usize = 200 * 1024 * 1024;
 
 impl AppState {
     pub async fn add_image_url(&self, url: &str, place: Place) -> Result<Value> {
+        let (bytes, name, url) = self.download(url).await?;
+        self.add_media(&bytes, &name, place, Some(url)).await
+    }
+
+    /// -> the file, a name for it, and the link. For a web page: its preview image.
+    pub(super) async fn download(&self, url: &str) -> Result<(Vec<u8>, String, String)> {
         let url = reqwest::Url::parse(url.trim()).map_err(|_| Error::invalid("that doesn't look like a URL"))?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(Error::invalid("only http(s) links are supported"));
@@ -26,19 +32,21 @@ impl AppState {
             .and_then(|mut segs| segs.next_back().map(str::to_string))
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| url.host_str().unwrap_or("image").to_string());
-        self.add_media(&bytes, &name, place, Some(url.to_string())).await
+        Ok((bytes, name, url.to_string()))
     }
 }
 
 async fn fetch(http: &reqwest::Client, url: reqwest::Url) -> Result<(Vec<u8>, reqwest::Url)> {
     let fail = |e: reqwest::Error| Error::upstream(format!("download failed: {e}"));
     // Longer than the client's own limit: it may be a video.
-    let resp = http.get(url).timeout(std::time::Duration::from_secs(300)).send().await.map_err(fail)?.error_for_status().map_err(fail)?;
-    if resp.content_length().is_some_and(|n| n as usize > MAX_UPLOAD) {
-        return Err(Error::invalid("file is too large"));
+    let mut resp = http.get(url).timeout(std::time::Duration::from_secs(300)).send().await.map_err(fail)?.error_for_status().map_err(fail)?;
+    let (final_url, mut bytes) = (resp.url().clone(), vec![]);
+    let too_large = |n: usize| if n > MAX_UPLOAD { Err(Error::invalid("file is too large: 200 MB at most from a link")) } else { Ok(()) };
+    too_large(resp.content_length().unwrap_or(0) as usize)?;
+    while let Some(part) = resp.chunk().await.map_err(fail)? {
+        too_large(bytes.len() + part.len())?;
+        bytes.extend_from_slice(&part);
     }
-    let final_url = resp.url().clone();
-    let bytes = resp.bytes().await.map_err(fail)?.to_vec();
     Ok((bytes, final_url))
 }
 

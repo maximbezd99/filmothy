@@ -18,7 +18,7 @@ function strength(x, hz, a = 1, b = 2.5) {
 
 // As a share of a tone at full volume.
 async function heard() {
-  const r = await t.call('GET', `/api/timelines/${tl}/live?part=audio&t=0`);
+  const r = await t.call('GET', `/timelines/${tl}/live?part=audio&t=0`);
   assert.equal(r.status, 200);
   const x = samples(r.body), round = (v) => Math.round((v / FULL) * 100) / 100;
   return { low: round(strength(x, LOW)), high: round(strength(x, HIGH)) };
@@ -27,12 +27,12 @@ async function heard() {
 const near = (got, want, what) => {
   for (const k of ['low', 'high']) assert.ok(Math.abs(got[k] - want[k]) <= 0.08, `${what}: ${k} tone at ${got[k]}, not ${want[k]} (${JSON.stringify(got)})`);
 };
-const edit = (ops) => t.post(`/api/timelines/${tl}/edit`, { ops });
+const edit = (ops) => t.post(`/timelines/${tl}/edit`, { ops });
 
 test('two video tracks: both their sounds are heard, added together', async () => {
   const a = (await t.upload(toned(LOW), 'name=low.mp4')).id, b = (await t.upload(toned(HIGH), 'name=high.mp4')).id;
   await t.looked(a); await t.looked(b);
-  const made = await t.post('/api/timelines', { name: 'Two', size: '320x180', fps: 25, ops: [
+  const made = await t.post('/timelines', { name: 'Two', size: '320x180', fps: 25, ops: [
     { op: 'add_clip', item: a, track: 'V1', start: 0, duration: 3 },
     { op: 'add_clip', item: b, track: 'new', start: 0, duration: 3 },
   ] });
@@ -66,8 +66,8 @@ test('muted, left out by a solo, or hidden', async () => {
 });
 
 test('the rendered video sounds the same: both tones', async () => {
-  let r = await t.post(`/api/timelines/${tl}/render`, { from: 0, to: 3, width: 320 });
-  for (let i = 0; i < 300 && r.status === 'running'; i++) { await wait(100); r = await t.get('/api/renders/' + r.id); }
+  let r = await t.post(`/timelines/${tl}/render`, { from: 0, to: 3, width: 320 });
+  for (let i = 0; i < 300 && r.status === 'running'; i++) { await wait(100); r = await t.get('/renders/' + r.id); }
   assert.equal(r.status, 'done', JSON.stringify(r));
   const video = await t.call('GET', r.url);
   assert.equal(video.status, 200);
@@ -79,26 +79,28 @@ test('the rendered video sounds the same: both tones', async () => {
 });
 
 test('the preview\'s sound is its mix, nothing else', async () => {
-  await t.refused(400, /part is `video` or `audio`/, 'GET', `/api/timelines/${tl}/live?part=stem&track=${top.id}`);
+  await t.refused(400, /part is `video` or `audio`/, 'GET', `/timelines/${tl}/live?part=stem&track=${top.id}`);
 });
 
 test('two loud tracks together are turned down, not cut off', async () => {
   const loud = wav(3, (s) => 0.875 * Math.sin(2 * Math.PI * 440 * s));
   const id = (await t.upload(loud, 'name=loud.wav')).id;
   for (let i = 0; i < 200 && !(await t.item(id)).seconds; i++) await wait(50);
-  const made = await t.post('/api/timelines', { name: 'Loud', size: '320x180', fps: 25, ops: [
+  const made = await t.post('/timelines', { name: 'Loud', size: '320x180', fps: 25, ops: [
     { op: 'add_clip', item: id, track: 'A1', start: 0, duration: 3 },
     { op: 'add_track', kind: 'audio' }, { op: 'add_clip', item: id, track: 'A2', start: 0, duration: 3 },
   ] });
-  const r = await t.call('GET', `/api/timelines/${made.id}/live?part=audio&t=0`);
+  const r = await t.call('GET', `/timelines/${made.id}/live?part=audio&t=0`);
   // Both channels as they are: made mono, they'd be added up.
   const x = samples(r.body, { channels: 2 }).subarray(96000, 240000);
   let peak = 0, flat = 0;
   for (let i = 0; i < x.length; i++) { const a = Math.abs(x[i]); peak = Math.max(peak, a); if (a > 0.999) flat++; }
   assert.ok(peak < 1.0 && peak > 0.85, `its loudest at ${peak.toFixed(3)}: under full scale, near it`);
   assert.equal(flat, 0, 'no tops cut off');
+  const { warnings } = await t.get(`/timelines/${made.id}/levels`);
+  assert.match(warnings.join(), /at second 0\.0, 0\.5, 1\.0 and 3 more: turn some volumes down/);
   const left = x.filter((_, i) => i % 2 === 0);
   assert.ok(strength(left, 440, 0, 1) > 0.8, 'still the tone');
-  const lv = await t.get(`/api/timelines/${made.id}/levels`);
+  const lv = await t.get(`/timelines/${made.id}/levels`);
   assert.ok(lv.warnings.some((w) => /turned down there/.test(w)), JSON.stringify(lv.warnings));
 });

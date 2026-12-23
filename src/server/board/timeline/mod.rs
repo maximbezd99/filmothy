@@ -20,6 +20,7 @@ pub use rules::secs;
 use place::ClipSource;
 use plan::ClipMedia;
 
+use super::changes::Effect;
 use super::names::{relative, unique_path};
 use super::{Board, Item, Kind, Place, TIMELINE_PANEL, TIMELINES_DIR, sanitize};
 use crate::error::{Error, ErrorKind, Result};
@@ -39,6 +40,7 @@ impl Board {
         let file = relative(TIMELINES_DIR, &dest);
         self.forget(&file);
         fs::write(&dest, pretty(&tl))?;
+        self.changes.files.push(Effect::Made(file.clone()));
         let at = self.place(&place, &page);
         let mut item = self.new_item(Kind::Timeline, file, at, w, page);
         item.caption = name.chars().take(80).collect();
@@ -47,9 +49,9 @@ impl Board {
     }
 
     pub fn timeline(&self, id: &str) -> Result<(Item, Timeline)> {
-        let item = self.item(id).ok_or_else(|| Error::not_found(format!("there's no item \"{id}\"")))?;
+        let item = self.find_item(id)?;
         if item.kind != Kind::Timeline {
-            return Err(Error::invalid(format!("item {id} is a {:?}, not a timeline", item.kind).to_lowercase()));
+            return Err(Error::invalid(format!("item #{} is a {:?}, not a timeline", item.n, item.kind).to_lowercase()));
         }
         let tl = parse(&self.read_text(item))?;
         Ok((item.clone(), tl))
@@ -65,9 +67,19 @@ impl Board {
             Some(b) => check::checked(b, &find, Some(&before))?,
             None => before.clone(),
         };
-        let (mut after, did) = ops::apply(&start, ops, &find)?;
+        let ops: Vec<Op> = ops.iter().map(|o| self.with_ids(o.clone())).collect();
+        let (mut after, did) = ops::apply(&start, &ops, &find)?;
         after.rev = before.rev + 1;
         Ok(Edited { item, before, after, did })
+    }
+
+    /// A clip keeps its item's id, whatever it was said by.
+    fn with_ids(&self, mut op: Op) -> Op {
+        if let Op::AddClip { item, .. } | Op::UpdateClip { item: Some(item), .. } = &mut op
+            && let Ok(i) = self.find_item(item) {
+                *item = i.id.clone();
+            }
+        op
     }
 
     pub fn keep_edit(&mut self, e: &Edited) -> Result<()> {
@@ -84,11 +96,7 @@ impl Board {
     }
 
     fn keep_timeline(&mut self, item: &Item, tl: &Timeline) -> Result<()> {
-        let path = self.root.join(&item.file);
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, pretty(tl))?;
-        fs::rename(&tmp, &path)?;
-        self.forget(&item.file);
+        self.rewrite(item, &pretty(tl))?;
         self.changed(&item.id);
         Ok(())
     }
@@ -100,12 +108,12 @@ impl Board {
     }
 
     pub fn clip_item(&self, item: &str, file: &str) -> Option<&Item> {
-        self.item(item).or_else(|| (!file.is_empty()).then(|| self.places(file).next()).flatten())
+        self.find_item(item).ok().or_else(|| (!file.is_empty()).then(|| self.places(file).next()).flatten())
     }
 
-    fn clip_source(&self, item: &str, file: &str) -> Option<ClipSource> {
-        let it = self.clip_item(item, file)?;
-        Some(ClipSource { kind: it.kind, file: it.file.clone(), seconds: it.seconds })
+    fn clip_source(&self, item: &str, file: &str) -> Result<ClipSource> {
+        let it = match self.clip_item(item, file) { Some(i) => i, None => self.find_item(item).map_err(|e| Error::invalid(e.msg))? };
+        Ok(ClipSource { kind: it.kind, file: it.file.clone(), seconds: it.seconds })
     }
 
     fn clip_media(&self, item: &str, file: &str) -> Option<ClipMedia> {

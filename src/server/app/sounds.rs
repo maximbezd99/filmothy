@@ -1,6 +1,8 @@
 use super::{AppState, Shared};
+use crate::board::{Kind, timeline::Op};
+use crate::error::Result;
 use crate::media::ffmpeg::Running;
-use std::{io::Read, path::Path};
+use std::{collections::BTreeMap, io::Read, path::Path};
 use tokio::sync::Notify;
 
 const BARS: usize = 96;
@@ -27,22 +29,43 @@ pub fn start(s: &Shared) {
 }
 
 impl AppState {
+    /// Finds the lengths of sounds that were just added, for the clips to be made of them.
+    pub(super) async fn know_lengths(&self, ops: &[Op]) -> Result<()> {
+        let of = |op: &Op| match op { Op::AddClip { item, .. } | Op::UpdateClip { item: Some(item), .. } => Some(item.clone()), _ => None };
+        let items: Vec<String> = ops.iter().filter_map(of).collect();
+        let unknown = self.read(|b| Ok(items.iter().filter_map(|k| b.find_item(k).ok())
+            .filter(|i| i.kind == Kind::Audio && i.seconds.is_none()).map(|i| (i.file.clone(), b.root().join(&i.file))).collect::<BTreeMap<_, _>>())).await?;
+        let Ok(media) = self.media() else { return Ok(()) };
+        for (file, path) in unknown {
+            let media = media.clone();
+            let probed = tokio::task::spawn_blocking(move || media.ff.probe(&path).ok().and_then(|p| p.seconds)).await;
+            if let Ok(Some(t)) = probed {
+                self.write(|b| { b.set_seconds(&file, t); Ok(()) }).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn hear_one(&self) -> bool {
         let Ok(media) = self.media() else { return false };
         let media = media.clone();
-        let Ok(Some((root, file))) = self.read(|b| Ok(b.sound_without_wave().map(|f| (b.root().to_path_buf(), f)))).await else { return false };
+        let next = {
+            let app = self.app.lock().await;
+            app.in_memory().into_iter().find_map(|l| Some((l.board.id().to_string(), l.board.root().to_path_buf(), l.board.sound_without_wave()?)))
+        };
+        let Some((id, root, file)) = next else { return false };
         let path = root.join(&file);
         let heard = tokio::task::spawn_blocking(move || {
             let seconds = media.ff.probe(&path).ok().and_then(|p| p.seconds);
             (seconds, waveform(&media.ff, &path).unwrap_or_else(|e| { eprintln!("No waveform for {}: {e}", path.display()); vec![0; BARS] }))
         }).await;
         let Ok((seconds, wave)) = heard else { return false };
-        self.write(|b| { if b.root() == root { b.set_sound(&file, seconds, wave) } Ok(()) }).await.is_ok()
+        self.on_board(&id, |b| { b.set_sound(&file, seconds, wave); Ok(()) }).await.is_ok()
     }
 }
 
 /// `BARS` peaks, 255 being the loudest.
-fn waveform(ff: &crate::media::ffmpeg::Ffmpeg, file: &Path) -> Result<Vec<u8>, String> {
+fn waveform(ff: &crate::media::ffmpeg::Ffmpeg, file: &Path) -> std::result::Result<Vec<u8>, String> {
     let mut c = ff.command();
     c.arg("-i").arg(file).args(["-vn", "-ac", "1", "-ar", "2000", "-f", "f32le", "pipe:1"]);
     let mut run = Running::with_output(c)?;

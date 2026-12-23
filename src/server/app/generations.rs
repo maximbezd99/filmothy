@@ -12,8 +12,8 @@ impl AppState {
                 GenerationOut {
                     generation: g.clone(),
                     on_board: item.is_some(),
-                    url: item.map(|i| file_url(i, b.stamp(i, true).filter(|_| i.kind != crate::board::Kind::Text).map(|s| s.version()).as_deref())),
-                    poster_url: item.and_then(|i| i.poster.as_ref()).map(|p| files_url(p)),
+                    url: item.map(|i| file_url(b.id(), i, b.stamp(i, true).filter(|_| i.kind != crate::board::Kind::Text).map(|s| s.version()).as_deref())),
+                    poster_url: item.and_then(|i| i.poster.as_ref()).map(|p| files_url(b.id(), p)),
                 }
             }).collect();
             Ok(GenerationsOut {

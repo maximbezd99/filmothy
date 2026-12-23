@@ -118,6 +118,10 @@ function said(id, s) {
 const flushAll = () => { for (const c of timelines()) if (unsent(c)) flush(c); };
 
 export function install() {
+  hooks.screen.push((s) => {
+    const ctl = ctlOf(state.selectedId);
+    if (ctl) s.timeline = { at: Math.round(ctl.player.t * 1000) / 1000, clips: [...ctl.sel] };
+  });
   onStatus(said);
   onChosen(() => { for (const c of timelines()) c.player.requality(); });
   // Captured, so that pending nudges are sent before anything else is done.

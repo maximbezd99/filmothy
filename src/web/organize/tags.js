@@ -1,6 +1,6 @@
 import { upsert } from '../board/draw.js';
 import { changeItem } from '../board/edit.js';
-import { api } from '../core/api.js';
+import { api, onBoard } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { state } from '../core/state.js';
 
@@ -31,13 +31,13 @@ export function toggleTag(id, tagId) {
 }
 
 export async function createTag(name, color) {
-  const t = await api('POST', '/api/tags', { name, color });
+  const t = await api('POST', onBoard('/tags'), { name, color });
   if (state.board && !boardTags().some((x) => x.id === t.id)) state.board.tags = [...boardTags(), t];
   return t;
 }
 
 const changed = () => { for (const f of hooks.tagsChanged) f(); };
-const tagUrl = (id) => '/api/tags/' + encodeURIComponent(id);
+const tagUrl = (id) => onBoard('/tags/' + encodeURIComponent(id));
 
 export async function updateTag(tagId, patch) {
   const t = await api('PATCH', tagUrl(tagId), patch);

@@ -4,7 +4,8 @@
 #![cfg_attr(all(windowed, windows), windows_subsystem = "windows")]
 
 use filmothy::mcp::{self, Target};
-use filmothy::run::{Env, is_running, open_browser, start_server};
+use filmothy::app::Library;
+use filmothy::run::{Env, address, is_running, open_browser, start_server};
 use std::{path::PathBuf, time::Duration};
 
 const DEFAULT_PORT: u16 = 7878;
@@ -15,8 +16,9 @@ fn env(library: Option<PathBuf>) -> Env {
         library: library.filter(|l| !l.as_os_str().is_empty())
             .or_else(|| dirs::data_local_dir().map(|d| d.join("filmothy").join("boards")))
             .unwrap_or_else(|| PathBuf::from("filmothy-boards")),
-        // Tests against a stand-in server make it shorter.
+        // Tests against a stand-in server make these shorter.
         video_poll: Duration::from_millis(var("FILMOTHY_POLL_MS").and_then(|v| v.parse().ok()).unwrap_or(10_000)),
+        patience: Duration::from_millis(var("FILMOTHY_PATIENCE_MS").and_then(|v| v.parse().ok()).unwrap_or(50_000)),
         openrouter_key: var("OPENROUTER_API_KEY"),
         openrouter_base: var("OPENROUTER_BASE_URL"),
         log_files: std::env::var_os("FILMOTHY_LOG_FILES").is_some(),
@@ -40,7 +42,7 @@ and a REST API under /api, described at http://127.0.0.1:7878/openapi.json."
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
-    /// Name of a board to open on start (default: the one open last)
+    /// Name of the board to show in the browser (default: the one it showed last)
     board: Option<String>,
     /// Port to listen on
     #[arg(long, default_value_t = DEFAULT_PORT)]
@@ -102,7 +104,8 @@ async fn run() -> Option<String> {
     // Older macOS adds a `-psn_…` argument when an app is opened from the Finder.
     let cli = Cli::parse_from(std::env::args().filter(|a| !a.starts_with("-psn_")));
     let env = env(cli.library);
-    let (mut port, open, board) = (cli.port, !cli.no_open, cli.board);
+    let (mut port, open) = (cli.port, !cli.no_open);
+    let board = cli.board.and_then(|name| Library::new(env.library.clone()).called(&name).map_err(|e| eprintln!("{e}")).ok());
     let mcp_mode = match cli.command {
         Some(Command::Mcp { port: p }) => {
             port = p;
@@ -127,15 +130,8 @@ async fn run() -> Option<String> {
     }
 
     if is_running(port).await {
-        let url = format!("http://127.0.0.1:{port}");
-        eprintln!("Filmothy is already running at {url}");
-        if let Some(name) = board {
-            let _ = reqwest::Client::new()
-                .post(format!("{url}/api/open"))
-                .json(&serde_json::json!({ "name": name }))
-                .send()
-                .await;
-        }
+        eprintln!("Filmothy is already running at {}", address(port, None));
+        let url = address(port, board.as_deref());
         if open && IN_A_WINDOW {
             return Some(url);
         }
@@ -145,9 +141,9 @@ async fn run() -> Option<String> {
         return None;
     }
 
-    let state = start_server(port, board, open && !IN_A_WINDOW, env).await;
+    let state = start_server(port, board.clone(), open && !IN_A_WINDOW, env).await;
     if open && IN_A_WINDOW {
-        return Some(format!("http://127.0.0.1:{}", state.port));
+        return Some(address(state.port, board.as_deref()));
     }
     eprintln!("  (Ctrl+C to stop)");
     let _ = tokio::signal::ctrl_c().await;

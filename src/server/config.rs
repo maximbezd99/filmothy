@@ -3,14 +3,9 @@ use std::{collections::BTreeMap, fs, path::PathBuf, time::{SystemTime, UNIX_EPOC
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Config {
-    /// By board name, in Unix seconds.
+    /// By the boards' ids, in Unix seconds.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub opened: BTreeMap<String, u64>,
-    /// The board to reopen on start, by name.
-    #[serde(default)]
-    pub last: Option<String>,
-    #[serde(default, rename = "recents", skip_serializing)]
-    legacy_recents: Vec<Recent>,
     #[serde(default, skip_serializing_if = "GenerateSettings::is_empty")]
     pub generate: GenerateSettings,
 
@@ -62,12 +57,6 @@ impl GenerateSettings {
     }
 }
 
-#[derive(Deserialize, Clone)]
-pub struct Recent {
-    pub path: PathBuf,
-    pub opened: u64,
-}
-
 impl Config {
     pub fn file() -> Option<PathBuf> {
         dirs::config_dir().map(|d| d.join("filmothy").join("config.json"))
@@ -86,18 +75,6 @@ impl Config {
 
     fn migrate(&mut self) -> bool {
         let mut moved = false;
-        let name_of = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
-        for r in std::mem::take(&mut self.legacy_recents) {
-            if let Some(n) = name_of(&r.path) {
-                let t = self.opened.entry(n).or_insert(0);
-                *t = (*t).max(r.opened);
-            }
-            moved = true;
-        }
-        if let Some(l) = self.last.clone().filter(|l| l.contains(['/', '\\'])) {
-            self.last = name_of(std::path::Path::new(&l));
-            moved = true;
-        }
         let g = &mut self.generate;
         if let Some(m) = self.legacy_image_model.take() {
             g.model.get_or_insert(m);
@@ -135,21 +112,8 @@ impl Config {
         }
     }
 
-    pub fn touch(&mut self, name: &str) {
-        self.opened.insert(name.to_string(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));
-        self.last = Some(name.to_string());
-        self.save();
-    }
-
-    /// `to`: its new name, or None if it was deleted.
-    pub fn board_moved(&mut self, from: &str, to: Option<&str>) {
-        let t = self.opened.remove(from);
-        if let (Some(to), Some(t)) = (to, t) {
-            self.opened.insert(to.to_string(), t);
-        }
-        if self.last.as_deref() == Some(from) {
-            self.last = to.map(str::to_string);
-        }
+    pub fn touch(&mut self, board: &str) {
+        self.opened.insert(board.to_string(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));
         self.save();
     }
 }

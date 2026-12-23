@@ -1,13 +1,13 @@
 use super::{AppState, range};
-use crate::app::Shared;
+use crate::app::{Shared, history::board_asked};
 use crate::app::views::files_url;
-use crate::board::{Place, RENDERS_DIR};
+use crate::board::{ItemKey, Place, RENDERS_DIR};
 use crate::error::{Error, Result};
 use crate::media::render::{Drawing, Progress, RenderError, export};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex, atomic::Ordering},
     time::{Instant, SystemTime},
 };
@@ -59,8 +59,7 @@ pub struct RenderOut {
 }
 
 struct Beside {
-    x: f64,
-    y: f64,
+    timeline: String,
     page: String,
     name: String,
 }
@@ -98,41 +97,32 @@ impl Renders {
     }
 }
 
-fn delete_old_renders(dir: &Path) {
-    let day = std::time::Duration::from_secs(24 * 3600);
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > day));
-        if old && e.path().extension().is_some_and(|x| x == "mp4") {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
-}
-
 impl AppState {
     pub async fn start_render(self: &Shared, id: &str, b: RenderBody) -> Result<RenderOut> {
         let media = self.media()?.clone();
         let (plan, warnings, root, beside) = self.read(|board| {
             let (plan, warnings) = board.timeline_plan(id)?;
-            let it = board.item(id).unwrap();
-            let beside = Beside { x: it.x + it.w + 60.0, y: it.y, page: it.page.clone(), name: it.caption.clone() };
+            let it = board.find_item(id)?;
+            let beside = Beside { timeline: it.id.clone(), page: it.page.clone(), name: it.caption.clone() };
             Ok((plan, warnings, board.root().to_path_buf(), beside))
         }).await?;
         let frames = range(&plan, b.from, b.to)?;
         let whole = frames == (0, plan.frames);
+        let timeline = beside.timeline.clone();
         let to_board = b.add_to_board.unwrap_or(whole).then_some(beside);
         let size = plan.size(b.width.unwrap_or(0));
         let job = format!("r{}", self.renders.made.fetch_add(1, Ordering::Relaxed) + 1);
         let progress = Arc::new(Progress::default());
         let out = RenderOut {
-            id: job.clone(), timeline: id.to_string(), status: "running".into(), progress: 0.0,
+            id: job.clone(), timeline, status: "running".into(), progress: 0.0,
             seconds: round(plan.time(frames.1 - frames.0)), width: size.0, height: size.1, took: 0.0, speed: None,
             item: None, url: None, warnings, error: None,
         };
         self.renders.jobs.lock().unwrap().insert(job.clone(), Job { out: out.clone(), progress: progress.clone(), started: Instant::now() });
-        let s = self.clone();
+        let (s, board) = (self.clone(), board_asked()?);
         tokio::spawn(async move {
             let dir = root.join(RENDERS_DIR);
-            delete_old_renders(&dir);
+            crate::media::delete_old_files(&dir);
             // The time is in the name because job ids start again when the app does.
             let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
             let file = dir.join(format!("{job}-{now:x}.mp4"));
@@ -140,12 +130,12 @@ impl AppState {
             let made = tokio::task::spawn_blocking(move || {
                 export(Drawing { sources: &media, plan: &plan, size, scratch: &scratch }, frames, &f, &p)
             }).await.unwrap_or_else(|_| Err(RenderError::Failed("rendering stopped".into())));
-            s.finish_render(&job, made, file, root, to_board).await;
+            s.finish_render(&job, made, file, &board, to_board).await;
         });
         Ok(out)
     }
 
-    async fn finish_render(&self, job: &str, made: std::result::Result<Vec<String>, RenderError>, file: PathBuf, root: PathBuf, to_board: Option<Beside>) {
+    async fn finish_render(&self, job: &str, made: std::result::Result<Vec<String>, RenderError>, file: PathBuf, board: &str, to_board: Option<Beside>) {
         let missing = match made {
             Ok(m) => m,
             Err(e) => {
@@ -156,13 +146,13 @@ impl AppState {
         };
         let rel = format!("{RENDERS_DIR}/{}", file.file_name().unwrap_or_default().to_string_lossy());
         let placed = match to_board {
-            Some(Beside { x, y, page, name }) => {
-                let place = Place { x: Some(x), y: Some(y), w: Some(400.0), page: Some(page), caption: Some(name.clone()), ..Default::default() };
-                Some(self.write(|b| {
-                    if b.root() != root {
-                        return Err(Error::invalid("another board was opened meanwhile"));
+            Some(Beside { timeline, page, name }) => {
+                Some(self.on_board(board, |b| {
+                    let mut place = Place { w: Some(400.0), page: Some(page), caption: Some(name.clone()), ..Default::default() };
+                    if let Some(t) = b.item(&timeline) {
+                        place = Place { page: Some(t.page.clone()), right_of: Some(ItemKey(timeline)), gap: Some(60.0), ..place };
                     }
-                    b.adopt_video(&file, &name, place)
+                    b.adopt(&file, &format!("{}.mp4", name.to_lowercase()), place, None)
                 }).await)
             }
             None => None,
@@ -171,9 +161,9 @@ impl AppState {
             o.warnings.extend(missing);
             o.speed = (o.took > 0.0).then(|| round(o.seconds / o.took));
             match placed {
-                Some(Ok(item)) => { o.url = Some(files_url(&item.file)); o.item = Some(item.id); o.status = "done".into() }
+                Some(Ok(item)) => { o.url = Some(files_url(board, &item.file)); o.item = Some(item.id); o.status = "done".into() }
                 Some(Err(e)) => { o.status = "failed".into(); o.error = Some(format!("rendered, but couldn't put it on the board: {e}")) }
-                None => { o.url = Some(files_url(&rel)); o.status = "done".into() }
+                None => { o.url = Some(files_url(board, &rel)); o.status = "done".into() }
             }
             o.progress = if o.status == "done" { 1.0 } else { o.progress };
         });

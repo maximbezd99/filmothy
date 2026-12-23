@@ -1,7 +1,7 @@
 //! References are copied into the board's `.refs` folder, so a generation's record stays whole.
 
 use crate::app::AppState;
-use crate::board::{GenRef, Kind};
+use crate::board::{GenRef, ItemKey, Kind};
 use crate::error::{Error, Result};
 use crate::media::{hash_bytes, sniff::{mime_for, sniff_image}, thumbs::shrink_bytes};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
@@ -15,10 +15,10 @@ const REFS_DIR: &str = ".refs";
 
 /// An image for a generation to work from. It has to be on the board: add it
 /// there first.
-#[derive(Deserialize, ToSchema, Clone, Debug)]
+#[derive(Deserialize, ToSchema, Clone, Debug, PartialEq)]
 pub struct RefInput {
-    /// An image item on the open board (any page), by id.
-    pub item: String,
+    /// An image item on the board (any page), by id or number.
+    pub item: ItemKey,
 }
 
 /// Puts `@Image1`, `@Image2`… the way the model expects: as `name` says it, given the number.
@@ -58,13 +58,14 @@ impl AppState {
         let mut out = vec![];
         for (n, r) in refs.iter().enumerate() {
             let which = || format!("reference {}", n + 1);
-            let id = &r.item;
-            let path = self.read(|b| {
-                let it = b.item(id).ok_or_else(|| Error::invalid(format!("{}: there's no item {id} on this board", which())))?;
+            let id = &*r.item;
+            let (item, path) = self.read(|b| {
+                let it = b.find_item(id).map_err(|e| Error::invalid(format!("{}: {}", which(), e.msg)))?;
                 if it.kind != Kind::Image {
-                    return Err(Error::invalid(format!("{}: item {id} isn't an image", which())));
+                    return Err(Error::invalid(format!("{}: {} isn't an image", which(), b.call(it))));
                 }
-                b.resolve(&it.file).ok_or_else(|| Error::invalid(format!("{}: the image file of item {id} is missing", which())))
+                let path = b.resolve(&it.file).ok_or_else(|| Error::invalid(format!("{}: the image file of {} is missing", which(), b.call(it))))?;
+                Ok((it.id.clone(), path))
             }).await?;
             let bytes = tokio::fs::read(&path).await?;
             let ext = match sniff_image(&bytes) {
@@ -85,7 +86,7 @@ impl AppState {
                 tokio::fs::create_dir_all(&dir).await?;
                 tokio::fs::write(&dest, &bytes).await?;
             }
-            let origin = GenRef { file: format!("{REFS_DIR}/{name}"), item: Some(id.clone()), url: None, role: None };
+            let origin = GenRef { file: format!("{REFS_DIR}/{name}"), item: Some(item), url: None, role: None };
             let mime = mime_for(&dest);
             out.push((origin, format!("data:{mime};base64,{}", B64.encode(&bytes))));
         }

@@ -1,6 +1,6 @@
 // References and start/end frames for generation, @ in the description, reloading after an update.
 const fs = require('fs');
-const { BASE, api, errors, itemSelector, newPage, ok, request, run, shot, upload } = require('./browser');
+const { api, boardUrl, errors, itemSelector, newPage, ok, request, run, shot, upload } = require('./browser');
 
 // What was asked of the stand-in for OpenRouter, the last one that matches.
 function lastAsked(prompt) {
@@ -146,15 +146,15 @@ async function checkImageMode(page) {
   await page.waitForFunction((count) => filmothy.items.size === count, itemCount + 1);
   ok('pasted image goes to the board, not attached', await roles(page) === '');
   ok('no upload for references', !(await page.$('#gen input[type=file]')));
-  const refused = await request('POST', '/api/videos/generate', { prompt: 'x', references: [{ url: 'https://example.com/a.png' }] });
-  ok('server takes board items only', refused.status === 422, refused.status);
+  const refused = await request('POST', '/videos/generate', { prompt: 'x', references: [{ url: 'https://example.com/a.png' }] });
+  ok('server takes board items only', refused.status === 400, refused.status);
   await page.click('#gen-close');
 }
 
 async function checkGeneratingAgain(page, hero) {
   const generateAgain = async () => {
     await page.evaluate(async () => {
-      const { generations } = await filmothy.request('GET', '/api/generations');
+      const { generations } = await filmothy.request('GET', `/api/boards/${filmothy.board.id}/generations`);
       filmothy.openGen(await filmothy.remake(generations.find((generation) => /rides/.test(generation.prompt))));
     });
     await page.waitForTimeout(300);
@@ -162,7 +162,7 @@ async function checkGeneratingAgain(page, hero) {
   await generateAgain();
   ok('again: references stay references', await roles(page) === 'Image 1,Image 2', await roles(page));
   await page.click('#gen-close');
-  await api('DELETE', '/api/items/' + hero.id);
+  await api('DELETE', '/items/' + hero.id);
   await generateAgain();
   ok('again, with one image gone', await roles(page) === 'Image 1' && /^The man from rides @Image1 mail/.test(await prompt(page))
     && /no longer on the board/.test(await page.textContent('#toast')), await prompt(page));
@@ -204,7 +204,7 @@ async function checkReloading(page) {
   });
   const changeBoard = async (times, ms) => {
     for (let i = 0; i < times; i++) {
-      await api('POST', '/api/texts', { text: 'poke', x: 3000, y: 3000 });
+      await api('POST', '/texts', { text: 'poke', x: 3000, y: 3000 });
       await page.waitForTimeout(ms).catch(() => {});
     }
   };
@@ -248,11 +248,11 @@ async function checkFullscreen(page, clip) {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'four' });
+  await api('POST', '/api/boards', { name: 'four' });
   const hero = await upload('tall.png', { x: 0, y: 0, caption: 'hero' }), second = await upload('tall2.png', { x: 340, y: 0 });
   const clip = await upload('clip.mp4', { x: 700, y: 0 }), third = await upload('tall2.png', { x: 1200, y: 0 });
   const page = await newPage({ viewport: { width: 1300, height: 850 } }, 7000);
-  await page.goto(BASE);
+  await page.goto(boardUrl());
   await page.waitForSelector('.item.video');
 
   await checkFrames(page);

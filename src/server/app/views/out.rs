@@ -35,10 +35,10 @@ pub struct ItemOut {
     /// `?v=<version>`, which changes whenever the file does, so the file can
     /// be cached for good.
     pub url: String,
-    /// In `GET /api/board` (and `/api/open`, `/api/create`, `/api/state`),
+    /// In `GET /api/boards/{board}` (and `POST /api/boards`),
     /// generated items carry `generated: true` instead of the full
     /// `generation` record, to keep the board small. Get the record from
-    /// `GET /api/items/{id}` or `GET /api/generations`.
+    /// `GET /api/boards/{board}/items/{id}` or `GET /api/boards/{board}/generations`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub generated: bool,
     /// Which generation made it, where `generated` is given.
@@ -72,17 +72,18 @@ pub struct Placement {
     pub id: String,
 }
 
-/// The open board.
+/// A board.
 #[derive(Serialize, ToSchema)]
 pub struct BoardOut<'a> {
+    pub id: String,
+    pub name: String,
     /// Board folder.
     pub path: String,
-    pub name: String,
-    /// Changes whenever anything changes; compare with `/api/sync`.
+    /// Changes whenever anything changes on it; compare with `/api/sync`.
     pub rev: u64,
     /// Every item, or with `?since=` only the new and changed ones. Generated
     /// items carry `generated: true` instead of their `generation` record, and
-    /// videos have no `frames` (both are in `GET /api/items/{id}`).
+    /// videos have no `frames` (both are in `GET /api/boards/{board}/items/{id}`).
     #[schema(value_type = Vec<ItemOut>)]
     pub items: Vec<&'a RawValue>,
     /// Only in answer to `?since=`: the ids of items that are gone. Without
@@ -116,7 +117,7 @@ pub struct JobOut {
     pub progress: Option<u32>,
 }
 
-/// A removed item, with where its file went (to undo with `/api/items/restore`).
+/// A removed item, with where its file went (to undo with `/api/boards/{board}/items/restore`).
 #[derive(Serialize, ToSchema)]
 pub struct DeletedOut {
     pub ok: bool,
@@ -125,7 +126,7 @@ pub struct DeletedOut {
     pub trashed: Option<String>,
 }
 
-/// An item in the open board's trash. `item` and `trashed` are what `/api/items/restore` takes.
+/// An item in the board's trash. `item` and `trashed` are what `/api/boards/{board}/items/restore` takes.
 #[derive(Serialize, ToSchema)]
 pub struct TrashedItem {
     /// As it was; its `url` is that of its file in the trash.
@@ -141,9 +142,8 @@ pub struct TrashedItem {
 /// A board in the library's trash.
 #[derive(Serialize, ToSchema)]
 pub struct TrashedBoard {
+    pub id: String,
     pub name: String,
-    /// Its folder in the library's `.trash/`: `/api/trash/boards/restore` takes this.
-    pub folder: String,
     /// Number of items.
     pub count: usize,
     /// Up to four image files (relative paths) for a thumbnail.
@@ -184,7 +184,9 @@ pub struct GenerationOut {
 /// A board in the library.
 #[derive(Serialize, ToSchema)]
 pub struct BoardSummary {
-    /// Board name (also its folder's name in the library).
+    /// Never changes; every address that's about the board has it.
+    pub id: String,
+    /// Also its folder's name in the library.
     pub name: String,
     /// Board folder.
     pub path: String,
@@ -192,23 +194,22 @@ pub struct BoardSummary {
     pub count: usize,
     /// Up to four image files (relative paths) for a thumbnail.
     pub previews: Vec<String>,
-    /// When it was last opened (Unix seconds; 0 if never).
+    /// When the user last opened it, or an assistant began to work on it (Unix seconds; 0 if never).
     pub opened: u64,
-    /// Whether this is the board that's open now.
+    /// The user has it open in the app now (`GET /api/screens` says more).
     pub open: bool,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct SyncOut {
-    /// Current revision; when it changes, reload `/api/board`.
+    /// The board's revision; when it changes, get what's new with `GET /api/boards/{board}?since=`. Without a board, the library's.
     pub rev: u64,
-    /// Whether a board is open.
-    pub open: bool,
-    /// Folder of the open board.
-    pub path: Option<String>,
+    /// The board's name now. Left out if it's gone, or none was asked about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Version of the web UI; when it changes, open pages reload themselves.
     pub ui: String,
-    /// The board is being made searchable (see `/api/search` for how far it got).
+    /// The board is being made searchable (see `/api/boards/{board}/search` for how far it got).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub indexing: bool,
 }
@@ -226,7 +227,9 @@ pub struct ErrorOut {
 /// Some of a board's items.
 #[derive(Serialize, ToSchema)]
 pub struct ItemsOut {
-    pub items: Vec<ItemOut>,
+    /// How many match, whether they're in `items` or not.
+    pub total: usize,
     /// How many more there are with a tag that's to be skipped (see `all`).
     pub left_out: usize,
+    pub items: Vec<ItemOut>,
 }

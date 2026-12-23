@@ -50,13 +50,16 @@ pub struct ClipView {
     pub track_name: String,
     /// Its place on its track: 1 is the first (say it as `V1#1`).
     pub n: usize,
-    /// Its item: id, kind and name (caption, or file name).
+    /// Its item: id, number, kind and name (caption, or file name).
     pub item: String,
+    pub item_n: Option<u32>,
     pub kind: Option<Kind>,
     pub name: String,
     pub start: f64,
     pub end: f64,
     pub from: f64,
+    pub volume: f64,
+    pub fit: ClipFit,
     /// Its item isn't on the board any more.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
@@ -75,16 +78,18 @@ pub fn view(b: &Board, item: &Item, tl: Timeline) -> TimelineView {
     for t in &tl.tracks {
         for (n, c) in t.clips.iter().enumerate() {
             let it = b.clip_item(&c.item, &c.file);
+            let trashed = if it.is_none() { b.trash().rev().find(|g| g.was.id == c.item).map(|g| &g.was) } else { None };
             if it.is_none() {
-                warnings.push(format!(
-                    "clip {} on {}: its item {} isn't on the board any more (remove it, or update_clip it with another item)",
-                    c.id, t.name, c.item
-                ));
+                warnings.push(match trashed {
+                    Some(i) => format!("clip {} on {}: its item #{} is in the trash (edit_board: {{\"op\":\"restore\",\"items\":[{}]}} puts it back)",
+                        c.id, t.name, i.n, i.n),
+                    None => format!("clip {} on {}: its item isn't on the board any more (remove it, or update_clip it with another item)", c.id, t.name),
+                });
             }
             clips.push(ClipView {
-                id: c.id.clone(), track: t.id.clone(), track_name: t.name.clone(), n: n + 1, item: c.item.clone(),
-                kind: it.map(|i| i.kind), name: it.map(|i| name_of(b, i)).unwrap_or_default(),
-                start: c.start, end: round(c.end()), from: c.from, missing: it.is_none(),
+                id: c.id.clone(), track: t.id.clone(), track_name: t.name.clone(), n: n + 1, item: c.item.clone(), item_n: it.or(trashed).map(|i| i.n),
+                kind: it.map(|i| i.kind), name: it.map(|i| name_of(b, i)).or(trashed.map(item_name)).unwrap_or_default(),
+                start: c.start, end: round(c.end()), from: c.from, volume: c.volume, fit: c.fit, missing: it.is_none(),
             });
         }
     }
@@ -100,7 +105,7 @@ pub fn view(b: &Board, item: &Item, tl: Timeline) -> TimelineView {
     warnings.extend(tracks_left_out(&tl));
     warnings.extend(black(&tl).iter().map(|(s, e)| black_warning(&tl, *s, *e)));
     warnings.extend(bars(b, &tl));
-    let summary = summary(item, &tl, &clips);
+    let summary = summary(item, &tl, &clips, None);
     TimelineView {
         id: item.id.clone(), name: item.caption.clone(), page: item.page.clone(),
         timeline: TimelineOut { duration: tl.duration(), timeline: tl },
@@ -194,19 +199,22 @@ fn bars(b: &Board, tl: &Timeline) -> Option<String> {
     ))
 }
 
-fn summary(item: &Item, tl: &Timeline, clips: &[ClipView]) -> String {
+/// `part`: only the clips between these seconds.
+pub fn summary(item: &Item, tl: &Timeline, clips: &[ClipView], part: Option<(f64, f64)>) -> String {
     let mut s = format!(
         concat!(
-            "Timeline \"{}\" ({}): {}x{}, {} fps, {} s long, revision {}.\n",
-            "Tracks, top first (a clip can be said by its id, its place V1#2, or a moment V1@4.5):\n"
+            "Timeline \"{}\" ({}): {}x{}, {} fps, {} s long, revision {}{}.\n",
+            "Tracks, top first (a clip can be said by its id, its place V1#2, or a moment V1@4.5){}:\n"
         ),
         item.caption,
-        item.id,
+        format_args!("#{}", item.n),
         tl.width,
         tl.height,
         tl.fps,
         secs(tl.duration()),
-        tl.rev
+        tl.rev,
+        if tl.background == "#000000" { String::new() } else { format!(", background {}", tl.background) },
+        part.map_or(String::new(), |(a, b)| format!(", only from {} to {} s", secs(a), secs(b.min(tl.duration()))))
     );
     for (i, t) in tl.tracks.iter().enumerate() {
         let flags: Vec<&str> =
@@ -215,23 +223,39 @@ fn summary(item: &Item, tl: &Timeline, clips: &[ClipView]) -> String {
         let kind = if t.kind == TrackKind::Video { "video" } else { "audio" };
         let sep = if flags.is_empty() { "" } else { ", " };
         s += &format!("- {} {} ({kind}{vol}{sep}{}), place {i}", t.id, t.name, flags.join(", "));
-        let on: Vec<&ClipView> = clips.iter().filter(|c| c.track == t.id).collect();
-        s += &if on.is_empty() { ": empty\n".to_string() } else { format!(": {}\n", track_line(tl, &on).join("; ")) };
+        let all: Vec<&ClipView> = clips.iter().filter(|c| c.track == t.id).collect();
+        s += &format!(": {}\n", if all.is_empty() { "empty".to_string() } else { track_part(tl, &all, part.unwrap_or((0.0, f64::MAX))) });
     }
     s
 }
 
-fn track_line(tl: &Timeline, on: &[&ClipView]) -> Vec<String> {
+/// Gaps are said whole, though only a bit of one may be between `a` and `b`.
+fn track_part(tl: &Timeline, all: &[&ClipView], (a, b): (f64, f64)) -> String {
+    let (from, to) = (all.partition_point(|c| c.end <= a), all.partition_point(|c| c.start < b));
+    let (before, next) = (from.checked_sub(1).map_or(0.0, |n| all[n].end), all.get(to));
+    let on = &all[from..to.max(from)];
+    let Some(first) = on.first() else {
+        let gap = next.map_or(format!("nothing after {} s", secs(before)), |n| format!("gap {}–{} s", secs(before), secs(n.start)));
+        return format!("{gap} ({} clips in all)", all.len());
+    };
+    let mut line = track_line(tl, on, if first.start > a { before } else { first.start });
+    if let Some(n) = next.filter(|n| n.start > on[on.len() - 1].end + 0.5 / tl.fps as f64) {
+        line.push(format!("gap {}–{} s", secs(on[on.len() - 1].end), secs(n.start)));
+    }
+    line.join("; ")
+}
+
+fn track_line(tl: &Timeline, on: &[&ClipView], from: f64) -> Vec<String> {
     let half = 0.5 / tl.fps as f64;
     let mut parts = vec![];
-    let mut at = 0.0;
+    let mut at = from;
     for (k, c) in on.iter().enumerate() {
         let gap = c.start - at;
         at = c.end;
         if on.len() > CLIPS_SAID && k >= CLIPS_SAID - 5 && k < on.len() - 5 {
             if k == CLIPS_SAID - 5 {
                 let last = on[on.len() - 6];
-                parts.push(format!("… {} more, #{}–#{} ({}–{} s) …", on.len() - CLIPS_SAID, c.n, last.n, secs(c.start), secs(last.end)));
+                parts.push(format!("… {} more, {}#{}–{} ({}–{} s) …", on.len() - CLIPS_SAID, c.track_name, c.n, last.n, secs(c.start), secs(last.end)));
             }
             continue;
         }
@@ -239,8 +263,11 @@ fn track_line(tl: &Timeline, on: &[&ClipView]) -> Vec<String> {
             parts.push(format!("gap {}–{} s", secs(c.start - gap), secs(c.start)));
         }
         let kind = c.kind.map_or("missing".to_string(), |k| format!("{k:?}").to_lowercase());
-        let from = if c.from > 0.0 { format!(" from {} s in", secs(c.from)) } else { String::new() };
-        parts.push(format!("#{} {} {} \"{}\" {}–{} s{}", c.n, c.id, kind, c.name, secs(c.start), secs(c.end), from));
+        let mut from = if c.from > 0.0 { format!(" from {} s in", secs(c.from)) } else { String::new() };
+        if c.volume != 1.0 { from += &format!(" volume {}", c.volume) }
+        if c.fit != ClipFit::default() { from += &format!(" {:?}", c.fit).to_lowercase() }
+        let item = c.item_n.map_or(String::new(), |n| format!(" #{n}"));
+        parts.push(format!("{}#{} {} {kind}{item} \"{}\" {}–{} s{from}", c.track_name, c.n, c.id, c.name, secs(c.start), secs(c.end)));
     }
     parts
 }

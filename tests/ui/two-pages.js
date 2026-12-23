@@ -1,14 +1,14 @@
 // The same board open twice, on a desktop and a phone: playing, undo, retrying and dismissing.
 const {
-  BASE, PHONE, api, callTool, errors, itemSelector, itemWithStill, newPage, ok, run, setView, shot, upload,
+  BASE, PHONE, boardUrl, api, callTool, errors, itemSelector, itemWithStill, newPage, ok, run, setView, shot, upload,
 } = require('./browser');
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'two' });
+  await api('POST', '/api/boards', { name: 'two' });
   const { id } = await upload('clip.mp4', { x: 0, y: 0 }), video = itemSelector(id);
   const open = async (options) => {
     const page = await newPage(options);
-    await page.goto(BASE);
+    await page.goto(boardUrl());
     await page.waitForSelector('.item.video');
     return page;
   };
@@ -38,10 +38,10 @@ run(async () => {
   await desktop.evaluate(() => document.activeElement.blur());
   await desktop.keyboard.press('Control+z');
   await desktop.waitForSelector(video);
-  const { poster } = await api('GET', '/api/items/' + id);
-  ok('delete + undo keeps the still', poster && (await fetch(BASE + '/files/' + poster)).ok, poster);
+  const { poster } = await api('GET', '/items/' + id), { id: board } = await api('GET', '');
+  ok('delete + undo keeps the still', poster && (await fetch(`${BASE}/files/${board}/${poster}`)).ok, poster);
 
-  await api('POST', '/api/videos/generate', { prompt: 'FAIL one', x: 0, y: 260 });
+  await api('POST', '/videos/generate', { prompt: 'FAIL one', x: 0, y: 260 });
   await Promise.all([desktop, phone].map((page) => page.waitForSelector('.generating.failed', { timeout: 15000 })));
   await desktop.click('.generating.failed button:has-text("Try again")');
   await phone.waitForFunction(() => document.querySelector('.generating') && !document.querySelector('.generating.failed'));

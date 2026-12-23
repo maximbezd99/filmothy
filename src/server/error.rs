@@ -4,7 +4,6 @@ use std::{fmt, io};
 pub enum ErrorKind {
     Invalid,
     NotFound,
-    NoBoard,
     /// The bytes given can't be used: not an image, a damaged board index.
     Unreadable,
     Forbidden,
@@ -44,9 +43,6 @@ impl Error {
         Error::new(ErrorKind::Internal, msg)
     }
 
-    pub fn no_board() -> Error {
-        Error::new(ErrorKind::NoBoard, "no board is open — open or create one first")
-    }
 }
 
 impl fmt::Display for Error {

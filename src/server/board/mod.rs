@@ -3,22 +3,32 @@
 
 mod changes;
 pub mod character;
+pub mod edit;
 mod files;
 mod generation;
+pub mod id;
 mod items;
 mod layout;
 mod map;
 mod model;
 mod names;
+mod numbers;
 mod pages;
+mod past;
 pub mod peek;
+mod pattern;
+mod pick;
 mod scan;
+mod sections;
 mod tags;
+mod told;
 pub mod timeline;
 mod trash;
+mod words;
 mod zones;
 
-pub use changes::Changes;
+pub use items::{MEDIA_HEAD, media_kind};
+pub use changes::{Changes, Labels, State};
 pub use map::Map;
 pub use files::Stamp;
 pub use generation::{GenRef, Generation, GenerationStatus, Job, Media, RefRole};
@@ -26,10 +36,17 @@ pub use model::{
     AUDIO_EXTS, AUDIO_HEIGHT, CHARACTER_SHAPE, DEFAULT_PAGE_ID, Deleted, IMAGE_EXTS, Index, Item, ItemPatch, Keyframe, Kind, Page, Place, Priority,
     TEXT_EXTS, TIMELINE_EXTS, TIMELINE_PANEL, Tag, TagColor, VIDEO_EXTS, Zone, ZonePatch, default_page_id, oldest_id, text_height,
 };
-pub use names::{frames_folder, move_to, plain, real_path, resolve_in, sanitize};
+pub use past::{Changed, Past, Undone};
+pub use pages::page_names;
+pub use pick::{Pick, Picked, Which, area, pick, pick_deleted};
+pub use names::{frames_folder, move_to, plain, real_folder, real_path, resolve_in, sanitize};
 pub use scan::Listing;
+pub use sections::{Section, reading_order};
 pub use tags::tag_name;
 pub use trash::{Gone, KEPT_FOR, TRASH_DIR, Trash};
+pub use numbers::ItemKey;
+pub use pattern::Pattern;
+pub use words::{Words, age, few, nearest};
 
 use crate::error::{Error, Result};
 use files::Files;
@@ -50,8 +67,11 @@ pub const CHARACTERS_DIR: &str = "characters";
 pub const POSTERS_DIR: &str = ".posters";
 pub const FRAMES_DIR: &str = ".frames";
 pub const RENDERS_DIR: &str = ".renders";
+/// Files on their way to the board.
+pub const INCOMING_DIR: &str = ".incoming";
 
 pub struct Board {
+    id: String,
     root: PathBuf,
     index: Index,
     files: Mutex<Files>,
@@ -60,6 +80,9 @@ pub struct Board {
     /// Index into `index.items`, by id.
     by_id: Map<String, usize>,
     by_file: Map<String, Vec<String>>,
+    by_n: Map<u32, String>,
+    /// The tags, zones and pages as they were at `take_changes`.
+    labels: Labels,
     /// Nanoseconds, and a count within them.
     last_id: (u64, u64),
 }
@@ -73,25 +96,26 @@ impl Board {
         if !dir.is_dir() {
             return Err(Error::not_found("folder does not exist"));
         }
-        let root = real_path(dir)?;
+        let root = real_folder(dir)?;
         for d in [IMAGES_DIR, VIDEOS_DIR, TEXTS_DIR, AUDIO_DIR, TIMELINES_DIR, CHARACTERS_DIR] {
             fs::create_dir_all(root.join(d))?;
         }
-        let index_path = root.join(INDEX_FILE);
+        let (id, index_path) = (id::of(&root)?, root.join(INDEX_FILE));
         let is_new = !index_path.exists();
         let index = if is_new {
             Index {
                 version: 1, items: vec![], tags: vec![], zones: vec![], styles: vec![], generations: vec![], pages: vec![],
-                frames_version: crate::media::keyframes::VERSION,
+                frames_version: crate::media::keyframes::VERSION, last_n: 0,
             }
         } else {
             serde_json::from_str(&fs::read_to_string(&index_path)?)
                 .map_err(|e| Error::new(crate::error::ErrorKind::Unreadable, format!("{INDEX_FILE} is not valid: {e}")))?
         };
         let mut board = Board {
-            trash: Trash::of(&root), root, index, files: Default::default(), changes: Changes::default(),
-            by_id: Map::default(), by_file: Map::default(), last_id: (0, 0),
+            id, trash: Trash::of(&root), root, index, files: Default::default(), changes: Changes::default(),
+            by_id: Map::default(), by_file: Map::default(), by_n: Map::default(), labels: Labels::default(), last_id: (0, 0),
         };
+        let numbered = board.number_items();
         board.reindex();
         let paged = board.fix_pages();
         let found = board.rescan()?;
@@ -101,11 +125,12 @@ impl Board {
         if let Err(e) = board.tidy_trash(now()) {
             eprintln!("The trash of {}: {e}", board.name());
         }
-        if (is_new && !found) || filled || paged || redo || board.changes.index {
+        if (is_new && !found) || filled || paged || numbered || redo || board.changes.index {
             board.save()?;
         }
         // Whoever opens it shows all of it.
         board.changes = Changes::default();
+        board.labels = board.labels();
         Ok(board)
     }
 
@@ -121,8 +146,22 @@ impl Board {
         let noticed = std::mem::take(&mut self.files.get_mut().unwrap().noticed);
         for f in noticed {
             self.changed_file(&f);
+            self.changes.outside.push(f);
+        }
+        if self.changes.board {
+            let now = self.labels();
+            let was = std::mem::replace(&mut self.labels, now);
+            self.changes.labels = (was != self.labels).then_some(was);
         }
         std::mem::take(&mut self.changes)
+    }
+
+    fn labels(&self) -> Labels {
+        Labels { tags: self.index.tags.clone(), zones: self.index.zones.clone(), pages: self.index.pages.clone() }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     pub fn root(&self) -> &Path {
@@ -182,8 +221,15 @@ impl Board {
         format!("{:x}{:04x}", self.last_id.0, self.last_id.1 & 0xffff)
     }
 
+    /// Whether it looks like one of `new_id`, not like a name.
+    pub fn is_id(key: &str) -> bool {
+        key.len() >= 16 && key.bytes().all(|c| c.is_ascii_hexdigit())
+    }
+
     fn item_mut(&mut self, id: &str) -> Option<&mut Item> {
-        self.by_id.get(id).map(|&n| &mut self.index.items[n])
+        let item = self.by_id.get(id).map(|&n| &mut self.index.items[n])?;
+        self.changes.before(item);
+        Some(item)
     }
 
     fn changed(&mut self, id: &str) {
@@ -206,9 +252,9 @@ impl Board {
     }
 
     fn new_item(&mut self, kind: Kind, file: String, (x, y): (f64, f64), w: f64, page: String) -> Item {
-        let (id, z) = (self.new_id(), self.next_z());
+        let (id, n, z) = (self.new_id(), self.next_n(), self.next_z());
         Item {
-            id, kind, file, x, y, w, z, font: None, caption: String::new(), source: None, added: now(),
+            id, n, kind, file, x, y, w, z, font: None, caption: String::new(), source: None, added: now(),
             iw: None, ih: None, seconds: None, poster: None, frames: None, wave: None, priority: Priority::Default, tags: vec![],
             generation: None, page,
         }
@@ -217,7 +263,9 @@ impl Board {
     fn push(&mut self, item: Item) {
         self.by_id.insert(item.id.clone(), self.index.items.len());
         self.by_file.entry(item.file.clone()).or_default().push(item.id.clone());
+        self.by_n.insert(item.n, item.id.clone());
         let id = item.id.clone();
+        self.changes.added(&id);
         self.index.items.push(item);
         self.changed(&id);
     }
@@ -231,6 +279,7 @@ impl Board {
         self.reindex();
         for i in &out {
             self.changes.index = true;
+            self.changes.before(i);
             self.changes.remove(&i.id);
             // Its other places have one fewer now.
             self.changed_file(&i.file);
@@ -241,8 +290,10 @@ impl Board {
     fn reindex(&mut self) {
         self.by_id.clear();
         self.by_file.clear();
+        self.by_n.clear();
         for (n, i) in self.index.items.iter().enumerate() {
             self.by_id.insert(i.id.clone(), n);
+            self.by_n.insert(i.n, i.id.clone());
             self.by_file.entry(i.file.clone()).or_default().push(i.id.clone());
         }
     }

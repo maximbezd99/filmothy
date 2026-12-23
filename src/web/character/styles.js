@@ -1,6 +1,6 @@
 // The styles a character can be drawn in: the pack's, and the user's own, which are kept with the board.
 
-import { api } from '../core/api.js';
+import { api, onBoard } from '../core/api.js';
 import { state } from '../core/state.js';
 import { undoLog } from '../core/undo.js';
 
@@ -16,7 +16,7 @@ export const styleOf = (pack, id) => [...builtIn(pack), ...own().map(mine)].find
 // `chosen`: the id of the one it has now.
 export const stylesFor = (pack, chosen) => [...builtIn(pack), ...own().filter((s) => !s.removed || s.id === chosen).map(mine)];
 
-const url = (id) => '/api/styles/' + encodeURIComponent(id);
+const url = (id) => onBoard('/styles/' + encodeURIComponent(id));
 
 function keep(style) {
   const all = own(), known = all.some((s) => s.id === style.id);
@@ -31,7 +31,7 @@ function record(label, id, before, after) {
 }
 
 export async function addStyle(name, description) {
-  const style = keep(await api('POST', '/api/styles', { name, description }));
+  const style = keep(await api('POST', onBoard('/styles'), { name, description }));
   record('Add style', style.id, { removed: true }, { removed: false });
   return style;
 }

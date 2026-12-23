@@ -120,6 +120,11 @@ impl Board {
         if item.kind.is_words() { self.read_text(item) } else { Arc::from("") }
     }
 
+    /// Of an item, as last seen.
+    pub fn middle(&self, item: &Item) -> (f64, f64) {
+        if item.kind.is_words() { item.middle(&self.kept_text(item)) } else { item.middle("") }
+    }
+
     pub fn stamp(&self, item: &Item, fresh: bool) -> Option<Stamp> {
         self.look(item, fresh).0
     }

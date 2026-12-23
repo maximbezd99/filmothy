@@ -37,7 +37,7 @@ pub struct NewTimeline {
     pub fps: Option<u32>,
     /// `#rrggbb` behind everything (default black).
     pub background: Option<String>,
-    /// Edits to make at once, e.g. clips to put on it (see `POST /api/timelines/{id}/edit`).
+    /// Edits to make at once, e.g. clips to put on it (see `POST /api/boards/{board}/timelines/{id}/edit`).
     #[serde(default)]
     #[schema(value_type = Vec<Op>)]
     pub ops: Vec<serde_json::Value>,
@@ -137,18 +137,16 @@ impl AppState {
         }
         let name = b.name.unwrap_or_default();
         let ops = crate::board::timeline::read_ops(b.ops)?;
+        self.know_lengths(&ops).await?;
         self.write(|board| {
-            let item = board.add_timeline(&name, tl, b.place)?;
-            if !ops.is_empty() {
-                match board.try_edit(&item.id, None, &ops, None).and_then(|e| board.keep_edit(&e).map(|_| e)) {
-                    Ok(e) => self.edits_done.history.record(&item.id, &e.before, &e.after, &e.did),
-                    Err(e) => {
-                        if let Err(d) = board.delete(&item.id) {
-                            eprintln!("Timeline {} whose clips couldn't be put on it is left on the board: {d}", item.id);
-                        }
-                        return Err(e);
-                    }
-                }
+            let (item, edited) = board.atomically(|board| {
+                let item = board.add_timeline(&name, tl, b.place)?;
+                let edited = if ops.is_empty() { None } else { Some(board.try_edit(&item.id, None, &ops, None)?) };
+                if let Some(e) = &edited { board.keep_edit(e)? }
+                Ok((item, edited))
+            })?;
+            if let Some(e) = edited {
+                self.edits_done.history.record(&item.id, &e.before, &e.after, &e.did);
             }
             Ok(item_value(board, board.item(&item.id).unwrap()))
         }).await
@@ -158,7 +156,17 @@ impl AppState {
         self.read(|b| { let (item, tl) = b.timeline(id)?; Ok(describe::view(b, &item, tl)) }).await
     }
 
+    /// In words, only the clips between `from` and `to` (seconds).
+    pub async fn timeline_part(&self, id: &str, from: f64, to: f64) -> Result<String> {
+        self.read(|b| {
+            let (item, tl) = b.timeline(id)?;
+            let v = describe::view(b, &item, tl);
+            Ok(describe::summary(&item, &v.timeline.timeline, &v.clips, Some((from, to))))
+        }).await
+    }
+
     pub async fn timeline_since(&self, id: &str, since: Option<u64>) -> Result<TimelineView> {
+        let id = &*self.item_id(id).await?;
         let mut v = self.timeline_view(id).await?;
         if let Some(rev) = since {
             v.since = Some(self.since(id, rev).await?);
@@ -185,6 +193,8 @@ impl AppState {
         if ops.is_empty() && how.revert_to.is_none() {
             return Err(Error::invalid("give at least one edit in ops (or revert_to, a revision to go back to)"));
         }
+        let id = &*self.item_id(id).await?;
+        self.know_lengths(ops).await?;
         let base = match how.revert_to {
             Some(r) => Some(self.edits_done.history.at(id, r).ok_or_else(|| Error::invalid(format!(
                 "revision {r} of this timeline isn't kept: {} (see get_timeline with since)", self.edits_done.history.kept(id))))?),
@@ -194,7 +204,9 @@ impl AppState {
         let out = |b: &crate::board::Board, e: &Edited, dry_run: bool| {
             let lines = changes(&e.before, &e.after, &|c| describe::clip_name(b, c));
             let did = back.iter().cloned().chain(e.did.iter().cloned()).collect();
-            EditOut { did, changes: describe::bounded(lines, CHANGES), dry_run, view: describe::view(b, &e.item, e.after.clone()) }
+            let mut after = e.after.clone();
+            if dry_run { after.rev = e.before.rev }
+            EditOut { did, changes: describe::bounded(lines, CHANGES), dry_run, view: describe::view(b, &e.item, after) }
         };
         if how.dry_run {
             let tried = self.read(|b| Ok(b.try_edit(id, base, ops, rev).map(|e| out(b, &e, true)))).await?;
@@ -236,7 +248,7 @@ impl AppState {
         self.write(|b| {
             let (_, before) = b.timeline(id)?;
             let (item, tl) = b.replace_timeline(id, tl, rev)?;
-            self.edits_done.history.record(id, &before, &tl, &["put back whole".to_string()]);
+            self.edits_done.history.record(&item.id, &before, &tl, &["put back whole".to_string()]);
             Ok(describe::view(b, &item, tl))
         }).await
     }

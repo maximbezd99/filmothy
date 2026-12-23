@@ -16,12 +16,15 @@ base64 = "0.23.1"
 clap = { version = "4", features = ["derive", "env"] }
 dirs = "7.0.0"
 futures-core = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+fancy-regex = { version = "0.22.0", default-features = false, features = ["std", "unicode", "perf"] }
 getrandom = "0.4"
 half = "2"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 imagesize = "0.15.0"
 mp4 = "0.14"
 notify = "9.0.1"
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-perl", "perf"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 rusty_h264-decoder = "0.7"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -70,6 +73,12 @@ path = "evals/timeline.rs"
 [[test]]
 name = "agent_timeline"
 path = "evals/agent_timeline.rs"
+
+# The board as assistants use it over MCP (evals/): how long every tool's answers are, on small boards and huge ones,
+# and how long they take. evals/agent_board/run.js has real assistants do everyday jobs.
+[[test]]
+name = "agent_board"
+path = "evals/agent_board.rs"
 
 # The preview's cost, measured against its targets (evals/): CPU, memory, how soon it shows.
 # Left out of `cargo test`: run it with `cargo test --release --test preview -- --ignored`.

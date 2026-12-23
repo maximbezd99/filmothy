@@ -77,11 +77,11 @@ const byClock = (w) => w.beeps.map((b) => onClock(w, w.clock, b)).filter(Boolean
 const pairs = (w) => w.beeps.map((b) => onClock(w, w.frames, b)).filter((x) => x && w.flashes.some((f) => Math.abs(f - x[0]) < 0.05));
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'sync' });
+  await api('POST', '/api/boards', { name: 'sync' });
   const [beeps, hum] = await uploadAll([['beeps.mp4', made(SECS)], ['hum.mp4', made(SECS, true)]]);
   // Each clip starts on a whole second of the video, so that its flashes stay on whole seconds.
   const clip = (start, from) => ({ op: 'add_clip', item: beeps.id, track: 'V1', start, from, duration: CLIP });
-  const tl = await api('POST', '/api/timelines', { name: 'Sync', size: '320x180', fps: 25, x: 0, y: 0, ops: [
+  const tl = await api('POST', '/timelines', { name: 'Sync', size: '320x180', fps: 25, x: 0, y: 0, ops: [
     clip(0, 0), clip(CLIP, 30), clip(2 * CLIP, 5), clip(3 * CLIP, 40),
     { op: 'add_clip', item: hum.id, track: 'A1', start: 0, duration: 4 * CLIP }] });
   const hummed = tl.timeline.tracks.find((t) => t.clips.some((c) => c.item === hum.id));

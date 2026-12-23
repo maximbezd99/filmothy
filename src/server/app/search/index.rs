@@ -45,32 +45,26 @@ fn picture_key<'a>(buf: &'a mut String, file: &str) -> &'a str {
 
 /// By file. Kept, so that a search doesn't hash every text.
 #[derive(Default)]
-pub struct TextKeys {
-    root: PathBuf,
-    keys: HashMap<String, (Arc<str>, String)>,
-}
+pub struct TextKeys(HashMap<String, (Arc<str>, String)>);
 
 pub fn with_text_keys<T>(kept: &Mutex<TextKeys>, b: &Board, f: impl FnOnce(&HashMap<String, (Arc<str>, String)>) -> T) -> T {
-    let mut k = kept.lock().unwrap();
-    if k.root != b.root() {
-        *k = TextKeys { root: b.root().to_path_buf(), keys: HashMap::new() };
-    }
+    let TextKeys(keys) = &mut *kept.lock().unwrap();
     let mut on = HashSet::new();
     for it in b.items().iter().filter(|i| i.kind == Kind::Text) {
         let text = b.kept_text(it);
         if text.trim().is_empty() {
-            k.keys.remove(&it.file);
+            keys.remove(&it.file);
             continue;
         }
         on.insert(it.file.as_str());
-        match k.keys.get_mut(&it.file) {
+        match keys.get_mut(&it.file) {
             Some((t, _)) if Arc::ptr_eq(t, &text) => {}
             Some(e) => *e = (text.clone(), text_key(&text)),
-            None => { k.keys.insert(it.file.clone(), (text.clone(), text_key(&text))); }
+            None => { keys.insert(it.file.clone(), (text.clone(), text_key(&text))); }
         }
     }
-    k.keys.retain(|f, _| on.contains(f.as_str()));
-    f(&k.keys)
+    keys.retain(|f, _| on.contains(f.as_str()));
+    f(keys)
 }
 
 pub fn wanted(kept: &Mutex<TextKeys>, b: &Board, st: &Store, failed: &HashSet<String>, only: Option<&HashSet<String>>) -> Vec<(String, Source)> {

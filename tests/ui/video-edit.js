@@ -19,7 +19,7 @@ async function likeness([shot, id, t]) {
   };
   const frame = async (at) => {
     const img = new Image();
-    img.src = `/api/timelines/${id}/frame?t=${at}&width=${w}`;
+    img.src = `/api/boards/${filmothy.board.id}/timelines/${id}/frame?t=${at}&width=${w}`;
     await img.decode();
     return pixels(img);
   };
@@ -129,7 +129,7 @@ async function splitAndMute({ p, T, tl, at, rulerY, get }, clip) {
   await p.locator(`${T}.tl-head:has-text("A1") .tl-muted`).click();
   await wait(SAVED);
   ok('muted', (await get()).timeline.tracks.find((t) => t.name === 'A1').muted === true);
-  await api('POST', `/api/timelines/${tl.id}/edit`, { ops: [{ op: 'add_track', kind: 'video', name: 'Titles' }] });
+  await api('POST', `/timelines/${tl.id}/edit`, { ops: [{ op: 'add_track', kind: 'video', name: 'Titles' }] });
   await wait(1500);
   ok('an edit from elsewhere shows', await p.locator(`${T}.tl-head:has-text("Titles")`).count() === 1);
 }
@@ -193,20 +193,20 @@ async function wheel({ p, T }) {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'edit' });
+  await api('POST', '/api/boards', { name: 'edit' });
   const [clip, tone] = await uploadAll(
     [['clip.mp4', readFile('clip.mp4')], ['tone.wav', wav(2, (s) => 0.27 * Math.sin(2600 * s) * (1 + Math.sin(2 * s)))]],
     (it) => (it.kind === 'audio' ? it.wave : it.seconds)
   );
-  const words = await api('POST', '/api/texts', { text: 'Hello', x: 500, y: 700 });
-  const tl = await api('POST', '/api/timelines', {
+  const words = await api('POST', '/texts', { text: 'Hello', x: 500, y: 700 });
+  const tl = await api('POST', '/timelines', {
     name: 'Cut', aspect: '16:9', x: 500, y: 0, ops: [{ op: 'add_clip', item: clip.id }, { op: 'add_clip', item: tone.id }],
   });
   const p = await open(), H = timeline(p, tl.id), T = H.sel;
   // Where things are on screen, at the board's zoom now.
   const layout = async () => {
     const ruler = await p.locator(T + '.tl-ruler').boundingBox(), k = (await p.locator(T + '.tl-clip').first().boundingBox()).width / CLIP;
-    return { p, T, H, tl, k, at: (s) => ruler.x + s * k, rulerY: ruler.y + 8, get: () => api('GET', '/api/timelines/' + tl.id) };
+    return { p, T, H, tl, k, at: (s) => ruler.x + s * k, rulerY: ruler.y + 8, get: () => api('GET', '/timelines/' + tl.id) };
   };
   await focus(p, tl.id);
   ok('tracks drawn', (await p.locator(T + '.tl-head').count()) === 2 && (await p.locator(T + '.tl-clip').count()) === 2);

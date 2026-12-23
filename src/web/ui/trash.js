@@ -58,7 +58,7 @@ function header(noun, erase, close) {
 // Load it now, and again whenever something changed while it's open. It closes when another board is
 // opened, or this one closed: it's not that one's trash.
 function keepLoaded(box, close, load, show, failed) {
-  const path = state.board?.path ?? null;
+  const board = state.board;
   let shown = null, rev = null;
   const reload = async () => {
     try {
@@ -69,7 +69,7 @@ function keepLoaded(box, close, load, show, failed) {
     } catch (err) { if (box.isConnected && !shown) failed(err); }
   };
   const synced = (r) => {
-    if (box.isConnected && path !== r.path) close();
+    if (box.isConnected && board !== state.board) close();
     if (!box.isConnected) {
       hooks.synced = hooks.synced.filter((f) => f !== synced);
       return;

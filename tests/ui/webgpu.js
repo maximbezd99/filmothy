@@ -17,7 +17,7 @@ const showFirstPage = (page) => page.evaluate(() => filmothy.showPage(filmothy.b
 const pointAway = (page) => page.mouse.move(20, 400);
 const countElements = (page) => page.evaluate(() => filmothy.nodes.size);
 const isDrawnAsCard = (page, id) => page.evaluate((id) => filmothy.scene.drawn.has(id), id);
-const savedItem = async (id) => (await api('GET', '/api/board')).items.find((item) => item.id === id);
+const savedItem = async (id) => (await api('GET', '')).items.find((item) => item.id === id);
 
 // Where an item is on the screen: the middle of its width, `down` board px from its top.
 const placeOf = (page, id, down = 20) => page.evaluate(([id, down]) => {
@@ -108,19 +108,19 @@ async function checkAgentsChanges(page, id) {
     look();
   }, id);
   const changedAt = Date.now();
-  await api('PATCH', '/api/items/' + id, { text: 'by an agent' });
+  await api('PATCH', '/items/' + id, { text: 'by an agent' });
   await page.waitForFunction(() => shown);
   const took = Date.now() - changedAt;
   ok('an agent’s change shows', took < 400, took + ' ms');
   ok('without elements', await countElements(page) === 0);
 
   const { x, y } = await savedItem(id);
-  const upper = await api('POST', '/api/texts', { text: 'on top of it', x: x + 10, y: y + 5, w: 200 });
+  const upper = await api('POST', '/texts', { text: 'on top of it', x: x + 10, y: y + 5, w: 200 });
   await page.waitForFunction((id) => filmothy.scene.drawn.has(id), upper.id);
   await page.mouse.move(...await placeOf(page, upper.id));
   ok('the upper one is pointed at', await page.evaluate(() => filmothy.hovered) === upper.id);
   await pointAway(page);
-  await api('DELETE', '/api/items/' + upper.id);
+  await api('DELETE', '/items/' + upper.id);
   await page.waitForFunction((id) => !filmothy.items.has(id), upper.id);
   await page.waitForTimeout(100);
   ok('removed at once', !(await isDrawnAsCard(page, upper.id)));
@@ -175,7 +175,7 @@ async function mouse() {
   const page = await open(DESKTOP);
   await showFirstPage(page);
   await page.mouse.move(5, 400);
-  const { id } = await api('POST', '/api/texts', { text: 'hello there', x: 90000, y: 90000, w: 300 });
+  const { id } = await api('POST', '/texts', { text: 'hello there', x: 90000, y: 90000, w: 300 });
   await page.waitForFunction((id) => filmothy.items.has(id), id);
   await bringTo(page, id, .8);
   await waitTillStill(page);
@@ -368,9 +368,9 @@ async function checkZones(withTouch) {
   if (withTouch) await dragWithFinger(page, touch, zone.place, 33);
   else await drag(page, zone.place, [x + 33, y], 5);
   await page.waitForTimeout(600);
-  const saved = (await api('GET', '/api/board')).zones.find(({ id }) => id === zone.id), moved = saved.x - zone.zoneX;
+  const saved = (await api('GET', '')).zones.find(({ id }) => id === zone.id), moved = saved.x - zone.zoneX;
   ok(name + 'dragged by its name', Math.abs(moved - 100) <= 2, moved);
-  await api('PATCH', '/api/zones/' + zone.id, { x: zone.zoneX });
+  await api('PATCH', '/zones/' + zone.id, { x: zone.zoneX });
   await page.waitForTimeout(400);
   if (withTouch) await checkPinch(page, touch, name);
   await page.context().close();
@@ -378,14 +378,14 @@ async function checkZones(withTouch) {
 
 async function checkNamesFreed() {
   const page = await open(DESKTOP), countNames = () => page.evaluate(() => filmothy.scene.stats().names);
-  const [{ x, y, page: on }] = (await api('GET', '/api/board')).items;
+  const [{ x, y, page: on }] = (await api('GET', '')).items;
   await page.evaluate((id) => filmothy.showPage(id), on);
-  await bringTo(page, (await api('GET', '/api/board')).items[0].id, .5);
+  await bringTo(page, (await api('GET', '')).items[0].id, .5);
   await waitTillStill(page);
-  const before = await countNames(), zone = await api('POST', '/api/zones', { tag: 'short-lived', page: on, x, y, w: 600, h: 400 });
+  const before = await countNames(), zone = await api('POST', '/zones', { tag: 'short-lived', page: on, x, y, w: 600, h: 400 });
   const reaches = (count) => page.waitForFunction((n) => filmothy.scene.stats().names === n, count).then(() => true, () => false);
   const made = await reaches(before + 1);
-  await api('DELETE', '/api/zones/' + zone.id);
+  await api('DELETE', '/zones/' + zone.id);
   ok('a deleted zone’s name leaves the graphics card', made && await reaches(before), [before, made, await countNames()]);
   await page.context().close();
 }

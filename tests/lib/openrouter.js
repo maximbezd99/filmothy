@@ -1,5 +1,6 @@
 // Stands in for OpenRouter, so that tests cost nothing.
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { png, sizeOf } = require('./pictures');
 const FILES = path.join(__dirname, '../files/');
 
 const KEY = 'testkey', SIGNED_IN_KEY = 'sk-or-signed1234';
@@ -8,9 +9,22 @@ const PLAIN_MODEL = {
   supported_parameters: { aspect_ratio: { values: ['1:1'] }, input_references: { max: 4 } },
 };
 
-/// A prompt can say REFUSE, FAIL, NEED<n> (asked n times before it's done), SLOW<n> (answered after n ms), NOTHING or ELSEWHERE.
-/// `elsewhere`: another server's address, which answers then point to.
-exports.start = async ({ models = [], elsewhere, log } = {}) => {
+// Those of the model that PLAIN_MODEL is named after.
+const RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+
+/// As real models do it: in the shape that's asked for, or as near as they come to the first reference's.
+function shaped(r) {
+  const of = (ratio) => ratio.split(':').reduce((w, h) => w / h), [first] = r.input_references || [];
+  const [w, h] = first ? sizeOf(Buffer.from(first.image_url.url.split(',')[1], 'base64')) : [1, 1];
+  const off = (ratio) => Math.abs(Math.log(of(ratio) / (w / h)));
+  const shape = of(r.aspect_ratio || RATIOS.reduce((a, b) => (off(b) < off(a) ? b : a)));
+  return png(Math.round(512 * Math.sqrt(shape)), Math.round(512 / Math.sqrt(shape)));
+}
+
+/// A prompt can say REFUSE, FAIL, NEED<n> (asked n times before it's done), SLOW<n> (answered after n ms), DRAWING (an SVG), NOTHING or ELSEWHERE.
+/// `elsewhere`: another server's address, which answers then point to. `shapes`: images come as `shaped`, not all tall.
+exports.start = async ({ models = [], elsewhere, log, shapes } = {}) => {
+  const plain = shapes ? { ...PLAIN_MODEL, supported_parameters: { ...PLAIN_MODEL.supported_parameters, aspect_ratio: { values: RATIOS } } } : PLAIN_MODEL;
   const jobs = new Map(), codes = new Map(), asked = [], signIns = [];
   // What each picture shows, in words, by its bytes in base64.
   const pictures = new Map(), embedded = [];
@@ -29,7 +43,7 @@ exports.start = async ({ models = [], elsewhere, log } = {}) => {
 
     if (req.method === 'GET') {
       if (at === '/videos/models') return out(fs.readFileSync(FILES + 'video-models.json'));
-      if (at === '/images/models') return out({ data: [PLAIN_MODEL, ...models] });
+      if (at === '/images/models') return out({ data: [plain, ...models] });
       if ((m = /^\/images\/models\/(.+)\/endpoints$/.exec(at))) {
         const { pricing } = models.find((x) => x.id === m[1]) || {};
         return pricing ? out({ endpoints: [{ pricing }] }) : error(404, 'nope');
@@ -82,13 +96,17 @@ exports.start = async ({ models = [], elsewhere, log } = {}) => {
     if (slow) await new Promise((ok) => setTimeout(ok, +slow[1]));
     if (r.prompt.includes('REFUSE')) return error(403, 'Prompt was flagged');
     if (at === '/images') {
-      const data = r.prompt.includes('NOTHING') ? [] : [{ b64_json: fs.readFileSync(FILES + 'tall.png').toString('base64') }];
+      const drawing = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
+      const made = r.prompt.includes('DRAWING') ? drawing : shapes ? shaped(r) : fs.readFileSync(FILES + 'tall.png');
+      const data = r.prompt.includes('NOTHING') ? [] : [{ b64_json: made.toString('base64') }];
       return out({ data, usage: { cost: 0.04 } }, 200, 'application/json', { 'x-provider-name': 'Stand-in', 'x-generation-id': 'gen-1' });
     }
     const id = `job-${jobs.size + 1}-${Date.now()}`;
     jobs.set(id, { polls: 0, prompt: r.prompt, need: +(/NEED(\d+)/.exec(r.prompt)?.[1] || 4) });
     out({ id, polling_url: `${r.prompt.includes('ELSEWHERE') ? elsewhere : base}/videos/${id}`, status: 'pending' }, 202);
   });
+  // Or it hangs up on the app now and then, just as that asks for something.
+  server.keepAliveTimeout = server.headersTimeout = server.requestTimeout = 0;
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + server.address().port;
   return { base, asked, signIns, pictures, embedded, close: () => { server.closeAllConnections?.(); server.close(); } };

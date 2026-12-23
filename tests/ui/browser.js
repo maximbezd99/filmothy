@@ -68,7 +68,7 @@ async function newPage(options, timeout = 8000) {
   return page;
 }
 
-async function openBoard(page, url = BASE) {
+async function openBoard(page, url = boardUrl()) {
   await page.goto(url);
   await page.evaluate(() => filmothy.scriptsReady);
 }
@@ -115,15 +115,26 @@ const touchWith = (session) => (type, points) =>
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const request = (method, url, body) =>
-  fetch(BASE + url, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
-const api = async (method, url, body) => (await request(method, url, body)).json();
+// The board the test is on, by its id: the one it made last, or the large one it was given.
+let board = process.env.BOARD;
+const boardUrl = (id = board) => `${BASE}/#${id}`;
+// `path`: '/items', or '' for the board itself.
+const on = (path) => `/api/boards/${board}${path}`;
+const OF_NO_BOARD = /^\/(api|files|trash\/|mcp|openapi)/;
+
+const request = (method, url, body) => fetch(BASE + (OF_NO_BOARD.test(url) ? url : on(url)),
+  { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+const api = async (method, url, body) => {
+  const answer = await (await request(method, url, body)).json();
+  if (method === 'POST' && url === '/api/boards') board = answer.id;
+  return answer;
+};
 
 const readFile = (name) => fs.readFileSync(path.join(FILES, name));
 
-// Adds a file to the board, one of tests/files unless there are `bytes`. `query`: where, and what else /api/images takes.
+// Adds a file to the board, one of tests/files unless there are `bytes`. `query`: where, and what else /images takes.
 async function upload(name, query = {}, bytes = readFile(name)) {
-  const response = await fetch(`${BASE}/api/images?${new URLSearchParams({ name, ...query })}`, { method: 'POST', body: bytes });
+  const response = await fetch(`${BASE}${on('/images')}?${new URLSearchParams({ name, ...query })}`, { method: 'POST', body: bytes });
   return response.json();
 }
 
@@ -132,12 +143,15 @@ async function itemWithStill(id) {
   let item = {};
   for (let i = 0; i < 40 && !item.poster; i++) {
     await wait(100);
-    item = await api('GET', '/api/items/' + id);
+    item = await api('GET', '/items/' + id);
   }
   return item;
 }
 
-async function callTool(name, args = {}) {
+const NEED_NO_BOARD = ['list_boards', 'create_board', 'get_user_screen', 'list_models'];
+
+async function callTool(name, given = {}) {
+  const args = NEED_NO_BOARD.includes(name) ? given : { board, ...given };
   const response = await fetch(BASE + '/mcp', {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
@@ -151,8 +165,11 @@ async function mcp(name, args) {
   const { result, error } = await callTool(name, args);
   if (!result) return { error: error.message };
   const { text } = result.content[0];
-  return result.isError ? { error: text } : JSON.parse(text);
+  return result.isError ? { error: text } : text;
 }
+
+// What a list of edits did, or { error }.
+const edit = (...ops) => mcp('edit_board', { ops });
 
 const ok = (name, passed, detail = '') =>
   console.log(passed ? 'ok  ' : 'FAIL', name, typeof detail === 'string' ? detail : JSON.stringify(detail));
@@ -165,6 +182,6 @@ function run(suite) {
 }
 
 module.exports = {
-  BASE, FILES, PHONE, chromium: { launch }, installed, errors, newPage, openBoard, shot, itemSelector, setView, countMissing, waitTillStill, centerOf,
-  drag, touchWith, wait, request, api, readFile, upload, itemWithStill, callTool, mcp, ok, run,
+  BASE, FILES, PHONE, boardUrl, on, chromium: { launch }, installed, errors, newPage, openBoard, shot, itemSelector, setView, countMissing, waitTillStill,
+  centerOf, drag, touchWith, wait, request, api, readFile, upload, itemWithStill, callTool, mcp, edit, ok, run,
 };

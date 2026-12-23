@@ -27,7 +27,7 @@ pub struct NewCharacter {
 #[derive(Deserialize, ToSchema, Default)]
 pub struct CharacterPatch {
     /// How it's drawn: one of the pack's styles, or of the board's own (`styles` of
-    /// `GET /api/board`), by id or name.
+    /// the board), by id or name.
     pub style: Option<String>,
     /// What the sheet shows: one of the pack's `formats`, by id.
     pub format: Option<String>,
@@ -108,7 +108,7 @@ fn view(b: &Board, pack: &Pack, item: &Item, c: Character, did: Vec<String>) -> 
     let missing = c.traits.iter().filter(|(k, _)| !said.iter().any(|s| s.category == **k)).map(|(k, t)| format!("{k}: {}", t.item)).collect();
     Ok(CharacterView {
         id: item.id.clone(), name: item.caption.clone(), prompt: prompt(pack, &look, format, &c), aspect_ratio: format.aspect_ratio.clone(),
-        url: files_url(&item.file), character: c, style_name, said, did, missing,
+        url: files_url(b.id(), &item.file), character: c, style_name, said, did, missing,
     })
 }
 

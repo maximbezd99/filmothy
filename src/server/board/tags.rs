@@ -25,7 +25,7 @@ impl Board {
     }
 
     pub fn update_tag(&mut self, key: &str, name: Option<&str>, color: Option<TagColor>, skip: Option<bool>) -> Result<Tag> {
-        let id = self.find_tag(key).ok_or_else(|| Error::not_found("no such tag"))?.id.clone();
+        let id = self.tag_named(key)?.id.clone();
         let name = name.and_then(tag_name);
         if let Some(n) = &name
             && self.index.tags.iter().any(|t| t.id != id && t.name.eq_ignore_ascii_case(n)) {
@@ -48,13 +48,11 @@ impl Board {
         let before = self.index.tags.len();
         self.index.tags.retain(|t| t.id != id);
         if self.index.tags.len() == before {
-            return Err(Error::not_found("no such tag"));
+            return Err(Error::not_found("there's no such tag"));
         }
-        let had: Vec<String> = self.index.items.iter_mut()
-            .filter(|i| i.tags.iter().any(|t| t == id))
-            .map(|i| { i.tags.retain(|t| t != id); i.id.clone() })
-            .collect();
+        let had: Vec<String> = self.index.items.iter().filter(|i| i.tags.iter().any(|t| t == id)).map(|i| i.id.clone()).collect();
         for i in had {
+            self.item_mut(&i).unwrap().tags.retain(|t| t != id);
             self.changed(&i);
         }
         let zones: Vec<_> = self.index.zones.iter().filter(|z| z.tag == id).cloned().collect();

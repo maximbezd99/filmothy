@@ -1,8 +1,8 @@
 //! What's been deleted: listed, put back, and erased once it has been there for `KEPT_FOR`.
 
 use super::{AppState, BoardSummary, Shared, TrashedBoard, TrashedItem, views::trashed_item};
-use crate::board::{Board, now, real_path};
-use crate::error::{Error, Result};
+use crate::board::{Board, now};
+use crate::error::Result;
 use std::time::Duration;
 
 const EVERY: Duration = Duration::from_secs(3600);
@@ -25,11 +25,11 @@ fn told(tidied: Result<()>) {
 }
 
 impl AppState {
-    /// Of the open board, the last deleted first.
+    /// The last deleted first.
     pub async fn trashed_items(&self) -> Result<Vec<TrashedItem>> {
         self.write(|b| {
             told(b.tidy_trash(now()));
-            Ok(b.trash().iter().rev().map(|g| trashed_item(b, g)).collect())
+            Ok(b.trash().rev().map(|g| trashed_item(b, g)).collect())
         }).await
     }
 
@@ -37,27 +37,26 @@ impl AppState {
     pub async fn trashed_boards(&self) -> Vec<TrashedBoard> {
         let _app = self.app.lock().await;
         told(self.tidy_library());
-        self.library.trash().all().iter().rev().map(|g| {
-            let peek = self.library.trashed_dir(&g.name).ok().and_then(|d| self.library.peek(&d));
+        self.library.trashed().into_iter().map(|(id, g)| {
+            let peek = self.library.peek(&self.library.trash().path(&g.name));
             TrashedBoard {
-                name: g.was.clone(),
-                folder: g.name.clone(),
+                id,
                 count: peek.as_ref().map_or(0, |p| p.count),
                 previews: peek.map(|p| p.previews).unwrap_or_default(),
                 at: g.at,
                 until: g.until(),
+                name: g.was,
             }
         }).collect()
     }
 
-    pub async fn restore_board(&self, folder: &str) -> Result<BoardSummary> {
+    pub async fn restore_board(&self, id: &str) -> Result<BoardSummary> {
         let app = self.app.lock().await;
-        let name = self.library.restore(folder)?;
+        self.library.restore(id)?;
         self.clock.tick();
-        self.boards_of(&app).into_iter().find(|b| b.name == name).ok_or_else(|| Error::not_found("the board disappeared"))
+        self.summary(&app, id)
     }
 
-    /// Of the open board.
     pub async fn empty_trash(&self) -> Result<()> {
         self.write(Board::empty_trash).await
     }
@@ -76,20 +75,18 @@ impl AppState {
         Ok(())
     }
 
-    /// The library's, and that of every board, open or not.
+    /// The library's, and that of every board.
     async fn tidy_trash(&self) {
         let mut app = self.app.lock().await;
         told(self.tidy_library());
-        let open = app.board().map(|b| b.root().to_path_buf());
-        for dir in self.library.names().iter().map(|n| self.library.dir.join(n)) {
-            if Board::is_board(&dir) && real_path(&dir).ok() != open && Board::trash_due(&dir, now()) {
+        for b in self.library.all() {
+            if let Some(on) = app.boards.get_mut(&b.id) {
+                told(on.board.tidy_trash(now()));
+                told(self.commit(on).map(|_| ()));
+            } else if Board::is_board(&b.root) && Board::trash_due(&b.root, now()) {
                 // Opening a board tidies its trash.
-                told(Board::open(&dir).map(|_| ()));
+                told(Board::open(&b.root).map(|_| ()));
             }
-        }
-        if let Some(open) = app.open.as_mut() {
-            told(open.board.tidy_trash(now()));
-            told(self.commit(open));
         }
     }
 }

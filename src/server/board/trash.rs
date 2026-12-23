@@ -1,12 +1,13 @@
 //! A `.trash` folder: a board's holds the files of its deleted items, the library's whole boards.
 //! What the folder holds is what's in the trash. `.deleted.json` in it says since when, and what each was.
 
+use super::changes::Effect;
 use super::{Board, FRAMES_DIR, Item, Kind, POSTERS_DIR, now, resolve_in};
 use super::names::{move_to, unique_path};
 use crate::error::{Error, Result};
 use crate::media::{mp4::video_info, sniff::{ext_of, has_ext}, thumbs};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{collections::HashSet, fs, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}};
 
 pub const TRASH_DIR: &str = ".trash";
 const RECORDS: &str = ".deleted.json";
@@ -14,7 +15,7 @@ const RECORDS: &str = ".deleted.json";
 /// In seconds. The page says the same (src/web/ui/trash.js).
 pub const KEPT_FOR: u64 = 7 * 24 * 3600;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Gone<T> {
     /// Its name in the folder.
     pub name: String,
@@ -29,9 +30,38 @@ impl<T> Gone<T> {
     }
 }
 
+/// In the order they were deleted, and by name.
+#[derive(Clone)]
+pub(super) struct Records<T> {
+    all: BTreeMap<u64, Gone<T>>,
+    by_name: HashMap<String, u64>,
+}
+
+impl<T> Records<T> {
+    fn of(gone: Vec<Gone<T>>) -> Records<T> {
+        let mut r = Records { all: BTreeMap::new(), by_name: HashMap::new() };
+        gone.into_iter().for_each(|g| r.add(g));
+        r
+    }
+
+    /// Someone may have taken out another by this name: that one is forgotten.
+    fn add(&mut self, g: Gone<T>) {
+        self.forget(&g.name);
+        let at = self.all.last_key_value().map_or(0, |(n, _)| n + 1);
+        self.by_name.insert(g.name.clone(), at);
+        self.all.insert(at, g);
+    }
+
+    fn forget(&mut self, name: &str) {
+        if let Some(at) = self.by_name.remove(name) {
+            self.all.remove(&at);
+        }
+    }
+}
+
 pub struct Trash<T> {
     dir: PathBuf,
-    gone: Vec<Gone<T>>,
+    pub(super) gone: Records<T>,
     unsaved: bool,
 }
 
@@ -39,7 +69,7 @@ impl<T: Serialize + DeserializeOwned + Clone> Trash<T> {
     pub fn of(root: &Path) -> Trash<T> {
         let dir = root.join(TRASH_DIR);
         let gone = fs::read(dir.join(RECORDS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Trash { dir, gone, unsaved: false }
+        Trash { dir, gone: Records::of(gone), unsaved: false }
     }
 
     /// -> whether there was anything to save.
@@ -49,7 +79,7 @@ impl<T: Serialize + DeserializeOwned + Clone> Trash<T> {
         }
         fs::create_dir_all(&self.dir)?;
         let tmp = self.dir.join(".deleted.json.tmp");
-        fs::write(&tmp, serde_json::to_vec(&self.gone)?)?;
+        fs::write(&tmp, serde_json::to_vec(&self.all().collect::<Vec<_>>())?)?;
         fs::rename(&tmp, self.dir.join(RECORDS))?;
         self.unsaved = false;
         Ok(true)
@@ -59,12 +89,13 @@ impl<T: Serialize + DeserializeOwned + Clone> Trash<T> {
         self.dir.join(name)
     }
 
-    pub fn all(&self) -> &[Gone<T>] {
-        &self.gone
+    /// The last deleted last.
+    pub fn all(&self) -> impl DoubleEndedIterator<Item = &Gone<T>> + ExactSizeIterator {
+        self.gone.all.values()
     }
 
     pub fn get(&self, name: &str) -> Option<&Gone<T>> {
-        self.gone.iter().find(|g| g.name == name)
+        self.gone.all.get(self.gone.by_name.get(name)?)
     }
 
     /// Moves `from` in, to the free place `to` in the folder.
@@ -82,13 +113,12 @@ impl<T: Serialize + DeserializeOwned + Clone> Trash<T> {
     }
 
     pub fn record(&mut self, name: String, was: T, at: u64) {
-        // Someone may have taken out another by this name.
-        self.forget(&name);
-        self.gone.push(Gone { name, at, was });
+        self.gone.add(Gone { name, at, was });
+        self.unsaved = true;
     }
 
     fn forget(&mut self, name: &str) {
-        self.gone.retain(|g| g.name != name);
+        self.gone.forget(name);
         self.unsaved = true;
     }
 
@@ -96,17 +126,16 @@ impl<T: Serialize + DeserializeOwned + Clone> Trash<T> {
     pub fn look(&mut self) -> Vec<String> {
         let there: HashSet<String> = fs::read_dir(&self.dir).into_iter().flatten().flatten()
             .filter_map(|e| e.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
-        let had = self.gone.len();
-        self.gone.retain(|g| there.contains(&g.name));
-        self.unsaved |= self.gone.len() != had;
-        let known: HashSet<&str> = self.gone.iter().map(|g| g.name.as_str()).collect();
-        let mut new: Vec<String> = there.iter().filter(|n| !known.contains(n.as_str())).cloned().collect();
+        for name in self.all().map(|g| g.name.clone()).filter(|n| !there.contains(n)).collect::<Vec<_>>() {
+            self.forget(&name);
+        }
+        let mut new: Vec<String> = there.into_iter().filter(|n| self.get(n).is_none()).collect();
         new.sort();
         new
     }
 
     pub fn due(&self, now: u64) -> Vec<Gone<T>> {
-        self.gone.iter().filter(|g| now >= g.until()).cloned().collect()
+        self.all().filter(|g| now >= g.until()).cloned().collect()
     }
 
     /// What can't be erased stays, to be tried again.
@@ -121,7 +150,7 @@ impl<T: Serialize + DeserializeOwned + Clone> Trash<T> {
 
 impl Board {
     /// The last deleted last.
-    pub fn trash(&self) -> &[Gone<Item>] {
+    pub fn trash(&self) -> impl DoubleEndedIterator<Item = &Gone<Item>> + ExactSizeIterator {
         self.trash.all()
     }
 
@@ -147,7 +176,7 @@ impl Board {
     }
 
     pub fn empty_trash(&mut self) -> Result<()> {
-        self.erase(self.trash.all().to_vec())
+        self.erase(self.trash.all().cloned().collect())
     }
 
     /// All it can, though one of them can't be.
@@ -176,24 +205,28 @@ impl Board {
         let stem = src.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let dest = unique_path(&self.trash.dir, &stem, &ext_of(&src).unwrap_or_default());
         self.trash.put(&src, &dest, item.clone())?;
+        self.changes.files.push(Effect::Trashed(item.file.clone(), dest.file_name().unwrap_or_default().to_string_lossy().into_owned()));
         self.forget(&item.file);
-        Ok(Some(super::names::relative(TRASH_DIR, &dest)))
+        let trashed = super::names::relative(TRASH_DIR, &dest);
+        self.forget(&trashed);
+        Ok(Some(trashed))
     }
 
     /// `trashed`: where it is, as `throw_away` said.
     pub(super) fn take_back(&mut self, item: &Item, trashed: &str, dest: &Path) -> Result<()> {
         let name = trashed.strip_prefix(TRASH_DIR).and_then(|n| n.strip_prefix('/')).unwrap_or_default();
         // Another file may have the name of one that's been erased.
-        let there = self.trash.get(name).is_some_and(|g| g.was.id == item.id) && self.trash.path(name).is_file();
-        if !there {
+        let Some(gone) = self.trash.get(name).filter(|g| g.was.id == item.id && self.trash.path(name).is_file()).cloned() else {
             return Err(Error::not_found("the removed file is no longer in .trash"));
-        }
-        self.trash.take(name, dest)
+        };
+        self.trash.take(name, dest)?;
+        self.changes.files.push(Effect::TookBack(super::names::relative(item.kind.dir(), dest), Box::new(gone)));
+        Ok(())
     }
 
     /// Not those of a newer video by the same name: they're in the same folder.
     fn erase_stills(&self, erased: &[Item]) {
-        let left = self.index.items.iter().chain(self.trash.all().iter().map(|g| &g.was));
+        let left = self.index.items.iter().chain(self.trash.all().map(|g| &g.was));
         let used: HashSet<&str> = left.flat_map(stills).collect();
         let ours = [POSTERS_DIR, FRAMES_DIR].map(|d| self.root.join(d));
         for rel in erased.iter().flat_map(stills).filter(|s| !used.contains(s)) {

@@ -4,7 +4,7 @@ const { api, errors, newPage, ok, openBoard, run, shot, upload, wait } = require
 
 async function waitTillSearchable(count) {
   for (let i = 0; i < 200; i++) {
-    const status = await api('GET', '/api/search');
+    const status = await api('GET', '/search');
     if (status.items === count && status.searchable === count && !status.to_go) return;
     await wait(50);
   }
@@ -19,14 +19,14 @@ function listRows() {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 's' });
-  await api('POST', '/api/pages', { name: 'Clips' });
-  const fox = await api('POST', '/api/texts', { text: 'a red fox asleep in the snow', page: 'Clips', x: 0, y: 0 });
-  await api('POST', '/api/texts', { text: 'a quiet harbour at dawn', x: 0, y: 0 });
-  await api('POST', `/api/items/${fox.id}/show`, { page: 'Default', x: 0, y: 300 });
+  await api('POST', '/api/boards', { name: 's' });
+  await api('POST', '/pages', { name: 'Clips' });
+  const fox = await api('POST', '/texts', { text: 'a red fox asleep in the snow', page: 'Clips', x: 0, y: 0 });
+  await api('POST', '/texts', { text: 'a quiet harbour at dawn', x: 0, y: 0 });
+  await api('POST', `/items/${fox.id}/show`, { page: 'Default', x: 0, y: 300 });
   const video = await upload('shots.mp4', { page: 'Clips', x: 600, y: 0 });
   await waitTillSearchable(4);
-  ok('the board is searchable', (await api('GET', '/api/search')).searchable === 4);
+  ok('the board is searchable', (await api('GET', '/search')).searchable === 4);
 
   const page = await newPage({ viewport: { width: 1300, height: 800 } }, 6000);
   await openBoard(page);
@@ -47,7 +47,7 @@ run(async () => {
   ok('a thing on two pages is one row, with both',
     rows.filter((row) => /^Text/.test(row)).length === 2 && rows.some((row) => /^Text · (Default, Clips|Clips, Default)/.test(row)), rows);
   await shot(page, '1-results');
-  await api('PATCH', '/api/items/' + fox.id, { x: 20 });
+  await api('PATCH', '/items/' + fox.id, { x: 20 });
   await page.waitForFunction((id) => filmothy.all.get(id).x === 20, fox.id);
   const still = [await isReadyToType(), await page.inputValue('#search-input'), (await page.evaluate(listRows)).length];
   ok('a change from elsewhere leaves it open, as it was', still.join() === ['true', 'fox in the snow', rows.length].join(), still);
@@ -88,7 +88,7 @@ run(async () => {
   ok('Ctrl+F opens this search, not the browser’s', await isReadyToType());
   await page.keyboard.press('Escape');
 
-  await api('POST', '/api/texts', { text: 'SLOW: an owl at night', x: 0, y: 600 });
+  await api('POST', '/texts', { text: 'SLOW: an owl at night', x: 0, y: 600 });
   await page.waitForFunction(() => filmothy.$('#search-btn').classList.contains('indexing'), null, { timeout: 4000 });
   const buttonTitle = () => page.evaluate(() => filmothy.$('#search-btn').title);
   const title = await buttonTitle();

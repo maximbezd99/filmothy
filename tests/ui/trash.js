@@ -14,20 +14,20 @@ const loaded = (page) => page.waitForFunction(() => {
 });
 
 async function checkItems(page) {
-  const other = await api('POST', '/api/pages', { name: 'Second' });
-  const text = await api('POST', '/api/texts', { text: 'A line to lose', x: 0, y: 0 });
+  const other = await api('POST', '/pages', { name: 'Second' });
+  const text = await api('POST', '/texts', { text: 'A line to lose', x: 0, y: 0 });
   const picture = await upload('pic.png', { x: 400, y: 0, caption: 'The harbour' }, png(600, 400, () => 120));
-  const away = await api('POST', '/api/texts', { text: 'On the second page', x: 0, y: 0, page: 'Second' });
+  const away = await api('POST', '/texts', { text: 'On the second page', x: 0, y: 0, page: 'Second' });
   await page.waitForFunction((id) => filmothy.all.has(id), away.id);
   await page.click('#trash-btn');
   await page.waitForSelector('.trash-none');
   await page.waitForFunction(() => /Nothing was deleted/.test(document.querySelector('.trash-none')?.textContent));
   ok('empty: it says so', true);
 
-  await api('DELETE', '/api/items/' + text.id);
+  await api('DELETE', '/items/' + text.id);
   await waitForRows(page, 1);
-  await api('DELETE', '/api/items/' + picture.id);
-  await api('DELETE', '/api/items/' + away.id);
+  await api('DELETE', '/items/' + picture.id);
+  await api('DELETE', '/items/' + away.id);
   await waitForRows(page, 3);
   const [first, second, third] = await rows(page);
   ok('what’s deleted while it’s open comes in at once, the latest first',
@@ -65,13 +65,13 @@ const pressIn = (page, text) => page.click(`.trash-head >> text="${text}"`);
 const noteOf = (page) => page.textContent('.trash-note span');
 
 async function checkEmptying(page) {
-  const { id } = await api('POST', '/api/texts', { text: 'Another', x: 0, y: 900 });
+  const { id } = await api('POST', '/texts', { text: 'Another', x: 0, y: 900 });
   await page.click('#trash-btn');
   await waitForRows(page, 1);
   await pressIn(page, 'Empty trash');
   const asked = await noteOf(page);
   await shot(page, '04-empty');
-  await api('DELETE', '/api/items/' + id);
+  await api('DELETE', '/items/' + id);
   await waitForRows(page, 2);
   const now = await noteOf(page);
   ok('it asks first, and keeps count meanwhile', /^Erase 1 item for good/.test(asked) && /^Erase 2 items for good/.test(now), [asked, now]);
@@ -89,13 +89,13 @@ async function checkEmptying(page) {
   await waitForRows(page, 0);
   ok('emptied, with no button left to do it again', !(await page.isVisible('.trash-head >> text="Empty trash"')));
   await page.keyboard.press('Escape');
-  await api('DELETE', '/api/items/' + (await api('POST', '/api/texts', { text: 'One more', x: 0, y: 900 })).id);
+  await api('DELETE', '/items/' + (await api('POST', '/texts', { text: 'One more', x: 0, y: 900 })).id);
 }
 
 async function checkBoards(page) {
   await page.click('#trash-btn');
   await page.waitForSelector('.trash-row');
-  await api('POST', '/api/close');
+  await page.evaluate(() => { location.hash = ''; });
   await page.waitForFunction(() => !document.querySelector('.trash-modal') && !document.querySelector('#home').hidden);
   ok('the window closes with its board', true);
 
@@ -120,7 +120,6 @@ async function checkBoards(page) {
 
 async function checkPhone() {
   const page = await newPage(PHONE);
-  await api('POST', '/api/open', { name: 'bin' });
   await openBoard(page);
   await page.waitForFunction(() => filmothy.board);
   await page.tap('#trash-btn');
@@ -138,7 +137,7 @@ async function checkPhone() {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'bin' });
+  await api('POST', '/api/boards', { name: 'bin' });
   const page = await newPage({ viewport: { width: 1200, height: 800 } });
   await openBoard(page);
   await page.waitForFunction(() => filmothy.board);

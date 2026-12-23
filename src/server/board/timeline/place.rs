@@ -18,6 +18,9 @@ pub enum Mode {
     Insert,
 }
 
+/// An item on the board, by id or else by file.
+pub type Find<'a> = &'a dyn Fn(&str, &str) -> Result<ClipSource>;
+
 #[derive(Clone, Debug)]
 pub struct ClipSource {
     pub kind: Kind,
@@ -41,12 +44,11 @@ pub struct NewClip {
     pub mode: Option<Mode>,
 }
 
-pub fn add_clip(tl: &mut Timeline, find: &dyn Fn(&str, &str) -> Option<ClipSource>, new: NewClip) -> Result<String> {
+pub fn add_clip(tl: &mut Timeline, find: Find, new: NewClip) -> Result<String> {
     let NewClip { item, track, times: [start, duration, from], volume, fit, mode } = new;
     let item = item.as_str();
     let track = track.as_deref();
-    let src = find(item.trim(), "")
-        .ok_or_else(|| Error::invalid(format!("there's no item \"{}\" on the board (find items' ids with search or get_page)", item.trim())))?;
+    let src = find(item.trim(), "")?;
     if src.kind == Kind::Timeline {
         return Err(Error::invalid("a timeline can't be a clip: put its clips on this one, or export it and use the video"));
     }
@@ -56,6 +58,9 @@ pub fn add_clip(tl: &mut Timeline, find: &dyn Fn(&str, &str) -> Option<ClipSourc
         None => first_track(tl, src.kind),
     };
     let from = from.unwrap_or(0.0);
+    if src.kind == Kind::Audio && src.seconds.is_none() && duration.is_none() {
+        return Err(Error::invalid("the length of that sound isn't known: give `duration`"));
+    }
     // In whole frames, rounded down so as not to go past its end.
     let fps = tl.fps as f64;
     let duration = duration.unwrap_or_else(|| src.seconds.map_or(STILL_SECONDS, |s| ((s - from) * fps + 1e-6).floor().max(1.0) / fps));
@@ -82,7 +87,7 @@ pub struct ClipChange {
     pub ripple: bool,
 }
 
-pub fn update_clip(tl: &mut Timeline, find: &dyn Fn(&str, &str) -> Option<ClipSource>, clip: &str, ch: ClipChange) -> Result<String> {
+pub fn update_clip(tl: &mut Timeline, find: Find, clip: &str, ch: ClipChange) -> Result<String> {
     let (t, c) = tl.clip(clip).ok_or_else(|| no_clip(tl, clip))?;
     if tl.tracks[t].locked {
         return Err(locked_track(&tl.tracks[t]));
@@ -95,7 +100,7 @@ pub fn update_clip(tl: &mut Timeline, find: &dyn Fn(&str, &str) -> Option<ClipSo
     let old_end = moved.end();
     let [start, duration, from] = ch.times;
     if let Some(item) = ch.item.as_deref().map(str::trim) {
-        let src = find(item, "").ok_or_else(|| Error::invalid(format!("there's no item \"{item}\" on the board (find items with search or get_page)")))?;
+        let src = find(item, "")?;
         if src.kind == Kind::Timeline {
             return Err(Error::invalid("a timeline can't be a clip: put its clips on this one, or export it and use the video"));
         }
@@ -106,9 +111,7 @@ pub fn update_clip(tl: &mut Timeline, find: &dyn Fn(&str, &str) -> Option<ClipSo
     if let Some(v) = from { moved.from = v; }
     if let Some(v) = ch.volume { moved.volume = level(v)?; }
     if let Some(v) = ch.fit { moved.fit = v; }
-    let src = find(&moved.item, &moved.file).ok_or_else(|| {
-        Error::invalid(format!("its item {} isn't on the board any more: remove it, or give item to show another", moved.item))
-    })?;
+    let src = find(&moved.item, &moved.file).map_err(|e| Error::invalid(format!("{}: put it back, remove the clip, or give item to show another", e.msg)))?;
     snap_and_check(tl, &mut moved, &src, tl.tracks[to].kind)?;
     let mut said = format!("changed clip {} ({} {}–{} s)", moved.id, tl.tracks[to].name, secs(moved.start), secs(moved.end()));
     if ch.ripple {

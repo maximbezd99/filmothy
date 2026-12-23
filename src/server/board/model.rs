@@ -1,4 +1,4 @@
-use super::{character::OwnStyle, generation::Generation};
+use super::{ItemKey, character::OwnStyle, generation::Generation};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -72,6 +72,9 @@ impl Kind {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Item {
     pub id: String,
+    /// Its number on this board, never given to another: what people and assistants call it by (`#412`).
+    #[serde(default)]
+    pub n: u32,
     pub kind: Kind,
     /// Path relative to the board folder, always with `/` separators.
     /// Items with the same file are one thing shown on several pages: only
@@ -113,7 +116,7 @@ pub struct Item {
     pub poster: Option<String>,
     /// A video's keyframes, taken by the server: stills where its picture
     /// changes. Empty: the server can't read this video. Missing: not taken yet.
-    /// (`GET /api/board` leaves out all but empty lists.)
+    /// (`GET /api/boards/{board}` leaves out all but empty lists.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames: Option<Vec<Keyframe>>,
     /// A sound's loudness along it (0–255 each), to draw its waveform.
@@ -273,7 +276,7 @@ pub struct Keyframe {
     pub file: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Index {
     #[serde(default = "one")]
     pub version: u32,
@@ -294,6 +297,9 @@ pub struct Index {
     /// The `keyframes::VERSION` its keyframes were chosen with.
     #[serde(default)]
     pub frames_version: u32,
+    /// The highest number given to an item so far.
+    #[serde(default)]
+    pub last_n: u32,
 }
 
 fn one() -> u32 {
@@ -301,7 +307,7 @@ fn one() -> u32 {
 }
 
 /// Changes to an item. Only the fields given are changed.
-#[derive(Deserialize, Default, Clone, Debug, ToSchema)]
+#[derive(Deserialize, Default, Clone, Debug, PartialEq, ToSchema)]
 pub struct ItemPatch {
     /// Left edge, in canvas px.
     pub x: Option<f64>,
@@ -318,7 +324,7 @@ pub struct ItemPatch {
     /// New text (text items).
     pub text: Option<String>,
     pub priority: Option<Priority>,
-    /// Tag ids, replacing the item's tags. Unknown ids are ignored.
+    /// Its tags from now on, by id or name.
     pub tags: Option<Vec<String>>,
     /// Move the item to this page (id or name).
     pub page: Option<String>,
@@ -342,8 +348,8 @@ pub struct ZonePatch {
     /// Move everything in the zone along with it.
     #[serde(default)]
     pub move_items: bool,
-    /// Move just these items along with it (ids), whatever else is in it.
-    pub items: Option<Vec<String>>,
+    /// Move just these items along with it (ids or numbers), whatever else is in it.
+    pub items: Option<Vec<ItemKey>>,
 }
 
 /// Placement and options for a new item. Leave out x/y to place it to the
@@ -364,6 +370,12 @@ pub struct Place {
     pub page: Option<String>,
     /// Put it in a free spot in this zone (its tag's name, or a zone's id), instead of giving x and y.
     pub zone: Option<String>,
+    /// Put it in the first free spot below this item (id or number), instead of giving x and y.
+    pub below: Option<ItemKey>,
+    /// The same, to the right of this item.
+    pub right_of: Option<ItemKey>,
+    /// How far from that item, in px (default 24).
+    pub gap: Option<f64>,
 }
 
 pub struct Deleted {

@@ -27,12 +27,12 @@ async function colorOf(page, id) {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'same' });
+  await api('POST', '/api/boards', { name: 'same' });
   const page = await newPage({ viewport: { width: 1000, height: 700 } });
   await openBoard(page);
   for (const [w, h] of SIZES) {
     const add = (rgb) => upload('pic.png', { x: 0, y: 0 }, png(w, h, (x, y, c) => rgb[c]));
-    const remove = async ({ id }) => { await api('DELETE', '/api/items/' + id); await wait(1200); };
+    const remove = async ({ id }) => { await api('DELETE', '/items/' + id); await wait(1200); };
     const one = await add(RED), first = await colorOf(page, one.id);
     await remove(one);
     const two = await add(BLUE), second = await colorOf(page, two.id);

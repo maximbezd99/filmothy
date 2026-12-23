@@ -6,6 +6,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 pub struct Env {
     pub library: PathBuf,
     pub video_poll: Duration,
+    pub patience: Duration,
     pub openrouter_key: Option<String>,
     pub openrouter_base: Option<String>,
     pub log_files: bool,
@@ -21,16 +22,15 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool, env: Env
         .expect("http client");
     let ui = http::ui::Ui::default();
     let settings = Settings {
-        library: env.library, video_poll: env.video_poll, env_key: env.openrouter_key, openrouter_base: env.openrouter_base,
+        library: env.library, video_poll: env.video_poll, patience: env.patience, env_key: env.openrouter_key, openrouter_base: env.openrouter_base,
         log_files: env.log_files, ui_version: ui.version.clone(),
     };
     let state = Arc::new(AppState::new(settings, Config::load(), http, port));
-    state.open_first(board).await;
     state.start().await;
     let router = http::router(state.clone(), ui, mcp::routes());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-    let url = format!("http://127.0.0.1:{port}");
+    let url = address(port, None);
     eprintln!("Filmothy running at {url}");
     eprintln!("  MCP endpoint: {url}/mcp");
     eprintln!("  Boards: {}", state.library.dir.display());
@@ -38,9 +38,14 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool, env: Env
         eprintln!("  Settings: {}", cfg.display());
     }
     if open {
-        open_browser(&url);
+        open_browser(&address(port, board.as_deref()));
     }
     state
+}
+
+/// Where the app's page is, showing that board.
+pub fn address(port: u16, board: Option<&str>) -> String {
+    format!("http://127.0.0.1:{port}{}", board.map_or(String::new(), |b| format!("/#{b}")))
 }
 
 async fn bind(port: u16) -> tokio::net::TcpListener {

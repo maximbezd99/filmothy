@@ -73,6 +73,7 @@ body.locked .item { cursor: inherit; }
 }
 .tools .icon-btn { width: 32px; height: 32px; }
 .tools .icon-btn.del:hover { color: var(--danger); }
+.tools .icon-btn.number { width: auto; padding: 0 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .tools .divider { width: 1px; height: 16px; background: var(--hairline); margin: 0 3px; }
 .aa { font-family: var(--sans); font-weight: 500; line-height: 1; }
 .aa.sm { font-size: 12px; }

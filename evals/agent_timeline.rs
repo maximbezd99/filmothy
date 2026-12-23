@@ -36,6 +36,8 @@ fn start(dir: &Path) -> App {
 struct Agent {
     http: reqwest::Client,
     base: String,
+    /// Its id.
+    board: String,
     rpc: u64,
     reads: usize,
     edits: usize,
@@ -43,7 +45,8 @@ struct Agent {
 
 impl Agent {
     async fn api(&self, method: &str, url: &str, body: Option<Value>, raw: Option<Vec<u8>>) -> Value {
-        let mut r = self.http.request(method.parse().unwrap(), format!("{}{url}", self.base));
+        let on = if ["/api/", "/openapi", "/mcp"].iter().any(|p| url.starts_with(p)) { String::new() } else { format!("/api/boards/{}", self.board) };
+        let mut r = self.http.request(method.parse().unwrap(), format!("{}{on}{url}", self.base));
         if let Some(b) = body { r = r.json(&b); }
         if let Some(b) = raw { r = r.body(b); }
         let r = r.send().await.unwrap();
@@ -53,21 +56,15 @@ impl Agent {
         v
     }
 
-    async fn tool(&mut self, name: &str, args: Value) -> Result<Value, String> {
+    async fn tool(&mut self, name: &str, mut args: Value) -> Result<String, String> {
+        args["board"] = json!(self.board);
         self.rpc += 1;
         if name == "get_timeline" { self.reads += 1 } else { self.edits += 1 }
         let msg = json!({ "jsonrpc": "2.0", "id": self.rpc, "method": "tools/call", "params": { "name": name, "arguments": args } });
         let r: Value = self.http.post(format!("{}/mcp", self.base)).json(&msg).send().await.unwrap().json().await.unwrap();
         let res = &r["result"];
-        let text = |k: usize| res["content"][k]["text"].as_str().unwrap_or_default().to_string();
-        if res["isError"] == json!(true) {
-            return Err(text(0));
-        }
-        // get_timeline answers with a summary, then the rest as JSON.
-        match serde_json::from_str::<Value>(&text(0)) {
-            Ok(v) => Ok(v),
-            Err(_) => { let mut v: Value = serde_json::from_str(&text(1)).unwrap(); v["summary"] = json!(text(0)); Ok(v) }
-        }
+        let said = res["content"][0]["text"].as_str().unwrap_or_default().to_string();
+        if res["isError"] == json!(true) { Err(said) } else { Ok(said) }
     }
 
     fn count(&mut self) -> (usize, usize) {
@@ -77,12 +74,36 @@ impl Agent {
     }
 
     async fn timeline(&self, id: &str) -> Value {
-        self.api("GET", &format!("/api/timelines/{id}"), None, None).await
+        self.api("GET", &format!("/timelines/{id}"), None, None).await
     }
 
     async fn made(&self, ops: Value) -> String {
-        self.api("POST", "/api/timelines", Some(json!({ "name": "task", "size": "640x360", "ops": ops })), None).await["id"].as_str().unwrap().to_string()
+        self.api("POST", "/timelines", Some(json!({ "name": "task", "size": "640x360", "ops": ops })), None).await["id"].as_str().unwrap().to_string()
     }
+}
+
+/// A clip as get_timeline says it: `V1#2 c5 video #3 "shot2" 4–7 s`.
+struct Said {
+    id: String,
+    name: String,
+    start: f64,
+    end: f64,
+}
+
+fn said_on(text: &str, track: &str) -> Vec<Said> {
+    text.split("; ").filter_map(|part| {
+        let (_, clip) = part.rsplit_once(&format!("{track}#"))?;
+        let (_, after) = clip.rsplit_once("\" ")?;
+        let (start, end) = after.split_once(" s")?.0.split_once('–')?;
+        Some(Said {
+            id: clip.split(' ').nth(1)?.into(), name: clip.split('"').nth(1)?.into(), start: start.parse().ok()?, end: end.parse().ok()?,
+        })
+    }).collect()
+}
+
+/// The revision an answer gives.
+fn revision(text: &str) -> u64 {
+    text.split("revision ").filter_map(|p| p.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()).last().unwrap_or(0)
 }
 
 /// (item, start, end, volume) of each clip.
@@ -121,15 +142,15 @@ fn make_media(ff: &Ffmpeg, dir: &Path) {
 async fn add_media(a: &Agent, dir: &Path) -> Vec<String> {
     let mut ids = vec![];
     for name in ["shot1.mp4", "shot2.mp4", "shot3.mp4", "shot4.mp4", "shot5.mp4", "interview.mp4", "music.wav", "click.wav"] {
-        let it = a.api("POST", &format!("/api/images?name={name}"), None, Some(fs::read(dir.join(name)).unwrap())).await;
+        let it = a.api("POST", &format!("/images?name={name}"), None, Some(fs::read(dir.join(name)).unwrap())).await;
         let id = it["id"].as_str().unwrap().to_string();
         for _ in 0..300 {
-            if a.api("GET", &format!("/api/items/{id}"), None, None).await["seconds"].is_number() { break; }
+            if a.api("GET", &format!("/items/{id}"), None, None).await["seconds"].is_number() { break; }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         ids.push(id);
     }
-    ids.push(a.api("POST", "/api/texts", Some(json!({ "text": "Summer, cut short" })), None).await["id"].as_str().unwrap().to_string());
+    ids.push(a.api("POST", "/texts", Some(json!({ "text": "Summer, cut short" })), None).await["id"].as_str().unwrap().to_string());
     ids
 }
 
@@ -159,12 +180,13 @@ fn agent_edits() {
     make_media(&ff, &media);
     let app = start(&dir.0);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let mut a = Agent { http: reqwest::Client::new(), base: app.1.clone(), rpc: 0, reads: 0, edits: 0 };
+        let mut a = Agent { http: reqwest::Client::new(), base: app.1.clone(), board: String::new(), rpc: 0, reads: 0, edits: 0 };
         for _ in 0..200 {
             if a.http.get(format!("{}/api/state", a.base)).send().await.is_ok_and(|r| r.status().is_success()) { break; }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        a.api("POST", "/api/create", Some(json!({ "name": "Agent eval" })), None).await;
+        let made = a.api("POST", "/api/boards", Some(json!({ "name": "Agent eval" })), None).await;
+        a.board = made["id"].as_str().unwrap().to_string();
         let ids = add_media(&a, &media).await;
         let rows = tasks::all(&mut a, &ids).await;
         let errors = errors::all(&mut a, &ids).await;

@@ -14,18 +14,18 @@ const text = () => { let s = ''; for (let n = int(1, 8); n--;) s += pick(PIECES)
 test('the server and the page agree on what is in each zone', async () => {
   const { itemsIn, roughHeight } = await geometry;
   for (let round = 0; round < 4; round++) {
-    await t.post('/api/create', { name: 'agree ' + round });
+    await t.post('/api/boards', { name: 'agree ' + round });
     for (let n = 0; n < 40; n++) {
       const at = { x: int(-50, 900), y: int(-50, 900), w: int(20, 500) };
       if (rand() < 0.65) {
         const it = await t.text(text() + (rand() < 0.3 ? '\n' : ''), { ...at, ...(rand() < 0.5 ? { font: int(6, 90) } : {}) });
-        if (rand() < 0.2) await t.patch('/api/items/' + it.id, { text: text() + '\n' });
+        if (rand() < 0.2) await t.patch('/items/' + it.id, { text: text() + '\n' });
       } else {
-        const r = await t.call('POST', `/api/images?x=${at.x}&y=${at.y}&w=${at.w}`, png(int(1, 60), int(1, 60)), { 'content-type': 'image/png' });
+        const r = await t.call('POST', `/images?x=${at.x}&y=${at.y}&w=${at.w}`, png(int(1, 60), int(1, 60)), { 'content-type': 'image/png' });
         assert.equal(r.status, 200, JSON.stringify(r.body));
       }
     }
-    const items = (await t.get('/api/board')).items;
+    const items = (await t.get('')).items;
     // Every other zone has its edge right on an item's middle.
     const want = [];
     for (let n = 0; n < 14; n++) {
@@ -34,9 +34,9 @@ test('the server and the page agree on what is in each zone', async () => {
         const it = pick(items), mx = it.x + it.w / 2, my = it.y + roughHeight(it) / 2;
         z = pick([{ x: mx, y: my, w: 200, h: 200 }, { x: mx - 200, y: my - 200, w: 200, h: 200 }, { x: mx - 100, y: my, w: 200, h: 40 }]);
       }
-      want.push(await t.post('/api/zones', { tag: `zone ${round}.${n}`, ...z }));
+      want.push(await t.post('/zones', { tag: `zone ${round}.${n}`, ...z }));
     }
-    const now = new Map((await t.get('/api/board')).items.map((i) => [i.id, i]));
+    const now = new Map((await t.get('')).items.map((i) => [i.id, i]));
     for (const z of want) {
       const byServer = [...now.values()].filter((i) => (i.zone_tags ?? []).includes(z.tag)).map((i) => i.id).sort();
       assert.deepEqual(byServer, itemsIn(z, items).sort(), `zone ${JSON.stringify(z)}`);
@@ -46,17 +46,17 @@ test('the server and the page agree on what is in each zone', async () => {
 
 test('items just inside and just outside a zone\'s edge', async () => {
   const { itemsIn, roughHeight } = await geometry;
-  await t.post('/api/create', { name: 'edge' });
-  const zone = await t.post('/api/zones', { tag: 'Edge', x: 0, y: 0, w: 2000, h: 400 });
+  await t.post('/api/boards', { name: 'edge' });
+  const zone = await t.post('/zones', { tag: 'Edge', x: 0, y: 0, w: 2000, h: 400 });
   const texts = [['a few words', 28, 300], ['a longer text that takes several lines at this width', 28, 160], ['two\nlines', 40, 200], ['tiny', 12, 80]];
   const pictures = [[400, 300, 240], [300, 600, 150], [500, 500, 90]];
   let x = 0;
-  const near = (it, off) => t.patch('/api/items/' + it.id, { x: (x += 130), y: Math.round(400 - roughHeight(it) / 2 + off) });
+  const near = (it, off) => t.patch('/items/' + it.id, { x: (x += 130), y: Math.round(400 - roughHeight(it) / 2 + off) });
   for (const off of [-3, 3]) {
-    for (const [text, font, w] of texts) await near(await t.patch('/api/items/' + (await t.text(text, { x: 5000, y: 5000, w })).id, { font }), off);
-    for (const [pw, ph, w] of pictures) await near(await t.patch('/api/items/' + (await t.upload(png(pw, ph), 'name=p.png&x=5000&y=5000')).id, { w }), off);
+    for (const [text, font, w] of texts) await near(await t.patch('/items/' + (await t.text(text, { x: 5000, y: 5000, w })).id, { font }), off);
+    for (const [pw, ph, w] of pictures) await near(await t.patch('/items/' + (await t.upload(png(pw, ph), 'name=p.png&x=5000&y=5000')).id, { w }), off);
   }
-  const items = (await t.get('/api/board')).items;
+  const items = (await t.get('')).items;
   const page = itemsIn(zone, items).sort();
   const server = items.filter((i) => (i.zone_tags || []).includes(zone.tag)).map((i) => i.id).sort();
   assert.equal(page.length, texts.length + pictures.length);

@@ -4,77 +4,111 @@
 
 mod index;
 mod store;
+mod words;
 mod work;
 
 pub use index::{Source, TextKeys, wanted};
 pub use store::Store;
+pub use words::WithWords;
 
 use super::AppState;
-use crate::board::{Board, Item, Kind, Priority};
+use crate::board::{Board, Item, Kind, Pick, Priority, pick};
 use crate::error::{Error, ErrorKind, Result};
 use index::{pictures, with_text_keys};
 use serde::Serialize;
 use serde_json::Value;
-use std::{collections::{BTreeSet, HashSet}, path::Path, sync::Mutex};
+use std::{collections::{BTreeSet, HashMap, HashSet}, path::Path, sync::{Arc, Mutex}};
 use tokio::sync::Notify;
 use utoipa::ToSchema;
 
 #[derive(Default)]
 pub struct Search {
-    store: Mutex<Option<Store>>,
-    text_keys: Mutex<TextKeys>,
-    progress: Mutex<Progress>,
+    boards: Mutex<HashMap<String, Arc<Vectors>>>,
     /// Recent searches' vectors: the same words again cost nothing.
     asked: Mutex<Vec<(String, Vec<f32>)>>,
-    todo: Mutex<Todo>,
     wake: Notify,
 }
 
+/// One board's.
 #[derive(Default)]
-struct Todo {
-    all: bool,
-    items: HashSet<String>,
+struct Vectors {
+    store: Mutex<Option<Store>>,
+    text_keys: Mutex<TextKeys>,
+    progress: Mutex<Progress>,
+    todo: Mutex<Todo>,
+}
+
+#[derive(Default)]
+enum Todo {
+    #[default]
+    All,
+    Items(HashSet<String>),
 }
 
 #[derive(Default, Clone)]
 struct Progress {
     problem: Option<String>,
-    /// Not tried again until the app restarts.
+    /// Not tried again while the board is in memory.
     failed: HashSet<String>,
     to_go: usize,
     sent: usize,
 }
 
 impl Search {
+    fn of(&self, id: &str) -> Arc<Vectors> {
+        self.boards.lock().unwrap().entry(id.to_string()).or_default().clone()
+    }
+
+    /// The board has been in memory all along.
+    fn still(&self, id: &str, of: &Arc<Vectors>) -> bool {
+        self.boards.lock().unwrap().get(id).is_some_and(|now| Arc::ptr_eq(now, of))
+    }
+
+    pub fn forget(&self, id: &str) {
+        self.boards.lock().unwrap().remove(id);
+    }
+
     pub fn wake(&self) {
-        self.todo.lock().unwrap().all = true;
         self.wake.notify_one();
     }
 
-    pub fn changed(&self, items: &BTreeSet<String>) {
-        if items.is_empty() {
+    /// Everything on every board is looked at again: there's a key now, say.
+    pub fn wake_all(&self) {
+        for v in self.boards.lock().unwrap().values() {
+            *v.todo.lock().unwrap() = Todo::All;
+        }
+        self.wake();
+    }
+
+    pub fn changed(&self, id: &str, changed: &BTreeSet<String>) {
+        if changed.is_empty() {
             return;
         }
-        self.todo.lock().unwrap().items.extend(items.iter().cloned());
-        self.wake.notify_one();
+        if let Todo::Items(items) = &mut *self.of(id).todo.lock().unwrap() {
+            items.extend(changed.iter().cloned());
+        }
+        self.wake();
     }
 
-    /// `None`: the whole board.
-    fn take_todo(&self) -> Option<HashSet<String>> {
-        let Todo { all, items } = std::mem::take(&mut *self.todo.lock().unwrap());
-        (!all).then_some(items)
+    pub fn indexing(&self, id: &str) -> bool {
+        self.of(id).progress.lock().unwrap().to_go > 0
+    }
+}
+
+impl Vectors {
+    fn take_todo(&self) -> Option<Todo> {
+        match std::mem::replace(&mut *self.todo.lock().unwrap(), Todo::Items(HashSet::new())) {
+            Todo::Items(items) if items.is_empty() => None,
+            todo => Some(todo),
+        }
     }
 
-    pub fn indexing(&self) -> bool {
-        self.progress.lock().unwrap().to_go > 0
+    fn progress<T>(&self, f: impl FnOnce(&mut Progress) -> T) -> T {
+        f(&mut self.progress.lock().unwrap())
     }
 
     fn with_store<T>(&self, root: &Path, f: impl FnOnce(&mut Store) -> T) -> T {
-        let mut s = self.store.lock().unwrap();
-        if s.as_ref().is_none_or(|s| s.root != root) {
-            *s = Some(Store::load(root));
-        }
-        f(s.as_mut().unwrap())
+        f(self.store.lock().unwrap().get_or_insert_with(|| Store::load(root)))
     }
 }
 
@@ -121,16 +155,12 @@ pub struct SearchOut {
 }
 
 impl AppState {
-    /// Without a query, only says how much is searchable.
-    pub async fn search(&self, query: &str, limit: usize, page: Option<&str>) -> Result<SearchOut> {
+    /// By what things show or are about. Without a query, only says how much is searchable.
+    pub async fn search(&self, query: &str, limit: usize, among: &Pick) -> Result<SearchOut> {
         let query = query.trim();
         let q = if query.is_empty() { None } else { Some(self.query_vector(query).await?) };
         let mut out = self.read(|b| {
-            let page = match page.map(str::trim).filter(|p| !p.is_empty()) {
-                Some(p) => Some(b.find_page(p).ok_or_else(|| Error::not_found(format!("there's no page called \"{p}\"")))?.id.clone()),
-                None => None,
-            };
-            Ok(self.rank(b, q.as_deref(), page.as_deref()))
+            Ok(self.rank(b, q.as_deref(), &pick(b, among)?.items))
         }).await?;
         let limit = limit.clamp(1, 200);
         out.pictures.truncate(limit);
@@ -154,11 +184,12 @@ impl AppState {
         Ok(v)
     }
 
-    fn rank(&self, b: &Board, q: Option<&[f32]>, page: Option<&str>) -> SearchOut {
+    fn rank(&self, b: &Board, q: Option<&[f32]>, among: &[&Item]) -> SearchOut {
         let (mut results, mut searchable, mut items) = (vec![], 0, 0);
-        with_text_keys(&self.search.text_keys, b, |texts| self.search.with_store(b.root(), |st| {
-            for it in b.items() {
-                if it.priority == Priority::Disabled || page.is_some_and(|p| p != it.page) {
+        let of = self.search.of(b.id());
+        with_text_keys(&of.text_keys, b, |texts| of.with_store(b.root(), |st| {
+            for it in among.iter().copied() {
+                if it.priority == Priority::Disabled {
                     continue;
                 }
                 items += 1;
@@ -177,7 +208,7 @@ impl AppState {
         }));
         results.sort_by(|a, b| b.score.total_cmp(&a.score));
         let (texts, pictures): (Vec<Hit>, Vec<Hit>) = results.into_iter().partition(|h| h.kind == Kind::Text);
-        let p = self.search.progress.lock().unwrap().clone();
+        let p = of.progress(|p| p.clone());
         SearchOut { pictures, texts, searchable, items, to_go: p.to_go, sent: p.sent, problem: p.problem }
     }
 }

@@ -9,6 +9,7 @@ pub use choose::{Change, TraitInput, category};
 pub use prompt::prompt;
 pub use styles::{OwnStyle, StylePatch};
 
+use super::changes::Effect;
 use super::names::{relative, unique_path};
 use super::{Board, CHARACTER_SHAPE, CHARACTERS_DIR, Item, Kind, Place, sanitize};
 use crate::error::{Error, ErrorKind, Result};
@@ -72,6 +73,7 @@ impl Board {
         let file = relative(CHARACTERS_DIR, &dest);
         self.forget(&file);
         fs::write(&dest, pretty(c))?;
+        self.changes.files.push(Effect::Made(file.clone()));
         let at = self.place(&place, &page);
         let mut item = self.new_item(Kind::Character, file, at, w, page);
         item.caption = name.chars().take(80).collect();
@@ -80,19 +82,15 @@ impl Board {
     }
 
     pub fn character(&self, id: &str) -> Result<(Item, Character)> {
-        let item = self.item(id).ok_or_else(|| Error::not_found(format!("there's no item \"{id}\"")))?;
+        let item = self.find_item(id)?;
         if item.kind != Kind::Character {
-            return Err(Error::invalid(format!("item {id} is a {:?}, not a character", item.kind).to_lowercase()));
+            return Err(Error::invalid(format!("item #{} is a {:?}, not a character", item.n, item.kind).to_lowercase()));
         }
         Ok((item.clone(), parse(&self.read_text(item))?))
     }
 
     pub fn keep_character(&mut self, item: &Item, c: &Character) -> Result<()> {
-        let path = self.root.join(&item.file);
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, pretty(c))?;
-        fs::rename(&tmp, &path)?;
-        self.forget(&item.file);
+        self.rewrite(item, &pretty(c))?;
         self.changed(&item.id);
         Ok(())
     }

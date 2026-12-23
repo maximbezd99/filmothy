@@ -1,78 +1,66 @@
-use super::{ApiResult, items::FileBytes};
+use super::{ApiResult, Params, items::FileBytes};
 use crate::app::{ErrorOut, Shared};
 use crate::board::resolve_in;
 use crate::error::Error;
 use crate::media::{sniff::mime_for, thumbs::for_width};
 use axum::{
-    extract::{Path as UrlPath, Query, State},
+    extract::{Path as UrlPath, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 use std::path::Path;
+use utoipa::IntoParams;
 
 /// Get a file
 ///
-/// A file from the open board's folder, e.g. an item's image (see the item's
+/// A file from the board's folder, e.g. an item's image (see the item's
 /// `url`).
-#[utoipa::path(get, path = "/files/{path}", tag = "files",
-    params(("path" = String, Path, description = "Path inside the board folder, e.g. `images/photo.jpg`")),
+#[utoipa::path(get, path = "/files/{board}/{path}", tag = "files",
+    params(("path" = String, Path, description = "Path inside the board folder, e.g. `images/photo.jpg`"), SizeQuery),
     responses(
         (status = 200, description = "The file", content_type = "application/octet-stream", body = FileBytes),
-        (status = 404, description = "No such file, or no board is open", body = ErrorOut),
+        (status = 404, description = "No such file, or no such board", body = ErrorOut),
     ))]
 pub async fn board_file(
     State(s): State<Shared>,
-    UrlPath(rel): UrlPath<String>,
-    Query(q): Query<SizeQuery>,
+    UrlPath((board, rel)): UrlPath<(String, String)>,
+    Params(q): Params<SizeQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let (path, root) = {
-        let app = s.app.lock().await;
-        let b = app.board().ok_or_else(|| Error::not_found("no board is open"))?;
-        (b.resolve(&rel).ok_or_else(|| Error::not_found("not found"))?, b.root().to_path_buf())
-    };
-    // `?v=` names one exact version of the file, so it can be cached for good.
-    let forever = q.v.is_some();
-    let path = match q.w {
-        Some(w) => for_width(&root, &path, w, &s.thumbs).await,
-        None => path,
-    };
-    let mut resp = serve_file(&path, &headers, s.settings.log_files).await?;
-    if forever && resp.status().is_success() {
-        resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
-    }
-    Ok(resp)
+    file_in(&s, &s.library.root_of(&board)?, &rel, q, &headers).await
 }
 
-#[derive(Deserialize)]
+/// For the previews of deleted boards.
+pub async fn trashed_board_file(
+    State(s): State<Shared>,
+    UrlPath((board, rel)): UrlPath<(String, String)>,
+    Params(q): Params<SizeQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    file_in(&s, &s.library.trashed_dir(&board)?, &rel, q, &headers).await
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SizeQuery {
+    /// An image only as large as it takes to show it this wide, in pixels.
     w: Option<u32>,
+    /// Its version, as in the item's `url`: the answer can then be kept for good.
     v: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub struct HomePictureQuery {
-    board: String,
-    file: String,
-    w: Option<u32>,
-    /// `board` is a folder in the trash.
-    #[serde(default)]
-    trashed: bool,
-}
-
-pub async fn home_picture(
-    State(s): State<Shared>,
-    Query(q): Query<HomePictureQuery>,
-    headers: HeaderMap,
-) -> ApiResult<Response> {
-    let root = if q.trashed { s.library.trashed_dir(&q.board) } else { s.library.board_dir(&q.board) }?;
-    let path = resolve_in(&root, &q.file).ok_or_else(|| Error::not_found("not found"))?;
+async fn file_in(s: &Shared, root: &Path, rel: &str, q: SizeQuery, headers: &HeaderMap) -> ApiResult<Response> {
+    let path = resolve_in(root, rel).ok_or_else(|| Error::not_found("not found"))?;
     let path = match q.w {
-        Some(w) => for_width(&root, &path, w, &s.thumbs).await,
+        Some(w) => for_width(root, &path, w, &s.thumbs).await,
         None => path,
     };
-    serve_file(&path, &headers, s.settings.log_files).await
+    let mut resp = serve_file(&path, headers, s.settings.log_files).await?;
+    if q.v.is_some() && resp.status().is_success() {
+        resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    }
+    Ok(resp)
 }
 
 /// The most sent for one range: browsers ask for the rest as they play.

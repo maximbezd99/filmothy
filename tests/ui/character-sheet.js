@@ -63,14 +63,14 @@ async function checkFormats(page) {
   await page.click('.chr .chr-go-main');
   const [image] = await waitForImages(page, 1);
   ok('generated in that shape', image.w === 360, image.w);
-  await page.evaluate((id) => fetch('/api/items/' + id, { method: 'DELETE' }), image.id);
+  await page.evaluate((id) => fetch(`/api/boards/${filmothy.board.id}/items/${id}`, { method: 'DELETE' }), image.id);
   await page.waitForFunction((id) => !filmothy.items.has(id), image.id);
   await page.keyboard.press('Control+z');
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'sheets' });
-  await api('POST', '/api/characters', { x: 0, y: 0 });
+  await api('POST', '/api/boards', { name: 'sheets' });
+  await api('POST', '/characters', { x: 0, y: 0 });
   const page = await open(), other = await open();
   await checkOwnStyle(page, other);
   await checkFormats(page);

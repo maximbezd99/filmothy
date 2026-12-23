@@ -1,6 +1,6 @@
 // Videos on the board and generating them: the form, prices, progress, failures. Desktop and phone.
 const fs = require('fs'), path = require('path');
-const { BASE, FILES, PHONE, api, errors, itemSelector, itemWithStill, newPage, ok, run, shot, upload } = require('./browser');
+const { FILES, PHONE, api, boardUrl, errors, itemSelector, itemWithStill, newPage, ok, run, shot, upload } = require('./browser');
 
 const placeIn = (page, selector, down) => page.$eval(selector, (node, down) => {
   const box = node.getBoundingClientRect();
@@ -66,7 +66,7 @@ async function checkGenerating(desktop, phone) {
   ok('one placeholder', (await desktop.$$('.generating')).length === 1, await desktop.textContent('.generating .g-meta'));
   await shot(desktop, '4-running');
 
-  await api('POST', '/api/videos/generate', { prompt: 'FAIL scary thing', x: 700, y: 400 });
+  await api('POST', '/videos/generate', { prompt: 'FAIL scary thing', x: 700, y: 400 });
   await desktop.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });   // (the videos needn't have loaded)
   await desktop.waitForSelector('.generating');
   ok('survives reload', true);
@@ -116,7 +116,7 @@ async function checkAddingFiles(desktop) {
   await desktop.setInputFiles('#file-input', path.join(FILES, 'clip.mp4'));
   await waitForVideos(3);
   ok('upload via picker', true);
-  fs.copyFileSync(path.join(FILES, 'clip.mp4'), path.join((await api('GET', '/api/board')).path, 'dropped.mp4'));
+  fs.copyFileSync(path.join(FILES, 'clip.mp4'), path.join((await api('GET', '')).path, 'dropped.mp4'));
   await waitForVideos(4);
   ok('file put in the folder', true);
 }
@@ -146,7 +146,7 @@ async function checkGoingHome(desktop) {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'ui' });
+  await api('POST', '/api/boards', { name: 'ui' });
   const start = await upload('tall.png', { x: 0, y: 0 }), end = await upload('tall2.png', { x: 340, y: 0 });
   const clip = await upload('clip.mp4', { x: 700, y: 0 });
   ok('mp4 probed', clip.kind === 'video' && clip.iw === 640 && clip.ih === 360 && Math.abs(clip.seconds - 3) < 0.1, clip.seconds);
@@ -156,7 +156,7 @@ run(async () => {
     const page = await newPage(options);
     page.on('request', (request) => { if (request.url().endsWith('/poster')) postersSent.push(request.url()); });
     page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
-    await page.goto(BASE);
+    await page.goto(boardUrl());
     await page.waitForSelector('.item.video');
     return page;
   };

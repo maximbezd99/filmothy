@@ -8,9 +8,9 @@ const codeFor = async (s) => /<b id=c>(.*?)</.exec(await visit(s.url))[1];
 
 test('without a key nothing is made', async () => {
   assert.equal(await connected(), false);
-  await t.refused(428, /add your OpenRouter API key/, 'POST', '/api/images/generate', { prompt: 'x' });
-  await t.refused(428, /add your OpenRouter API key/, 'POST', '/api/videos/generate', { prompt: 'x' });
-  await t.mcpRefused(/add your OpenRouter API key/, 'generate_image', { prompt: 'x' });
+  await t.refused(428, /add your OpenRouter API key/, 'POST', '/images/generate', { prompt: 'x' });
+  await t.refused(428, /add your OpenRouter API key/, 'POST', '/videos/generate', { prompt: 'x' });
+  await t.mcpRefused(/add your OpenRouter API key/, 'generate_image', { images: [{ prompt: 'x' }] });
   assert.equal(t.openrouter.asked.length, 0);
 });
 

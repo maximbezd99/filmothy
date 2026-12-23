@@ -56,6 +56,7 @@ function followBoard() {
 }
 
 export function install() {
+  hooks.screen.push((s) => { if (zoning.selected) s.zone = zoning.selected; });
   $('#add-zone').insertAdjacentHTML('afterbegin', icon('zone', 18));
   $('#add-zone').onclick = () => drawZone(!drawing());
   // A press anywhere but on the zone or its menu lets go of it.

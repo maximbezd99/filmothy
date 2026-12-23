@@ -11,7 +11,7 @@ const SUITES = {
   'video-scrub': ELEMENTS, 'video-edit': ELEMENTS, 'timeline-tracks': ELEMENTS, 'timeline-select': ELEMENTS,
   'timeline-play': ELEMENTS, 'timeline-live': ELEMENTS, 'timeline-net': ELEMENTS,
   'timeline-sync': { ...ELEMENTS, limit: 120e3 },
-  fullscreen: ELEMENTS, 'drawn-nearby': ELEMENTS, players: ELEMENTS, zones: ELEMENTS, search: ELEMENTS,
+  agent: ELEMENTS, boards: ELEMENTS, fullscreen: ELEMENTS, 'drawn-nearby': ELEMENTS, players: ELEMENTS, zones: ELEMENTS, search: ELEMENTS,
   'webgpu-mouse': { ...LARGE, file: 'webgpu', arg: 'mouse' }, 'webgpu-look': { ...LARGE, file: 'webgpu', arg: 'look' },
   'webgpu-touch': { ...LARGE, file: 'webgpu', arg: 'touch' }, 'webgpu-zones': { ...LARGE, file: 'webgpu', arg: 'zones' },
   'webgpu-http': { file: 'webgpu', arg: 'http' },
@@ -52,7 +52,6 @@ function start(cmd, args, o) { const p = spawn(cmd, args, o); running.add(p); p.
   const large = path.join(tmp, 'large');
   if (names.some((n) => SUITES[n].large)) {
     const s = await serve('seed', large); await require('./seed').seed(s.base);
-    await fetch(s.base + '/api/close', { method: 'POST' }); await wait(500);
     await s.stop();
   }
 
@@ -61,11 +60,11 @@ function start(cmd, args, o) { const p = spawn(cmd, args, o); running.add(p); p.
     const t = SUITES[name], library = path.join(tmp, name, 'library'), out = path.join(OUT, name); fs.mkdirSync(out);
     if (t.large) fs.cpSync(large, library, { recursive: true });
     const s = await serve(name, library);
-    if (t.large) await fetch(s.base + '/api/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"large"}' });
     const lan = Object.values(os.networkInterfaces()).flat().find((i) => !i.internal && i.family === 'IPv4')?.address;
     if (t.arg === 'http' && !lan) { console.log(`- ${name}: skipped, no network address to open`); s.stop(); return; }
     const env = {
       ...process.env, BASE: s.base, PORT: s.port, AUTH: or.base,
+      BOARD: t.large ? fs.readFileSync(path.join(library, 'large', '.filmothy-id'), 'utf8').trim() : '',
       LIBRARY: library, CONFIG: s.config, OUT: out, LAN: `http://${lan}:${s.port}`, ...t.env
     };
     const at = Date.now(), p = start(process.execPath, [path.join(__dirname, (t.file || name) + '.js'), ...(t.arg ? [t.arg] : [])], { env });

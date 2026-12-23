@@ -1,8 +1,13 @@
 use super::{AppState, range};
+use crate::board::{Kind, RENDERS_DIR};
 use crate::error::{Error, Result};
-use crate::media::render::{Canvas, Plan, frame_at, frame_jpeg};
+use crate::media::render::{Canvas, Fit, Layer, Plan, Sources, Visual, frame_at, frame_jpeg};
 use serde::Deserialize;
+use std::{path::PathBuf, sync::Arc};
 use utoipa::IntoParams;
+
+/// How finely a video is looked at.
+const FPS: u32 = 30;
 
 /// Which frames to put on a sheet.
 #[derive(Deserialize, IntoParams, Default)]
@@ -46,9 +51,38 @@ impl AppState {
         let media = self.media()?.clone();
         let (plan, warnings, scratch) = self.plan_for(id).await?;
         let times = sheet_times(&plan, &q)?;
-        let size = plan.size(q.width.unwrap_or(320).clamp(64, 960));
         let shown = times.clone();
-        tokio::task::spawn_blocking(move || {
+        let (jpeg, more) = frames_sheet(media, plan, times, q.width.unwrap_or(320).clamp(64, 960), scratch).await?;
+        Ok((jpeg, shown, warnings.into_iter().chain(more).collect()))
+    }
+
+    /// A video at these moments, in seconds. -> a JPEG, and what went wrong.
+    pub async fn video_at(&self, id: &str, times: Vec<f64>) -> Result<(Vec<u8>, Vec<String>)> {
+        let media = self.media()?.clone();
+        let (plan, scratch) = self.read(|b| {
+            let i = b.find_item(id)?;
+            let (Kind::Video, Some(seconds), Some(width), Some(height)) = (i.kind, i.seconds, i.iw, i.ih) else {
+                return Err(Error::invalid(match i.kind {
+                    Kind::Video => format!("{} is a video the server can't read", b.call(i)),
+                    _ => format!("`times` is for a video, and {} isn't one", b.call(i)),
+                }));
+            };
+            if times.is_empty() || times.len() > 48 || times.iter().any(|t| !(0.0..=seconds).contains(t)) {
+                return Err(Error::invalid(format!("{} is {seconds:.2} s long: `times` are up to 48 moments in it", b.call(i))));
+            }
+            let frames = ((seconds * FPS as f64).floor() as u64).max(1);
+            let visual = Visual::Video { file: b.root().join(&i.file), from: 0.0 };
+            let layers = vec![Layer { start: 0, frames, visual, fit: Fit::Contain }];
+            Ok((Plan { width, height, fps: FPS, background: [0; 3], frames, layers, sounds: vec![] }, b.root().join(RENDERS_DIR).join("tmp")))
+        }).await?;
+        let width = match times.len() { 1 => 960, 2..=4 => 640, 5..=12 => 400, _ => 320 };
+        frames_sheet(media, plan, times, width, scratch).await
+    }
+}
+
+async fn frames_sheet(media: Arc<Sources>, plan: Plan, times: Vec<f64>, width: u32, scratch: PathBuf) -> Result<(Vec<u8>, Vec<String>)> {
+    let size = plan.size(width);
+    tokio::task::spawn_blocking(move || {
             let tiles: Vec<(Canvas, Vec<String>)> = std::thread::scope(|s| {
                 let made: Vec<_> = times.chunks(6).map(|part| {
                     let (media, plan, scratch) = (&media, &plan, &scratch);
@@ -57,14 +91,12 @@ impl AppState {
                 }).collect();
                 made.into_iter().flat_map(|m| m.join().unwrap_or_default()).collect()
             });
-            let mut warnings = warnings;
-            warnings.extend(tiles.iter().flat_map(|t| t.1.clone()));
+            let mut warnings: Vec<String> = tiles.iter().flat_map(|t| t.1.clone()).collect();
             warnings.sort();
             warnings.dedup();
             let sheet = sheet(&tiles.into_iter().map(|t| t.0).collect::<Vec<_>>(), size);
-            Ok((sheet.jpeg(85).map_err(Error::internal)?, shown, warnings))
+            Ok((sheet.jpeg(85).map_err(Error::internal)?, warnings))
         }).await.map_err(|e| Error::internal(e.to_string()))?
-    }
 }
 
 fn sheet_times(plan: &Plan, q: &FramesQuery) -> Result<Vec<f64>> {

@@ -1,5 +1,7 @@
-import { showBoard } from '../board/open.js';
-import { api } from '../core/api.js';
+import { openBoard, showBoard, stayHere } from '../board/open.js';
+import { followLibrary } from '../board/sync.js';
+import { boardInAddress, onAddress, sayInAddress } from '../core/address.js';
+import { api, boardUrl, fileOf } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { state } from '../core/state.js';
 import { plural, timeAgo } from '../lib/format.js';
@@ -8,18 +10,45 @@ import { icon } from '../ui/icons.js';
 import { modal } from '../ui/modal.js';
 import { DAYS_KEPT } from '../ui/trash.js';
 
-const boardUrl = (name) => '/api/boards/' + encodeURIComponent(name);
+const REFRESH = 1500;   // ms between two looks at the boards, while they're being changed
 
-export async function showHome() {
+let shown = '';   // the boards, as they're on the page
+
+async function showHome() {
+  stayHere();
   state.board = null;
+  sayInAddress(null);
   $('#board').hidden = true;
   $('#home').hidden = false;
   document.title = 'Filmothy';
-  try {
-    const st = await api('GET', '/api/state');
-    state.home = st.home || '';
-    renderCards(st.boards, st.trashed);
-  } catch (err) { toast(err.message); }
+  followLibrary();
+  await refresh().catch((err) => toast(err.message));
+}
+
+async function refresh() {
+  const { boards, trashed } = await api('GET', '/api/state');
+  const now = JSON.stringify([boards, trashed]);
+  if (now === shown) return;
+  shown = now;
+  renderCards(boards, trashed);
+}
+
+let due = 0;
+function refreshSoon() {
+  due ||= setTimeout(() => {
+    due = 0;
+    if (!state.board) refresh().catch((err) => console.debug('The boards:', err));
+  }, REFRESH);
+}
+
+// To a board, or home if it can't be shown.
+export async function goTo(id) {
+  if (!id) return showHome();
+  try { await openBoard(id); } catch (err) {
+    if (!err.status) throw err;
+    toast(err.message);
+    await showHome();
+  }
 }
 
 function renderCards(boards, trashed) {
@@ -31,25 +60,20 @@ function renderCards(boards, trashed) {
 }
 
 function card(b) {
-  const c = el('article', 'card', { onclick: () => openBoard(b.name) });
+  const c = el('article', 'card', { onclick: () => goTo(b.id) });
   const thumb = el('div', 'thumb n' + Math.min(b.previews.length, 4)), acts = el('div', 'card-acts'), info = el('div', 'card-info');
   for (const file of b.previews) {
-    const src = '/preview?' + new URLSearchParams({ board: b.name, file, w: 480 });
-    thumb.append(el('img', '', { loading: 'lazy', alt: '', src }));
+    thumb.append(el('img', '', { loading: 'lazy', alt: '', src: fileOf(b.id, file) + '?w=480' }));
   }
   if (!b.previews.length) thumb.append(el('span', 'thumb-empty', 'Empty'));
   const act = (name, title, fn, cls = '') => el('button', 'card-act ' + cls, {
     type: 'button', innerHTML: icon(name, 15), title, onclick: (e) => { e.stopPropagation(); fn(); },
   });
-  acts.append(act('pencil', 'Rename', () => renameBoard(b.name)), act('trash', 'Delete board', () => deleteBoard(b), 'del'));
+  acts.append(act('pencil', 'Rename', () => renameBoard(b)), act('trash', 'Delete board', () => deleteBoard(b), 'del'));
   const about = plural(b.count, 'item') + (b.opened ? ` · ${timeAgo(b.opened)}` : '');
   info.append(el('div', 'card-name', b.name), el('div', 'card-meta', about));
   c.append(thumb, acts, info);
   return c;
-}
-
-async function openBoard(name) {
-  try { showBoard(await api('POST', '/api/open', { name })); } catch (err) { toast(err.message); }
 }
 
 // Ask for a board's name; `submit(name)` throws if it can't be that.
@@ -75,24 +99,24 @@ function askName({ title, value = '', action, submit }) {
 
 const newBoard = () => askName({
   title: 'New board', action: 'Create board',
-  submit: async (name) => showBoard(await api('POST', '/api/create', { name })),
+  submit: async (name) => showBoard(await api('POST', '/api/boards', { name })),
 });
 
-const renameBoard = (name) => askName({
+const renameBoard = ({ id, name }) => askName({
   title: 'Rename board', value: name, action: 'Rename',
   submit: async (to) => {
-    if (to !== name) await api('PATCH', boardUrl(name), { name: to });
+    if (to !== name) await api('PATCH', boardUrl(id), { name: to });
     showHome();
   },
 });
 
-function deleteBoard({ name, count }) {
+function deleteBoard({ id, name, count }) {
   const about = `The board and its ${plural(count, 'item')} go to the trash. You can restore it from there for ${DAYS_KEPT} days, `
     + 'then it’s erased.';
   modal((box, close) => {
     const foot = el('div', 'modal-foot'), go = button('Delete board', 'danger-solid', async () => {
       try {
-        await api('DELETE', boardUrl(name));
+        await api('DELETE', boardUrl(id));
         close();
         showHome();
       } catch (err) { toast(err.message); }
@@ -105,10 +129,8 @@ function deleteBoard({ name, count }) {
 export function install() {
   $('#new-board-btn').onclick = newBoard;
   $('#first-board-btn').onclick = newBoard;
-  $('#back-btn').onclick = async () => {
-    if (state.editing) state.editing.blur();
-    await api('POST', '/api/close').catch(() => {});   // shown home either way
-    showHome();
-  };
-  hooks.boardClosed.push(showHome);
+  $('#back-btn').onclick = () => { state.editing?.blur(); showHome(); };
+  onAddress(() => { if (boardInAddress() !== (state.board?.id ?? null)) goTo(boardInAddress()).catch((err) => toast(err.message)); });
+  hooks.boardGone.push((name) => { toast(`“${name}” was deleted`); showHome(); });
+  hooks.boardsChanged.push(refreshSoon);
 }

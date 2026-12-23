@@ -13,22 +13,13 @@ impl AppState {
 
     /// -> how many items went with it.
     pub async fn delete_page(&self, page: &str) -> Result<usize> {
-        self.write(|b| b.delete_page(page)).await
+        if cfg!(windows) {
+            self.close_videos();
+        }
+        self.write(|b| b.atomically(|b| b.delete_page(page))).await
     }
 
-    pub async fn pages(&self) -> Vec<Page> {
-        self.read(|b| Ok(b.pages().to_vec())).await.unwrap_or_default()
-    }
-
-    pub async fn tags(&self) -> Vec<Tag> {
-        self.read(|b| Ok(b.tags().to_vec())).await.unwrap_or_default()
-    }
-
-    pub async fn add_tag(&self, name: &str, color: Option<TagColor>) -> Result<Tag> {
-        self.write(|b| b.add_tag(name, color)).await
-    }
-
-    pub async fn add_tag_with(&self, name: &str, color: Option<TagColor>, skip: Option<bool>) -> Result<Tag> {
+    pub async fn add_tag(&self, name: &str, color: Option<TagColor>, skip: Option<bool>) -> Result<Tag> {
         self.write(|b| {
             let tag = b.add_tag(name, color)?;
             match skip {
@@ -44,10 +35,6 @@ impl AppState {
 
     pub async fn delete_tag(&self, id: &str) -> Result<()> {
         self.write(|b| b.delete_tag(id)).await
-    }
-
-    pub async fn tag_ids_for(&self, names: &[String]) -> Result<Vec<String>> {
-        self.write(|b| names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()).map(|n| Ok(b.add_tag(n, None)?.id)).collect()).await
     }
 
     pub async fn add_zone(&self, tag: &str, page: Option<&str>, at: [f64; 4], id: Option<String>) -> Result<Zone> {

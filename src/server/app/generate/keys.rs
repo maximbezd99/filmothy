@@ -87,7 +87,7 @@ impl AppState {
             let _ = std::fs::remove_file(old);
         }
         app.config.save();
-        self.search.wake();
+        self.search.wake_all();
         Ok(())
     }
 

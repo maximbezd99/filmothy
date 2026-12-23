@@ -13,23 +13,23 @@ test('an H.264 video: its keyframes, and the first that isn’t black as its pos
   assert.deepEqual(shots.frames.map((f) => f.t), [0, 0.75, 2]);
   assert.equal(shots.poster, shots.frames[1].file);
   for (const f of shots.frames) {
-    const r = await t.call('GET', '/files/' + f.file);
+    const r = await t.call('GET', t.fileUrl(f.file));
     assert.equal(r.headers.get('content-type'), 'image/jpeg');
     assert.deepEqual([...r.body.subarray(0, 2)], [0xff, 0xd8]);
   }
-  const small = await t.call('GET', `/files/${shots.poster}?w=480`);
+  const small = await t.call('GET', t.fileUrl(shots.poster) + '?w=480');
   assert.equal(small.status, 200);
 });
 
 test('the board leaves the list out (the browser only needs the poster)', async () => {
-  const it = (await t.get('/api/board')).items.find((i) => i.id === shots.id);
+  const it = (await t.get('')).items.find((i) => i.id === shots.id);
   assert.equal(it.poster, shots.poster);
   assert.equal(it.frames, undefined);
 });
 
 test('the same video on another page has them too', async () => {
-  await t.post('/api/pages', { name: 'Other' });
-  const copy = await t.post(`/api/items/${shots.id}/show`, { page: 'Other' });
+  await t.post('/pages', { name: 'Other' });
+  const copy = await t.post(`/items/${shots.id}/show`, { page: 'Other' });
   const it = await t.item(copy.id);
   assert.deepEqual([it.frames, it.poster], [shots.frames, shots.poster]);
 });
@@ -37,27 +37,31 @@ test('the same video on another page has them too', async () => {
 test('a video it can’t read gets none, and takes the still a browser sends', async () => {
   const v = await looked((await t.upload(mp4(), 'name=headers-only.mp4')).id);
   assert.deepEqual([v.frames, v.poster], [[], undefined]);
-  assert.equal((await t.post(`/api/items/${v.id}/poster`, file('still.jpg'))).poster, `.posters/${v.id}.jpg`);
-  assert.deepEqual((await t.get('/api/board')).items.find((i) => i.id === v.id).frames, []);
+  assert.equal((await t.post(`/items/${v.id}/poster`, file('still.jpg'))).poster, `.posters/${v.id}.jpg`);
+  assert.deepEqual((await t.get('')).items.find((i) => i.id === v.id).frames, []);
 });
 
 test('a still a browser sends doesn’t replace the server’s', async () => {
-  const it = await t.post(`/api/items/${shots.id}/poster`, file('still.jpg'));
+  const it = await t.post(`/items/${shots.id}/poster`, file('still.jpg'));
   assert.equal(it.poster, shots.poster);
 });
 
-test('MCP: get_item says when the picture changes, view_images shows those stills', async () => {
-  const it = await t.mcp('get_item', { id: shots.id });
-  assert.deepEqual(it.keyframes, [0, 0.75, 2]);
-  const seen = (await t.tool('view_images', { ids: [shots.id] })).content;
-  assert.match(seen[0].text, /^Video .* 3\.0s, caption: "Shots": its 3 keyframes$/);
-  assert.deepEqual(seen.filter((c) => c.type === 'text').slice(1).map((c) => c.text), ['0.00', '0.75', '2.00'].map((s) => `${shots.id} at ${s}s`));
-  assert.equal(seen.filter((c) => c.type === 'image').length, 3);
-  const two = (await t.tool('view_images', { ids: [shots.id], limit: 2 })).content;
-  assert.match(two[0].text, /2 of its 3 keyframes/);
-  assert.deepEqual(two.filter((c) => c.type === 'text').slice(1).map((c) => c.text), [`${shots.id} at 0.00s`, `${shots.id} at 2.00s`]);
-  const listed = (await t.tool('view_images', {})).content;
-  assert.ok(listed.some((c) => c.type === 'text' && c.text.startsWith(`Still from video ${shots.id}`)));
+test('MCP: get_items says when the picture changes, view_images shows those stills', async () => {
+  const { n } = await t.item(shots.id);
+  assert.match(await t.mcp('get_items', { items: [n] }), /picture changes at 0, 0\.75, 2 s/);
+  const seen = (await t.tool('view_images', { items: [n] })).content;
+  assert.match(seen[0].text, new RegExp(`^#${n} video .*"Shots".*\nIts keyframes, left to right then down, at 0, 0\\.75, 2 s$`));
+  assert.deepEqual(seen.map((c) => c.type), ['text', 'image']);
+  assert.match(await t.mcp('view_images', {}), new RegExp(`#${n} "Shots"`));
+});
+
+test('MCP: a video at moments of one’s choice', async () => {
+  const { n } = await t.item(shots.id);
+  const seen = (await t.tool('view_images', { items: [n], times: [0.2, 1, 2.2] })).content;
+  assert.match(seen[0].text, new RegExp(`^#${n} video .*"Shots".*\nAt 0\\.2, 1, 2\\.2 s, left to right then down$`));
+  assert.deepEqual(seen.map((c) => c.type), ['text', 'image']);
+  await t.mcpRefused(/is [\d.]+ s long: `times` are up to 48 moments in it/, 'view_images', { items: [n], times: [90] });
+  await t.mcpRefused(/`times` is for one video/, 'view_images', { items: [n, n], times: [1] });
 });
 
 test('a video added straight into the folder gets them too', async () => {
@@ -65,8 +69,8 @@ test('a video added straight into the folder gets them too', async () => {
   fs.writeFileSync(t.folder('frames', 'dropped.mp4'), file('shots.mp4'));
   let id;
   for (let i = 0; i < 100 && !id; i++) {
-    await t.post('/api/sync');
-    id = (await t.get('/api/board')).items.find((x) => x.file === 'videos/dropped.mp4')?.id;
+    await t.sync();
+    id = (await t.get('')).items.find((x) => x.file === 'videos/dropped.mp4')?.id;
     if (!id) await wait(50);
   }
   assert.ok(id, 'found in the folder');

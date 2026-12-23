@@ -6,7 +6,7 @@ import { paint, queueDraw, removeNode, updateEmpty } from '../board/draw.js';
 import { recordAdded, save } from '../board/edit.js';
 import { select } from '../board/select.js';
 import { catchUp, isSaving, saving } from '../board/sync.js';
-import { request } from '../core/api.js';
+import { onBoard, request } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { maxZ, place } from '../core/space.js';
 import { gen, state } from '../core/state.js';
@@ -45,13 +45,13 @@ export async function start(job, mode, w, h, ask) {
     id: own, media: mode, status: 'running', prompt: job.prompt, model: job.model, started: Date.now() / 1000,
     job: { ...at, h, title: job.title },
   };
-  const mine = { board: state.board.path, job: { ...job, mode }, g };
+  const mine = { board: state.board.id, job: { ...job, mode }, g };
   here.set(own, mine);
   render();
   select(JOB + own);
   try {
     known.set(own, (await ask(at)).id);
-    if (state.board?.path === mine.board) await catchUp().catch((err) => console.debug('After starting to generate:', err));
+    if (state.board?.id === mine.board) await catchUp().catch((err) => console.debug('After starting to generate:', err));
   } catch (err) {
     if (/API key/i.test(err.message)) gen.settings = null;   // asked for again next time
     mine.g = { ...g, status: 'failed', error: err.message };
@@ -65,7 +65,7 @@ const madeBy = (id) => [...state.all.values()].find((it) => (it.generation_id ||
 function onlyHere(jobs) {
   const list = [];
   for (const [own, { board, g }] of here) {
-    const id = known.get(own), elsewhere = board !== state.board?.path;
+    const id = known.get(own), elsewhere = board !== state.board?.id;
     if (id && (elsewhere || madeBy(id) || jobs.some((j) => j.id === id))) here.delete(own);
     else if (!elsewhere) list.push(g);
   }
@@ -127,7 +127,7 @@ export async function saveJob(id, patch) {
   } catch (err) { toast('Couldn’t save that change: ' + err.message); }
 }
 
-const placeholderUrl = (generation) => `/api/generations/${encodeURIComponent(generation)}/placeholder`;
+const placeholderUrl = (generation) => onBoard(`/generations/${encodeURIComponent(generation)}/placeholder`);
 
 export async function removeJob(id) {
   if (state.items.get(id)?.job.status === 'running') {

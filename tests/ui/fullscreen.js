@@ -1,7 +1,7 @@
 const { api, itemSelector, newPage, ok, openBoard, run, shot, upload } = require('./browser');
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'fs' });
+  await api('POST', '/api/boards', { name: 'fs' });
   const video = itemSelector((await upload('clip.mp4')).id) + ' ';
   const page = await newPage({ viewport: { width: 1000, height: 700 } }, 6000);
   page.on('pageerror', (e) => ok('no errors', false, e.message));

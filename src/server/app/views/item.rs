@@ -23,7 +23,7 @@ impl Inputs {
     }
 
     /// `slim`: as pages get it. Empty `frames` stay: they say the video can't be read.
-    pub fn out(self, item: &Item, slim: bool) -> ItemOut {
+    pub fn out(self, board: &str, item: &Item, slim: bool) -> ItemOut {
         let placement = |(page, id): &(String, String)| Placement { page: page.clone(), id: id.clone() };
         let original = oldest_id(&item.id, self.others.iter().map(|o| o.1.as_str()))
             .and_then(|id| self.others.iter().find(|o| o.1 == id)).map(placement);
@@ -50,7 +50,7 @@ impl Inputs {
             character,
             character_error,
             zone_tags: self.zone_tags,
-            url: file_url(item, self.stamp.map(|s| s.version()).as_deref()),
+            url: file_url(board, item, self.stamp.map(|s| s.version()).as_deref()),
             generated: slim && item.generation.is_some(),
             generation_id: item.generation.as_ref().filter(|_| slim).map(|g| g.id.clone()),
             also_on: self.others.iter().map(placement).collect(),
@@ -61,7 +61,7 @@ impl Inputs {
 }
 
 pub fn item_out(b: &Board, item: &Item) -> ItemOut {
-    Inputs::of(b, item, true).out(item, false)
+    Inputs::of(b, item, true).out(b.id(), item, false)
 }
 
 pub fn item_value(b: &Board, item: &Item) -> serde_json::Value {
@@ -77,17 +77,23 @@ pub fn trashed_item(b: &Board, gone: &Gone<Item>) -> TrashedItem {
 }
 
 /// Relative, so it works at whatever address the app is reached.
-pub fn file_url(item: &Item, version: Option<&str>) -> String {
-    let url = files_url(&item.file);
+pub fn file_url(board: &str, item: &Item, version: Option<&str>) -> String {
+    let url = files_url(board, &item.file);
     match version {
         Some(v) if !item.kind.is_words() => format!("{url}?v={v}"),
         _ => url,
     }
 }
 
-pub fn files_url(rel: &str) -> String {
-    let mut out = String::from("/files/");
-    for byte in rel.bytes() {
+/// `board`: its id.
+pub fn files_url(board: &str, rel: &str) -> String {
+    format!("/files/{board}/{}", in_address(rel))
+}
+
+/// A `/` stays one.
+pub fn in_address(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),

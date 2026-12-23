@@ -1,3 +1,4 @@
+use crate::board::{ItemKey, edit::To};
 use serde::Deserialize;
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -14,42 +15,41 @@ pub struct CreateTimeline {
     pub fps: Option<u32>,
     /// Background colour `#rrggbb` (default black).
     pub background: Option<String>,
-    /// Edits to make at once (as in edit_timeline), e.g. the clips to put on it.
+    /// As in edit_timeline.
     #[schema(value_type = Option<Vec<Object>>)]
     pub ops: Option<Vec<Value>>,
-    /// Page name (or id) to put it on (default: the first page).
-    pub page: Option<String>,
-    /// Left edge on the board, in canvas px. Omit (with y) to auto-place.
-    pub x: Option<f64>,
-    /// Top edge on the board.
-    pub y: Option<f64>,
-    /// Put it in a free spot in this zone (its tag, or its id).
-    pub zone: Option<String>,
+    /// Where: {page?, zone?} a free spot there; {x, y, page?}; {below: 412} or {right_of: 412} the first free spot beside an item; gap?: px between (24).
+    /// Default: right of everything on the first page.
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub to: To,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct TimelineId {
-    /// The timeline's item id. Leave it out to list the board's timelines.
-    pub id: Option<String>,
-    /// Also say what changed since this revision (yours, or the user's edits in the page): each
-    /// clip moved, trimmed, added or removed, and what each edit since did.
+    /// By number. Left out: lists the board's timelines.
+    pub timeline: Option<ItemKey>,
+    /// Only the clips between these seconds, for a long timeline.
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+    /// Also say what changed since this revision, by you or the user in the page.
     pub since: Option<u64>,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct EditTimeline {
-    /// The timeline's item id.
-    pub id: String,
+    /// By number.
+    pub timeline: ItemKey,
     /// The edits, made in order, all or none. Each is an object with `op`.
     /// Say a track by its name (`V1`), id (`t1`) or place (`0` is the top); a clip by its id (`c3`),
     /// its place on its track (`V1#2` the second, `V1#-1` the last) or a moment (`V1@12.5`, the
     /// clip on V1 at 12.5 s; good for a part made by split_clip earlier in the same list).
     /// Times are seconds. `?`: may be left out.
-    /// - `add_clip` {item, track?, start?, duration?, from?, volume?, fit?, mode?}: put a board item on a track.
+    /// - `add_clip` {item (its number), track?, start?, duration?, from?, volume?, fit?, mode?}: put a board item on a track.
     ///   track: a track, or `new` (a track of its own); left out, the first that fits. start: after the
     ///   track's last clip. duration: the rest of a video or sound, 3 s for an image or text. from: where
     ///   in the video or sound to start. volume 0–4 (1 as it is). fit: `contain` (whole) or `cover` (fill).
-    ///   e.g. {"op":"add_clip","item":"<id>","track":"V1","start":4,"duration":2.5}
+    ///   e.g. {"op":"add_clip","item":412,"track":"V1","start":4,"duration":2.5}
     /// - `update_clip` {clip, track?, start?, duration?, from?, volume?, fit?, mode?, item?, ripple?}: move,
     ///   trim or change a clip; give only what changes. item: show another board item in the same place
     ///   for as long. ripple: what follows on its track moves by as much as its end did.
@@ -79,23 +79,20 @@ pub struct EditTimeline {
     #[serde(default)]
     #[schema(value_type = Vec<Object>)]
     pub ops: Vec<Value>,
-    /// Make the edits only if the timeline is still at this revision (`rev`), so as not to undo someone
-    /// else's changes (if it moved on, the error says what changed).
+    /// Only if the timeline is still at this revision; if not, the error says what changed.
     pub rev: Option<u64>,
-    /// Only see what the edits would make (what each would do, what would change, and the timeline
-    /// after): nothing is kept.
+    /// Only see what the edits would make: nothing is kept.
     #[serde(default)]
     pub dry_run: bool,
-    /// Undo: put the timeline back as it was at this revision first (as a new revision), then make
-    /// `ops` (if any). The revision before your last edit is its `rev` - 1. The app keeps each
-    /// timeline's last 50 or so revisions, made since it started.
+    /// Undo: first put the timeline back as it was at this revision (the one before your last edit is its
+    /// `rev` - 1), then make `ops`, if any. About 50 are kept, while the app runs.
     pub revert_to: Option<u64>,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct ViewTimeline {
-    /// The timeline's item id.
-    pub id: String,
+    /// By number.
+    pub timeline: ItemKey,
     /// One frame at this time (seconds).
     pub t: Option<f64>,
     /// Or frames at exactly these times (at most 48).
@@ -110,8 +107,8 @@ pub struct ViewTimeline {
 
 #[derive(Deserialize, ToSchema)]
 pub struct TimelineLevels {
-    /// The timeline's item id.
-    pub id: String,
+    /// By number.
+    pub timeline: ItemKey,
     /// From/to seconds (default: all of it).
     pub from: Option<f64>,
     pub to: Option<f64>,
@@ -121,8 +118,8 @@ pub struct TimelineLevels {
 
 #[derive(Deserialize, ToSchema)]
 pub struct RenderTimeline {
-    /// The timeline's item id.
-    pub id: String,
+    /// By number.
+    pub timeline: ItemKey,
     /// From/to seconds (default: all of it).
     pub from: Option<f64>,
     pub to: Option<f64>,
@@ -130,15 +127,15 @@ pub struct RenderTimeline {
     pub width: Option<u32>,
     /// Put the video on the board beside the timeline (default: yes for all of it, no for a part).
     pub add_to_board: Option<bool>,
-    /// Wait up to this many seconds for it to finish (default 60, at most 300). 0: don't wait.
+    /// Wait up to this many seconds for it to finish (default 45, at most 50). 0: don't wait.
     pub wait: Option<u64>,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct CheckRender {
-    /// The render's id.
-    pub id: String,
-    /// Wait up to this many seconds for it to finish (default 0, at most 300).
+    /// The render's id, from render_timeline.
+    pub render: String,
+    /// Wait up to this many seconds for it to finish (default 0, at most 50).
     pub wait: Option<u64>,
     /// Stop it.
     #[serde(default)]

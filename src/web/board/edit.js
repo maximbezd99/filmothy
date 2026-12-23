@@ -1,6 +1,6 @@
 // Changing items: each change is shown, saved and made undoable.
 
-import { api, itemUrl } from '../core/api.js';
+import { api, itemUrl, onBoard } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { maxZ } from '../core/space.js';
 import { state } from '../core/state.js';
@@ -69,7 +69,7 @@ export async function removeItem(id) {
 }
 
 export async function restoreItem(gone) {
-  const it = await api('POST', '/api/items/restore', { item: gone.item, trashed: gone.trashed });
+  const it = await api('POST', onBoard('/items/restore'), { item: gone.item, trashed: gone.trashed });
   upsert(it);
   updateEmpty();
   return it;
@@ -180,7 +180,7 @@ export function newText(at) {
 
 export async function createText(text, at, w) {
   try {
-    const it = await api('POST', '/api/texts', { text, x: Math.round(at.x), y: Math.round(at.y), w, page: state.currentPage });
+    const it = await api('POST', onBoard('/texts'), { text, x: Math.round(at.x), y: Math.round(at.y), w, page: state.currentPage });
     showAdded(it, 'Add text');
   } catch (err) {
     toast(err.message);

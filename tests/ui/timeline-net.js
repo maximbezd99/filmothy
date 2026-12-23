@@ -1,6 +1,6 @@
 // The preview played over a slow, cut or failing link.
 const http = require('http');
-const { BASE, api, errors, ok, run, wait } = require('./browser'), { video } = require('../lib/media');
+const { BASE, api, boardUrl, errors, ok, on: onBoard, run, wait } = require('./browser'), { video } = require('../lib/media');
 const { uploadAll, open, focus, timeline, watchFrames, played, streamsAsked } = require('./timeline-kit');
 
 // The link between the page and the server. `rate`: bytes a second, for streams. `down`: streams are cut
@@ -28,14 +28,14 @@ const made = (noise) => video('testsrc=size=640x360:rate=25:duration=20', 'sine=
   [...(noise ? ['-vf', `noise=alls=${noise}:allf=t`] : []), '-crf', '23']);
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'net' });
+  await api('POST', '/api/boards', { name: 'net' });
   const [plain, grainy] = await uploadAll([['plain.mp4', made(0)], ['grainy.mp4', made(6)]]);
-  const long = await api('POST', '/api/timelines', { name: 'Long', size: '640x360', fps: 25, x: 0, y: 0,
+  const long = await api('POST', '/timelines', { name: 'Long', size: '640x360', fps: 25, x: 0, y: 0,
     ops: [0, 20, 40].map((start) => ({ op: 'add_clip', item: plain.id, track: 'V1', start, duration: 20 })) });
-  const big = await api('POST', '/api/timelines', { name: 'Big', size: '640x360', fps: 25, x: 0, y: 1100,
+  const big = await api('POST', '/timelines', { name: 'Big', size: '640x360', fps: 25, x: 0, y: 1100,
     ops: [{ op: 'add_clip', item: grainy.id, track: 'V1', start: 0, duration: 20 }] });
   await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
-  const p = await open({ ignore: /Failed to load resource|ERR_/, url: `http://127.0.0.1:${proxy.address().port}/` });
+  const p = await open({ ignore: /Failed to load resource|ERR_/, url: boardUrl().replace(/:\d+/, ':' + proxy.address().port) });
   const asked = streamsAsked(p);
   const cdp = await p.context().newCDPSession(p);
   await cdp.send('Network.enable');
@@ -81,7 +81,7 @@ run(async () => {
   from = await now();
   // Asking as the same page makes the server stop the stream it was sending.
   const cut = new AbortController();
-  await fetch(`${BASE}/api/timelines/${long.id}/live?part=video&t=30&width=320&client=${client}`, { signal: cut.signal });
+  await fetch(`${BASE}${onBoard(`/timelines/${long.id}`)}/live?part=video&t=30&width=320&client=${client}`, { signal: cut.signal });
   const at = (await L.status()).t;
   for (let i = 0; i < 100 && !asked.some((a) => a.at >= sent && a.part === 'video'); i++) await wait(100);
   cut.abort();

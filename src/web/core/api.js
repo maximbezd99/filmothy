@@ -1,4 +1,6 @@
-// Requests to the server (src/server/http), and the addresses of board files.
+// Requests to the server (src/server/http), and the addresses of what's on the board that's shown.
+
+import { state } from './state.js';
 
 // An error the server answered with carries its `status`; one without never got an answer.
 export async function request(method, path, body, { signal } = {}) {
@@ -11,7 +13,7 @@ export async function request(method, path, body, { signal } = {}) {
     opts.headers['Content-Type'] = 'application/json';
   }
   const res = await fetch(path, opts);
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch((err) => { if (res.ok) throw err; return {}; });
   if (!res.ok) throw Object.assign(new Error(data.error || `Something went wrong (${res.status})`), { status: res.status });
   return data;
 }
@@ -36,9 +38,13 @@ export async function retried(method, path, body, { tries = 12, onRetry } = {}) 
 
 export const dataBlob = async (url) => (await fetch(url)).blob();
 
-export const itemUrl = (id) => '/api/items/' + encodeURIComponent(id);
+export const boardUrl = (id) => '/api/boards/' + encodeURIComponent(id);
+// `path`: '/items'
+export const onBoard = (path) => boardUrl(state.boardId) + path;
+export const itemUrl = (id) => onBoard('/items/' + encodeURIComponent(id));
 
-export const fileUrl = (file) => '/files/' + file.split('/').map(encodeURIComponent).join('/');
+export const fileOf = (boardId, file) => `/files/${boardId}/${file.split('/').map(encodeURIComponent).join('/')}`;
+export const fileUrl = (file) => fileOf(state.boardId, file);
 export const filesUrl = (rel, w) => fileUrl(rel) + (w ? '?w=' + w : '');
 
 // `url` at a given width; it may carry the file's version already.

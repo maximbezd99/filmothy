@@ -1,5 +1,5 @@
 import { showPage } from '../board/pages.js';
-import { api } from '../core/api.js';
+import { api, onBoard } from '../core/api.js';
 import { state } from '../core/state.js';
 import { undoLog } from '../core/undo.js';
 
@@ -12,10 +12,10 @@ export function pageCount(id) {
   return n;
 }
 
-const pageUrl = (id) => '/api/pages/' + encodeURIComponent(id);
+const pageUrl = (id) => onBoard('/pages/' + encodeURIComponent(id));
 
 export async function addPage(name) {
-  const p = await api('POST', '/api/pages', { name });
+  const p = await api('POST', onBoard('/pages'), { name });
   state.board.pages = [...boardPages(), p];
   await showPage(p.id);
 }

@@ -2,12 +2,12 @@
 
 import { upsert } from '../board/draw.js';
 import { saving } from '../board/sync.js';
-import { api } from '../core/api.js';
+import { api, onBoard } from '../core/api.js';
 import { state } from '../core/state.js';
 import { undoLog } from '../core/undo.js';
 import { toast } from '../ui/dom.js';
 
-const characterUrl = (id) => '/api/characters/' + encodeURIComponent(id);
+const characterUrl = (id) => onBoard('/characters/' + encodeURIComponent(id));
 
 const packs = new Map();   // id -> a promise of it
 

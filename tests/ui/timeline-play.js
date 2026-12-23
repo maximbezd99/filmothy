@@ -55,7 +55,8 @@ async function against(p, id, frames) {
     const c = Object.assign(document.createElement('canvas'), { width: 32, height: 18 }), cx = c.getContext('2d', { willReadFrequently: true });
     const out = [];
     for (const f of frames) {
-      const img = await createImageBitmap(await (await fetch(`/api/timelines/${id}/frame?t=${(f.t + 0.01).toFixed(4)}&width=320`)).blob());
+      const url = `/api/boards/${filmothy.board.id}/timelines/${id}/frame?t=${(f.t + 0.01).toFixed(4)}&width=320`;
+      const img = await createImageBitmap(await (await fetch(url)).blob());
       cx.drawImage(img, 0, 0, 32, 18);
       const want = cx.getImageData(0, 0, 32, 18).data;
       let d = 0;
@@ -80,10 +81,10 @@ function thumbs() {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'play' });
+  await api('POST', '/api/boards', { name: 'play' });
   const [a, b, tone] = await uploadAll([['clip.mp4', readFile('clip.mp4')], ['shots.mp4', readFile('shots.mp4')], ['tone.wav', wav(2)]],
     (it) => (it.kind === 'audio' ? it.wave : it.seconds));
-  const tl = await api('POST', '/api/timelines', { name: 'Cuts', size: '640x360', fps: 25, x: 0, y: 0, ops: [
+  const tl = await api('POST', '/timelines', { name: 'Cuts', size: '640x360', fps: 25, x: 0, y: 0, ops: [
     { op: 'add_clip', item: a.id, track: 'V1', start: 0, duration: 2.5 },
     { op: 'add_clip', item: b.id, track: 'V1', start: 2.5, from: 1, duration: 2 },
     { op: 'add_clip', item: a.id, track: 'V1', start: 4.5, from: 0.5, duration: 2 },
@@ -136,8 +137,8 @@ run(async () => {
   let at = 0;
   s = await watch(p, tl.id, { stopAt: 4, during: async () => {
     at = (await H.status()).t;
-    const clip = (await api('GET', `/api/timelines/${tl.id}`)).timeline.tracks[0].clips[1].id;
-    await api('POST', `/api/timelines/${tl.id}/edit`, { ops: [{ op: 'update_clip', clip, from: 0 }] });
+    const clip = (await api('GET', `/timelines/${tl.id}`)).timeline.tracks[0].clips[1].id;
+    await api('POST', `/timelines/${tl.id}/edit`, { ops: [{ op: 'update_clip', clip, from: 0 }] });
   } });
   const after = s.frames.filter((f) => f.at > s.frames[0].at + 1000), jumped = after.slice(1).filter((f, i) => f.t < after[i].t - 1e-3 && f.t < at - 0.2);
   ok('an edit while playing: on from the playhead, with it', s.streams >= 2 && jumped.length === 0 && s.frames.at(-1).t > 3.5,
@@ -154,7 +155,7 @@ run(async () => {
     h.seek(1);
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const { screen } = h.status(), frozen = thumb(h.frozenPicture);
-    const first = await createImageBitmap(await (await fetch(`/api/timelines/${id}/frame?t=2.61&width=320`)).blob());
+    const first = await createImageBitmap(await (await fetch(`/api/boards/${filmothy.board.id}/timelines/${id}/frame?t=2.61&width=320`)).blob());
     return { was, frozen: screen.frozen, veiled: screen.stale, same: apart(frozen, onScreen), started: apart(frozen, thumb(first)) };
   }, tl.id);
   // Under load the video may move on a frame between the two looks, about 4 apart; where it started is
@@ -301,12 +302,12 @@ run(async () => {
   await choose('Auto');
   ok('and Auto again', (await said())[0].startsWith('Auto'), await said());
 
-  const shaped = await api('POST', '/api/timelines', {
+  const shaped = await api('POST', '/timelines', {
     name: 'Near', size: '848x480', fps: 25, x: 0, y: 1200,
     ops: [{ op: 'add_clip', item: a.id, track: 'V1', start: 0, duration: 1 }]
   });
   const edges = await p.evaluate(async (id) => {
-    const img = await createImageBitmap(await (await fetch(`/api/timelines/${id}/frame?t=0.5&width=848`)).blob());
+    const img = await createImageBitmap(await (await fetch(`/api/boards/${filmothy.board.id}/timelines/${id}/frame?t=0.5&width=848`)).blob());
     const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }), x = c.getContext('2d');
     x.drawImage(img, 0, 0);
     const row = (y) => {

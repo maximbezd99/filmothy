@@ -11,7 +11,7 @@ const EMPTY = { name: '', description: '' };
 let draft = { ...EMPTY };   // of a new style, not added yet: it's still there if the window was closed meanwhile
 
 export class Sheet {
-  // `root`: where it's shown. `choose(body, label)`: a change, as PATCH /api/characters/{id} takes it.
+  // `root`: where it's shown. `choose(body, label)`: a change, as PATCH /api/boards/{board}/characters/{id} takes it.
   // `changed()`: a style of the user's own reads differently now.
   constructor(root, pack, { choose, changed }) {
     Object.assign(this, { root, pack, choose, changed });

@@ -51,6 +51,14 @@ pub fn real_path(p: &Path) -> io::Result<PathBuf> {
     Ok(real.to_str().and_then(plain).unwrap_or(real))
 }
 
+/// One that's a link keeps its own name: a board is known by it.
+pub fn real_folder(dir: &Path) -> io::Result<PathBuf> {
+    match (dir.is_symlink(), dir.parent(), dir.file_name()) {
+        (true, Some(parent), Some(name)) => Ok(real_path(parent)?.join(name)),
+        _ => real_path(dir),
+    }
+}
+
 pub fn plain(verbatim: &str) -> Option<PathBuf> {
     let path = verbatim.strip_prefix(r"\\?\")?;
     Some(path.strip_prefix(r"UNC\").map_or_else(|| path.into(), |share| format!(r"\\{share}").into()))

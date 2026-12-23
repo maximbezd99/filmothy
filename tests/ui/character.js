@@ -2,7 +2,7 @@
 const { PHONE, api, errors, ok, openBoard, run, shot } = require('./browser');
 const { characterOn, open, until, waitForImages, waitForWindow } = require('./character-kit');
 
-const IMAGES = '**/api/images/generate';
+const IMAGES = '**/images/generate';
 async function edit(page) {
   await page.click('.chr-btn:has-text("Edit")');
   await waitForWindow(page);
@@ -90,9 +90,11 @@ async function checkCard(page) {
 async function checkGenerating(page) {
   const sent = [];
   await page.route(IMAGES, async (route) => {
-    sent.push(route.request().postDataJSON());
+    const asked = route.request().postDataJSON();
+    sent.push(asked);
     await new Promise((go) => setTimeout(go, 1500));
-    await route.continue();
+    // The page's models are stand-ins the server doesn't know.
+    await route.continue({ postData: JSON.stringify({ ...asked, model: 'google/gemini-3.1-flash-image' }) });
   });
   const says = await page.textContent('.chr .chr-go-more');
   ok('beneath the button: the model and its price', /^Nano.*\.04/.test(says) && (await page.textContent('.chr .chr-go-main')) === 'Generate', says);
@@ -201,7 +203,7 @@ async function checkPhone(page) {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'cast' });
+  await api('POST', '/api/boards', { name: 'cast' });
   const page = await open();
   await checkChoosing(page);
   await checkSearchAndRandom(page);

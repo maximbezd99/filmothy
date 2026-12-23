@@ -124,6 +124,9 @@ pub struct Generation {
     /// The item it produced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
+    /// The width it was to have on the board, if it came out taller than its place and was made narrower, to cover nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub narrowed_from: Option<f64>,
     /// Why it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

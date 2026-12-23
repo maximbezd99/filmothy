@@ -61,12 +61,12 @@ impl Live {
     }
 
     pub fn page(&self, since: Option<u64>) -> String {
-        self.views.page(&self.b, self.rev, since, vec![])
+        self.views.board(&self.b, self.rev, since, vec![])
     }
 
     /// From views made anew, not the ones kept up to date.
     pub fn whole(&self) -> String {
-        Views::new(&self.b, self.rev).page(&self.b, self.rev, None, vec![])
+        Views::new(&self.b, self.rev).board(&self.b, self.rev, None, vec![])
     }
 }
 

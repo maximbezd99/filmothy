@@ -12,8 +12,9 @@ exports.build = () => {
   return BIN;
 };
 
-exports.envFor = ({ config, openrouter, key, pollMs = 700 }) => {
+exports.envFor = ({ config, openrouter, key, pollMs = 700, patienceMs = 50000 }) => {
   const env = { ...process.env, XDG_CONFIG_HOME: config, OPENROUTER_BASE_URL: openrouter, OPENROUTER_API_KEY: key || '', FILMOTHY_POLL_MS: String(pollMs) };
+  env.FILMOTHY_PATIENCE_MS = String(patienceMs);
   // Only Linux uses XDG_CONFIG_HOME.
   if (process.platform !== 'linux') Object.assign(env, { HOME: config, USERPROFILE: config, APPDATA: config, LOCALAPPDATA: config });
   delete env.FILMOTHY_LIBRARY;

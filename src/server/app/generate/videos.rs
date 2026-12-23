@@ -8,8 +8,8 @@ pub use super::choice::VideoBody;
 use super::choice::{Choice, choose};
 use super::jobs::Made;
 use super::{RefInput, name_images, ratio};
-use crate::app::{AppState, Shared};
-use crate::board::{self, Board, GenRef, Generation, GenerationStatus, Job, Media, Place, RefRole};
+use crate::app::{AppState, Shared, history::board_asked};
+use crate::board::{self, GenRef, Generation, GenerationStatus, Job, Media, Place, RefRole};
 use crate::error::{Error, Result};
 use crate::openrouter::videos::{Check, VideoModel, image_name};
 use serde_json::{Value, json};
@@ -17,6 +17,16 @@ use std::path::{Path, PathBuf};
 
 /// OpenRouter gives up on a job long before this.
 const GIVE_UP_SECS: u64 = 24 * 3600;
+
+pub fn start(s: &Shared) {
+    let s = s.clone();
+    tokio::spawn(async move {
+        loop {
+            s.videos.wake.notified().await;
+            s.follow_all().await;
+        }
+    });
+}
 
 impl AppState {
     pub async fn start_video(self: &Shared, b: VideoBody) -> Result<Generation> {
@@ -54,19 +64,20 @@ impl AppState {
         self.remember_video_choice(&record, &c).await;
         let w = b.place.w.unwrap_or(board::Kind::Video.default_width()).max(20.0);
         let h = w / c.aspect.as_deref().and_then(ratio).or(shape).unwrap_or(16.0 / 9.0);
-        let out = self.log_video(&root, record, &sent, &b.place, (w, h)).await?;
+        let out = self.log_video(record, &sent, &b.place, (w, h)).await?;
         sent?;
-        self.follow(&root, &out);
+        self.follow(&board_asked()?, &out);
         Ok(out)
     }
 
     async fn video_request(&self, b: &VideoBody) -> Result<(Option<String>, PathBuf)> {
-        let app = self.app.lock().await;
-        let board = &app.open.as_ref().ok_or_else(Error::no_board)?.board;
+        let mut app = self.app.lock().await;
+        let model = app.config.generate.video.model.clone();
+        let board = &self.named(&mut app)?.board;
         let w = b.place.w.unwrap_or(board::Kind::Video.default_width());
         // Checked before anything is paid for.
         board.reserve(&b.place, w, w / b.aspect_ratio.as_deref().and_then(ratio).unwrap_or(16.0 / 9.0))?;
-        Ok((app.config.generate.video.model.clone(), board.root().to_path_buf()))
+        Ok((model, board.root().to_path_buf()))
     }
 
     async fn video_images(&self, root: &Path, b: &VideoBody) -> Result<(Vec<GenRef>, Vec<String>)> {
@@ -94,8 +105,8 @@ impl AppState {
         app.config.save();
     }
 
-    async fn log_video(&self, root: &Path, mut record: Generation, sent: &Result<String>, place: &Place, (w, h): (f64, f64)) -> Result<Generation> {
-        self.on_board(root, |b| {
+    async fn log_video(&self, mut record: Generation, sent: &Result<String>, place: &Place, (w, h): (f64, f64)) -> Result<Generation> {
+        self.write(|b| {
             match sent {
                 Ok(polling_url) => {
                     // It's paid for: if the page is gone, it goes on the first one.
@@ -113,27 +124,22 @@ impl AppState {
         }).await
     }
 
-    pub(crate) fn follow_jobs(self: &Shared, b: &Board) {
-        for g in b.generations().iter().filter(|g| g.status == GenerationStatus::Running) {
-            self.follow(b.root(), g);
+    async fn follow_all(self: &Shared) {
+        for l in self.app.lock().await.in_memory() {
+            for g in l.board.generations().iter().filter(|g| g.status == GenerationStatus::Running) {
+                self.follow(l.board.id(), g);
+            }
         }
     }
 
-    pub(crate) async fn resume_jobs(self: &Shared) {
-        let app = self.app.lock().await;
-        if let Some(o) = app.open.as_ref() {
-            self.follow_jobs(&o.board);
-        }
-    }
-
-    fn follow(self: &Shared, root: &Path, g: &Generation) {
+    fn follow(self: &Shared, board: &str, g: &Generation) {
         let Some(job) = g.job.clone() else { return };
         {
-            let mut f = self.videos.0.lock().unwrap();
+            let mut f = self.videos.jobs.lock().unwrap();
             if f.contains_key(&g.id) {
                 return;
             }
-            f.insert(g.id.clone(), (root.to_path_buf(), None));
+            f.insert(g.id.clone(), (board.to_string(), None));
         }
         let (s, g) = (self.clone(), g.clone());
         tokio::spawn(async move {
@@ -159,7 +165,7 @@ impl AppState {
             match check {
                 Check::Waiting(progress) => {
                     wait = poll;
-                    self.set_video_progress(&g.id, progress);
+                    self.set_video_progress(&g.id, progress).await;
                 }
                 // Offline, rate limited, OpenRouter down…: the job goes on without us.
                 Check::Trouble(..) if !old => {
@@ -179,11 +185,13 @@ impl AppState {
         self.videos.progress(id)
     }
 
-    fn set_video_progress(&self, id: &str, progress: Option<u32>) {
-        let mut f = self.videos.0.lock().unwrap();
-        if let Some(e) = f.get_mut(id).filter(|e| progress.is_some() && e.1 != progress) {
-            e.1 = progress;
-            self.clock.tick();
+    async fn set_video_progress(&self, id: &str, progress: Option<u32>) {
+        let mut app = self.app.lock().await;
+        let mut f = self.videos.jobs.lock().unwrap();
+        let Some((board, was)) = f.get_mut(id).filter(|e| progress.is_some() && e.1 != progress) else { return };
+        *was = progress;
+        if let Some(on) = app.boards.get_mut(board) {
+            on.rev = self.clock.tick();
         }
     }
 }

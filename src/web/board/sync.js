@@ -1,15 +1,16 @@
 // Following changes made elsewhere (assistants, scripts, other tabs, the folder). They're never paused: only
 // the items the user is busy with are left alone until that's done.
 
-import { api, request, sleep } from '../core/api.js';
+import { api, onBoard, request, sleep } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { state } from '../core/state.js';
-import { $, toast } from '../ui/dom.js';
+import { toast } from '../ui/dom.js';
 import { modalOpen } from '../ui/modal.js';
 import { removeNode, updateEmpty, upsert } from './draw.js';
-import { pickPage, renderPage, showBoard } from './open.js';
+import { followScreen, screenNow } from './looking.js';
+import { nameBoard, pickPage, renderPage } from './open.js';
 
-let lastRev = null;
+let lastRev = null;            // the board's revision, when it was last asked for
 const savingIds = new Map();   // item id -> number of our saves in flight
 
 export const isSaving = (id) => savingIds.has(id);
@@ -29,46 +30,60 @@ function busyIds() {
   return new Set(ids.filter(Boolean));
 }
 
+const tab = Math.random().toString(36).slice(2);
+let waiting = null;   // stops the request that's waiting for news
+
+const syncUrl = (more) => '/api/sync?' + new URLSearchParams({ tab, ...more });
+
 export async function syncLoop() {
+  followScreen((screen) => request('POST', syncUrl(), screen));
+  hooks.boardOpened.push(() => { lastRev = state.boardRev; waiting?.abort(); });
   for (;;) {
+    const shown = state.board, since = shown ? lastRev : libraryRev;
+    // In a background tab, ask now and then: browsers allow only a few open requests per server.
+    const wait = since !== null && !document.hidden;
+    waiting = new AbortController();
     try {
-      // In a background tab, ask now and then: browsers allow only a few open requests per server.
-      const wait = lastRev !== null && !document.hidden;
-      const r = await request('POST', '/api/sync' + (wait ? '?wait=' + lastRev : ''));
-      await applySync(r);
+      const r = await request('POST', syncUrl(wait ? { wait: since } : {}), screenNow(), waiting);
+      if (state.board !== shown) continue;
+      if (shown) await applySync(r); else applyToHome(r);
       for (const f of hooks.synced) f(r);
       checkVersion(r.ui);
       if (!wait) await sleep(document.hidden ? 3000 : 300);
     } catch (err) {
+      if (waiting.signal.aborted) continue;
       console.debug('Sync:', err);
       await sleep(2000);
     }
   }
 }
 
-async function applySync(r) {
-  if (r.rev === lastRev) return;
-  if (!r.open) {
-    lastRev = r.rev;
-    for (const f of hooks.boardClosed) f();
-    return;
-  }
-  if (!state.board) {
-    const b = await api('GET', '/api/board');
-    lastRev = b.rev;
-    return showBoard(b);
-  }
-  await catchUp();
+let libraryRev = null;
+// No board is shown any more.
+export function followLibrary() {
+  libraryRev = null;
+  waiting?.abort();
 }
 
-// -> false if another board turned out to be open
-export async function catchUp() {
-  const b = await api('GET', '/api/board?since=' + state.boardRev);
-  if (state.board.path !== b.path) {
-    lastRev = b.rev;
-    showBoard(b.removed ? await api('GET', '/api/board') : b);
-    return false;
+function applyToHome(r) {
+  if (r.rev === libraryRev) return;
+  libraryRev = r.rev;
+  for (const f of hooks.boardsChanged) f();
+}
+
+async function applySync(r) {
+  if (!r.name) {
+    for (const f of hooks.boardGone) f(state.board.name);
+    return;
   }
+  if (r.rev !== lastRev) await catchUp();
+}
+
+// -> false if another board is shown by now, or none
+export async function catchUp() {
+  const shown = state.board;
+  const b = await api('GET', onBoard('?since=' + state.boardRev));
+  if (state.board !== shown) return false;
   if (b.rev < state.boardRev) return true;   // overtaken by a later one
   lastRev = b.rev;
   reconcile(b);
@@ -77,9 +92,9 @@ export async function catchUp() {
 
 function reconcile(b) {
   for (const f of hooks.received) f(b);
-  const { name, tags, zones, styles, pages, jobs = [] } = b;
-  Object.assign(state.board, { name, tags, zones, styles, pages, jobs });
-  $('#board-name').textContent = name;
+  const { tags, zones, styles, pages, jobs = [] } = b;
+  Object.assign(state.board, { tags, zones, styles, pages, jobs });
+  nameBoard(b);
   const busy = busyIds();
   const gone = b.removed || missing(b.items), changed = b.items.map((i) => i.id);
   for (const id of gone) {

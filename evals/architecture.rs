@@ -13,6 +13,7 @@ use std::{
 
 const LAYERS: &[(&str, u8)] = &[
     ("error", 0),
+    ("takes", 1),
     ("media", 0),
     ("packs", 0),
     ("board", 1),
@@ -172,12 +173,16 @@ fn functions(s: &Source) -> Vec<(String, usize)> {
     out
 }
 
+/// Kept by nothing: these last as long as what's asked does.
+const STATICS: &[(&str, &str, &str)] = &[("app/history.rs", "CALLER", "who's asking, for all that's done to answer it")];
+
 fn statics(s: &Source) -> Vec<String> {
     s.text.lines().enumerate().filter_map(|(n, l)| {
         let t = l.trim_start();
         let found = t.starts_with("static ") || t.starts_with("pub static ") || t.starts_with("pub(crate) static ")
             || t.contains("thread_local!") || t.contains("lazy_static!");
-        found.then(|| format!("{}:{}  {}", s.rel, n + 1, t.chars().take(70).collect::<String>()))
+        let said_why = STATICS.iter().any(|(file, name, _)| s.rel == *file && t.starts_with(&format!("static {name}:")));
+        (found && !said_why).then(|| format!("{}:{}  {}", s.rel, n + 1, t.chars().take(70).collect::<String>()))
     }).collect()
 }
 

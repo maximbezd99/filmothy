@@ -9,14 +9,14 @@ test('the sound, from anywhere: each beep where it is on the timeline, to the sa
   const beeps = video('color=c=black:size=320x180:rate=25:duration=64', beep, ['-g', '25', '-b:a', '128k']);
   const id = (await t.upload(beeps, 'name=beeps.mp4')).id;
   for (let i = 0; i < 300 && !(await t.item(id)).seconds; i++) await wait(50);
-  tl = (await t.post('/api/timelines', { name: 'S', size: '320x180', fps: 25, ops: [
+  tl = (await t.post('/timelines', { name: 'S', size: '320x180', fps: 25, ops: [
     { op: 'add_clip', item: id, track: 'V1', start: 0, from: 0, duration: 16 },
     { op: 'add_clip', item: id, track: 'V1', start: 16, from: 30, duration: 16 },
     { op: 'add_clip', item: id, track: 'V1', start: 32, from: 5, duration: 16 },
     { op: 'add_clip', item: id, track: 'V1', start: 48, from: 40, duration: 16 }] })).id;
   // From the start, part way into a clip, just before a cut, on a beep, at a clip's first frame.
   for (const at of [0, 0.52, 7.36, 22.6, 30, 31.96, 36.52, 47.96, 48]) {
-    const ac = new AbortController(), r = await fetch(`${t.base}/api/timelines/${tl}/live?part=audio&t=${at}`, { signal: ac.signal });
+    const ac = new AbortController(), r = await fetch(t.base + t.on(`/timelines/${tl}/live?part=audio&t=${at}`), { signal: ac.signal });
     assert.equal(r.status, 200);
     const rd = r.body.getReader();
     let b = Buffer.alloc(0), end = 0, fragments = 0;

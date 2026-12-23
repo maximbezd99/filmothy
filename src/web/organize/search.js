@@ -1,6 +1,6 @@
 // Search: finding images, videos and texts by what they show or say, in words.
 
-import { api } from '../core/api.js';
+import { api, onBoard } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { state } from '../core/state.js';
 import { $, el, isTyping } from '../ui/dom.js';
@@ -60,7 +60,7 @@ function showProgress(d) {
 async function askProgress() {
   const waiting = () => state.board && !box.hidden && !typed();
   try {
-    const d = await api('GET', '/api/search');
+    const d = await api('GET', onBoard('/search'));
     if (!typed()) showProgress(d);
     if (d.to_go && !box.hidden) setTimeout(() => { if (waiting()) askProgress(); }, 3000);
   } catch (err) { say(err.message); }
@@ -70,7 +70,7 @@ async function run(q) {
   const n = ++searches;
   box.classList.add('busy');
   try {
-    const d = await api('GET', '/api/search?' + new URLSearchParams({ q, limit: 30 }));
+    const d = await api('GET', onBoard('/search?' + new URLSearchParams({ q, limit: 30 })));
     if (n !== searches) return;
     asked = q;
     showProgress(d);
@@ -128,6 +128,7 @@ export function install() {
   input.addEventListener('input', onInput);
   input.addEventListener('keydown', onKey);
   indexing.install((d) => { if (!box.hidden && !typed()) showProgress(d); });
+  hooks.screen.push((s) => { if (!box.hidden && typed()) s.search = typed(); });
   hooks.boardOpened.push(() => {
     close();
     input.value = '';

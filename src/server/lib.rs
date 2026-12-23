@@ -5,12 +5,13 @@
 //! (`evals/architecture.rs` checks this):
 //!
 //! 0. `error`, `media`, `packs`: what can go wrong; reading and rendering images, videos and sound; the asset packs built in
-//! 1. `board`, `config`, `openrouter`: a board on disk; the app's settings; OpenRouter's API
-//! 2. `app`: the open board and everything around it, as one `AppState`
+//! 1. `board`, `config`, `openrouter`, `takes`: a board on disk; the app's settings; OpenRouter's API; reading what's sent by its schema
+//! 2. `app`: the boards and everything around them, as one `AppState`
 //! 3. `http`, `mcp`: the ways in (REST and the UI; MCP)
 //! 4. `run`, `window`: starting it all; the window of the apps for macOS and Windows
 
 pub mod app;
+pub mod takes;
 pub mod board;
 pub mod config;
 pub mod error;

@@ -44,7 +44,7 @@ pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
         .with_min_inner_size(LogicalSize::new(480.0, 360.0));
     let window = Rc::new(system::styled(window, &url).build(&event_loop).expect("couldn't open a window"));
     let mut context = WebContext::new(system::web_data());
-    let home = url.clone();
+    let home = url.split("/#").next().unwrap_or(&url).to_string();
     let framed = window.clone();
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(url)

@@ -26,25 +26,25 @@ pub async fn all(a: &mut Agent, ids: &[String]) -> Vec<Option<String>> {
         (json!({ "op": "update_clip", "clip": "c1", "length": 3 }), "update_clip", vec!["unknown field `length`", "`duration`"]),
         (json!({ "op": "swap_clips", "a": "c1", "b": "V1#1" }), "swap_clips", vec!["two different clips"]),
         (json!({ "op": "shift", "at": 5, "by": -3, "tracks": ["V1"] }), "shift", vec!["move at most 2 s earlier"]),
-        (json!({ "op": "add_clip", "item": "nope" }), "add_clip", vec!["no item \"nope\"", "search or get_page"]),
+        (json!({ "op": "add_clip", "item": "nope" }), "add_clip", vec!["no item \"nope\"", "search or get_items"]),
         (json!({ "op": "update_clip", "clip": "A1@20", "volume": 0 }), "update_clip", vec!["nothing is on track A1 at 20 s", "the nearest is c3"]),
     ];
     let mut out = vec![];
     for (op, name, says) in wrong {
         let ops = json!([{ "op": "update_track", "track": "V1", "volume": 1 }, op]);
-        out.push(check(a.tool("edit_timeline", json!({ "id": id, "ops": ops })).await, &[&format!("edit 2 ({name})"), "Nothing was changed"], &says));
+        out.push(check(a.tool("edit_timeline", json!({ "timeline": id, "ops": ops })).await, &[&format!("edit 2 ({name})"), "Nothing was changed"], &says));
     }
-    out.push(check(a.tool("edit_timeline", json!({ "id": id, "revert_to": 999 })).await, &[], &["revision 999 of this timeline isn't kept", "are kept"]));
+    out.push(check(a.tool("edit_timeline", json!({ "timeline": id, "revert_to": 999 })).await, &[], &["revision 999 of this timeline isn't kept", "are kept"]));
     let rev = a.timeline(&id).await["timeline"]["rev"].as_u64().unwrap();
-    a.api("POST", &format!("/api/timelines/{id}/edit"), Some(json!({ "ops": [{ "op": "move_clips", "clips": ["c2"], "by": 1 }] })), None).await;
-    let stale = a.tool("edit_timeline", json!({ "id": id, "rev": rev, "ops": [{ "op": "remove_clip", "clip": "c1" }] })).await;
+    a.api("POST", &format!("/timelines/{id}/edit"), Some(json!({ "ops": [{ "op": "move_clips", "clips": ["c2"], "by": 1 }] })), None).await;
+    let stale = a.tool("edit_timeline", json!({ "timeline": id, "rev": rev, "ops": [{ "op": "remove_clip", "clip": "c1" }] })).await;
     out.push(check(stale, &[], &["changed since revision", "What changed since: c2: V1 6–10 s → 7–11 s (1 s later)", &format!("again with rev {}", rev + 1)]));
     out.push(manual(a).await);
     out
 }
 
 /// -> what the error lacks.
-fn check(r: Result<Value, String>, which: &[&str], says: &[&str]) -> Option<String> {
+fn check(r: Result<String, String>, which: &[&str], says: &[&str]) -> Option<String> {
     let e = match r {
         Ok(_) => return Some(format!("not refused, though it should say {says:?}")),
         Err(e) => e,

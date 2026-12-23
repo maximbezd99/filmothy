@@ -1,5 +1,5 @@
 use super::model::{Clip, Timeline, Track, round_us};
-use super::place::{ClipSource, Mode, snap_and_check, place_besides};
+use super::place::{Find, Mode, snap_and_check, place_besides};
 use super::rules::{locked_track, no_clip, secs, slack, track_of};
 use crate::error::{Error, Result};
 use std::collections::HashSet;
@@ -243,7 +243,7 @@ fn gaps_on(t: &Track, eps: f64) -> String {
     if gaps.is_empty() { format!(" ({} has no gaps)", t.name) } else { format!(" (the gaps on {} are at {})", t.name, gaps.join(", ")) }
 }
 
-pub fn swap(tl: &mut Timeline, a: &str, b: &str, find: &dyn Fn(&str, &str) -> Option<ClipSource>) -> Result<String> {
+pub fn swap(tl: &mut Timeline, a: &str, b: &str, find: Find) -> Result<String> {
     let (Some((ta, ca)), Some((tb, cb))) = (tl.clip(a), tl.clip(b)) else { return Err(no_clip(tl, if tl.clip(a).is_none() { a } else { b })) };
     if a.trim() == b.trim() {
         return Err(Error::invalid("give two different clips to swap"));
@@ -270,12 +270,12 @@ pub fn swap(tl: &mut Timeline, a: &str, b: &str, find: &dyn Fn(&str, &str) -> Op
         y.id, secs(x.start), secs(x.start + y.duration), x.id, secs(y.end() - x.duration), secs(y.end())))
 }
 
-fn swap_tracks(tl: &mut Timeline, (ta, ca): (usize, usize), (tb, cb): (usize, usize), find: &dyn Fn(&str, &str) -> Option<ClipSource>) -> Result<String> {
+fn swap_tracks(tl: &mut Timeline, (ta, ca): (usize, usize), (tb, cb): (usize, usize), find: Find) -> Result<String> {
     let mut x = tl.tracks[ta].clips.remove(ca);
     let mut y = tl.tracks[tb].clips.remove(cb);
     (x.start, y.start) = (y.start, x.start);
     for (c, t) in [(&mut x, tb), (&mut y, ta)] {
-        let src = find(&c.item, &c.file).ok_or_else(|| Error::invalid(format!("clip {}'s item isn't on the board any more", c.id)))?;
+        let src = find(&c.item, &c.file).map_err(|e| Error::invalid(format!("clip {}: {}", c.id, e.msg)))?;
         snap_and_check(tl, c, &src, tl.tracks[t].kind).map_err(|e| Error::new(e.kind, format!("clip {}: {}", c.id, e.msg)))?;
     }
     let said = format!("swapped clips {} ({}) and {} ({})", x.id, tl.tracks[tb].name, y.id, tl.tracks[ta].name);

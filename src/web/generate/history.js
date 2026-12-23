@@ -1,5 +1,5 @@
 import { focusItem } from '../board/select.js';
-import { api, atWidth } from '../core/api.js';
+import { api, atWidth, onBoard } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { state } from '../core/state.js';
 import { fmtDate, fmtDuration, fmtUsd, plural, sentence, timeAgo } from '../lib/format.js';
@@ -33,7 +33,7 @@ function keepLoaded(box, show, failed) {
   let shown = null;
   const load = async () => {
     try {
-      const d = await api('GET', '/api/generations');
+      const d = await api('GET', onBoard('/generations'));
       const key = JSON.stringify(d.generations.map((g) => [g.id, g.on_board, g.status, g.poster_url]));
       if (!box.isConnected || key === shown) return;
       shown = key;

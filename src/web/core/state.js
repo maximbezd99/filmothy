@@ -2,8 +2,8 @@
 // are never replaced, only changed.
 
 export const state = {
-  home: '',                     // the user's home folder, to show paths short
-  board: null,                  // the open board: { path, name, pages, tags, zones, styles, jobs, rev }
+  board: null,                  // the board that's shown: { id, name, path, pages, tags, zones, styles, jobs, rev }
+  boardId: null,                // its id; it stays when the board is left, for what's still being saved then
   boardRev: 0,                  // the revision `all` is at
   currentPage: null,            // id of the page that's shown
   all: new Map(),               // id -> item, on every page

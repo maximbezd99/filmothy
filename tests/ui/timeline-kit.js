@@ -1,5 +1,5 @@
 // What the timeline browser tests share.
-const { BASE, api, errors, itemSelector, newPage, openBoard, upload } = require('./browser');
+const { api, boardUrl, errors, itemSelector, newPage, openBoard, upload } = require('./browser');
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[s.length >> 1]; };
 
@@ -8,7 +8,7 @@ async function uploadAll(files, looked = (it) => it.seconds) {
   const items = [];
   for (const [i, [name, bytes, place]] of files.entries()) items.push(await upload(name, place || { x: 1400 + i * 400, y: 0 }, bytes));
   for (let i = 0; i < 300; i++) {
-    const now = await Promise.all(items.map((it) => api('GET', '/api/items/' + it.id)));
+    const now = await Promise.all(items.map((it) => api('GET', '/items/' + it.id)));
     if (now.every(looked)) return now;
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -16,7 +16,7 @@ async function uploadAll(files, looked = (it) => it.seconds) {
 }
 
 // `ignore`: what the console may say.
-async function open({ ignore, url = BASE, width = 1300 } = {}) {
+async function open({ ignore, url = boardUrl(), width = 1300 } = {}) {
   const p = await newPage({ viewport: { width, height: 900 } }, 30000);
   p.on('console', (m) => m.type() === 'error' && !ignore?.test(m.text()) && errors.push(m.text()));
   await openBoard(p, url);
@@ -80,7 +80,7 @@ function streamsAsked(p) {
     const u = new URL(r.url());
     if (!u.pathname.endsWith('/live')) return;
     const q = u.searchParams;
-    asked.push({ at: Date.now(), part: q.get('part'), t: +q.get('t'), width: +q.get('width'), quality: q.get('quality'), tl: u.pathname.split('/')[3] });
+    asked.push({ at: Date.now(), part: q.get('part'), t: +q.get('t'), width: +q.get('width'), quality: q.get('quality'), tl: u.pathname.split('/').at(-2) });
   });
   return asked;
 }

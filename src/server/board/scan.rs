@@ -108,6 +108,9 @@ impl Board {
         let restated = self.files.get_mut().unwrap().restat(&root, now);
         for f in &restated {
             self.changed_file(f);
+            if self.places(f).next().is_some_and(|i| i.kind.is_words()) {
+                self.changes.outside.push(f.clone());
+            }
         }
         changed || !restated.is_empty()
     }

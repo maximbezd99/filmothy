@@ -2,7 +2,7 @@
 const { api, errors, itemSelector, newPage, ok, openBoard, readFile, run, setView, shot, upload } = require('./browser');
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'p' });
+  await api('POST', '/api/boards', { name: 'p' });
   const ids = [];
   for (let i = 0; i < 12; i++) {
     const different = Buffer.concat([readFile('clip.mp4'), Buffer.from([0xec, 0x81, i])]);

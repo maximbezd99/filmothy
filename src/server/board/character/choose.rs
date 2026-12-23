@@ -12,16 +12,20 @@ const NOTHING: f64 = 0.55;
 
 /// What to choose in a category: an item's id, or the item with its colour.
 #[derive(Deserialize, Clone, Debug, ToSchema)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "a trait is a feature's id, or {item, color}")]
 pub enum TraitInput {
     Id(String),
-    Full {
-        /// The item's id. Left out: the one chosen now (to change its colour).
-        item: Option<String>,
-        /// A colour of the pack, or `auto` to let the model choose. Left out: as in the item's
-        /// picture (or as it was, if it was changed before).
-        color: Option<String>,
-    },
+    Full(TraitChoice),
+}
+
+#[derive(Deserialize, Clone, Debug, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TraitChoice {
+    /// The item's id. Left out: the one chosen now (to change its colour).
+    pub item: Option<String>,
+    /// A colour of the pack, or `auto` to let the model choose. Left out: as in the item's
+    /// picture (or as it was, if it was changed before).
+    pub color: Option<String>,
 }
 
 /// Made in this order.
@@ -102,7 +106,7 @@ impl Character {
     fn resolve(&self, pack: &Pack, c: &Category, input: TraitInput) -> Result<Trait> {
         let (item, color) = match input {
             TraitInput::Id(i) => (Some(i), None),
-            TraitInput::Full { item, color } => (item, color),
+            TraitInput::Full(TraitChoice { item, color }) => (item, color),
         };
         let old = self.traits.get(&c.id);
         let id = item.or_else(|| old.map(|t| t.item.clone()))

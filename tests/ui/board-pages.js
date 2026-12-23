@@ -1,6 +1,6 @@
 // The same item on several pages of a board: in the page, over MCP and over the API.
 const fs = require('fs');
-const { api, errors, itemSelector, mcp, newPage, ok, openBoard, request, run, shot, upload } = require('./browser');
+const { api, edit, errors, itemSelector, mcp, newPage, ok, openBoard, request, run, shot, upload } = require('./browser');
 
 const WINDOWS = [
   [360, 780], [390, 844], [600, 780], [641, 780], [700, 700], [700, 701], [1280, 701], [870, 640], [960, 700], [1280, 800],
@@ -29,7 +29,7 @@ function misplacedBars() {
   return wrong.join(', ');
 }
 
-const board = () => api('GET', '/api/board');
+const board = () => api('GET', '');
 const countFiles = () => fs.readdirSync(process.env.LIBRARY + '/six/images').length;
 const goTo = (page, id) => page.evaluate((id) => filmothy.showPage(id), id);
 const deleteItem = (page, id) => page.evaluate((id) => filmothy.deleteItem(id), id);
@@ -100,9 +100,10 @@ async function checkBarsFit(page) {
 }
 
 async function checkSharedEdits(page, picture, pictureRef) {
-  const change = { id: pictureRef.id, caption: 'shared cap', x: 700, tags: ['t1'], priority: 'disabled' };
-  const changed = await mcp('update_item', change);
-  ok('MCP: says where else', changed.also_on?.[0]?.page === 'Default' && changed.also_on[0].id === picture.id, changed);
+  const changed = await edit({ op: 'update', items: [pictureRef.id], caption: 'shared cap', add_tags: ['t1'], priority: 'disabled' },
+    { op: 'move', items: [pictureRef.id], to: { x: 700, y: pictureRef.y } });
+  const full = await mcp('get_items', { items: [pictureRef.id] });
+  ok('MCP: says where else', new RegExp(`also on: Default #${picture.n}\\b`).test(full), [changed, full]);
   await page.waitForSelector(itemSelector(picture.id) + '.lb-disabled');
   ok('change from the other page is seen live', await page.evaluate((id) => {
     const item = filmothy.items.get(id);
@@ -110,7 +111,7 @@ async function checkSharedEdits(page, picture, pictureRef) {
   }, picture.id));
   await page.evaluate((id) => filmothy.changeItem(id, 'Enable', { priority: 'default' }), picture.id);
   await page.waitForTimeout(300);
-  ok('and back', ((await api('GET', '/api/items/' + pictureRef.id)).priority || 'default') === 'default');
+  ok('and back', ((await api('GET', '/items/' + pictureRef.id)).priority || 'default') === 'default');
 }
 
 async function checkPickers(page, pictureRef) {
@@ -140,19 +141,19 @@ async function checkShowingTheOriginal(page, moods, film, picture, pictureRef) {
   await page.waitForTimeout(400);
   ok('no move menu on a reference', !(await page.$('.pg-menu')));
   await shot(page, '43-ref');
-  await mcp('update_item', { id: picture.id, page: 'Film' });
+  await edit({ op: 'move', items: [picture.id], to: { page: 'Film' } });
   await page.waitForFunction((button) => /Film/.test(document.querySelector(button).title), showOriginal);
   ok('original moved: the reference follows, live',
     await page.$eval(itemSelector(pictureRef.id) + ' img', (img) => img.naturalWidth > 0));
   await page.click(showOriginal);
   await page.waitForFunction((id) => filmothy.selectedId === id, picture.id);
   ok('goes to it on its new page', await page.evaluate((id) => filmothy.currentPage === id, film.id));
-  ok('MCP: original', (await mcp('get_item', { id: pictureRef.id })).original?.page === 'Film');
-  ok('MCP: a reference is not moved', /can't be moved/.test((await mcp('update_item', { id: pictureRef.id, page: 'Default' })).error));
+  ok('MCP: original', /also on: Film #/.test(await mcp('get_items', { items: [pictureRef.id] })));
+  ok('MCP: a reference is not moved', /can't be moved/.test((await edit({ op: 'move', items: [pictureRef.id], to: { page: 'Default' } })).error));
 }
 
 async function checkRemovingHere(page, moods, picture, pictureRef) {
-  await mcp('update_item', { id: picture.id, page: 'Default' });
+  await edit({ op: 'move', items: [picture.id], to: { page: 'Default' } });
   await goTo(page, moods.id);
   await page.waitForSelector(itemSelector(pictureRef.id));
   await page.waitForTimeout(300);
@@ -187,7 +188,7 @@ async function checkNamingAPage(page, picture) {
   await page.click('.page-btn');
   await page.click('.pg-add');
   await page.keyboard.type('Half');
-  await api('PATCH', '/api/items/' + picture.id, { caption: 'changed meanwhile' });
+  await api('PATCH', '/items/' + picture.id, { caption: 'changed meanwhile' });
   await page.waitForFunction((id) => filmothy.all.get(id).caption === 'changed meanwhile', picture.id);
   await page.waitForTimeout(200);
   const typed = await page.$eval('.pg-input', (input) => input.value), before = (await board()).pages.length;
@@ -197,34 +198,34 @@ async function checkNamingAPage(page, picture) {
   const { pages } = await board();
   ok('a change from elsewhere while a page is named: typing goes on, no page half named',
     typed === 'Half' && before === 3 && pages.at(-1).name === 'Half done', [typed, before, pages.map((p) => p.name)]);
-  await api('DELETE', '/api/pages/' + pages.at(-1).id);
+  await api('DELETE', '/pages/' + pages.at(-1).id);
   await page.waitForFunction((count) => filmothy.board.pages.length === count, before);
 }
 
 async function checkApiAndMcp(picture, video) {
-  const show = (where) => request('POST', `/api/items/${picture.id}/show`, where);
+  const show = (where) => request('POST', `/items/${picture.id}/show`, where);
   ok('API: again on the same page', (await show({ page: 'Moods' })).status === 400);
   ok('API: unknown page', (await show({ page: 'x' })).status === 400);
   const onFilm = await (await show({ page: 'Film', x: 10, y: 20, w: 99 })).json();
   ok('API: with a place', onFilm.x === 10 && onFilm.w === 99 && onFilm.also_on.length === 2);
-  ok('MCP: show_on_page', (await mcp('show_on_page', { id: video.id, page: 'Film' })).page === 'Film');
-  ok('MCP: needs a page', /missing `page`/.test((await mcp('show_on_page', { id: video.id })).error));
-  ok('MCP: get_page', (await mcp('get_page', { page: 'Film' })).items.length === 2);
-  const deleted = await mcp('delete_item', { id: onFilm.id });
-  ok('MCP: still_on', deleted.still_on?.join() === 'Default,Moods', deleted);
-  const imageModels = await mcp('list_image_models', { references: true });
-  ok('MCP: image models', Array.isArray(imageModels) && imageModels.length && imageModels.every((m) => m.max_references), imageModels[0]);
-  const grok = (await mcp('list_video_models')).find((m) => /grok/.test(m.id));
-  ok('MCP: video limits', grok?.reference_resolutions.join() === '480p,720p');
-  ok('MCP: dismiss unknown', /no such generation/.test((await mcp('dismiss_generation', { id: 'x' })).error));
+  const shown = await edit({ op: 'show', items: [video.id], to: { page: 'Film' } });
+  ok('MCP: show', new RegExp(`on Film too, .*: #\\d+ \\(of #${video.n}\\)`).test(shown), shown);
+  ok('MCP: needs a page', /edit 1 \(show\)/.test((await edit({ op: 'show', items: [video.id] })).error));
+  ok('MCP: get_items', /^1 image, 1 video on Film/.test(await mcp('get_items', { page: 'Film' })));
+  const deleted = await edit({ op: 'delete', items: [onFilm.id] });
+  ok('MCP: still on', /still there: #\d+ on Default, #\d+ on Moods \(the same as #\d+\)/.test(deleted), deleted);
+  const imageModels = await mcp('list_models', { kind: 'image', references: true });
+  ok('MCP: image models', /references?/.test(imageModels), imageModels);
+  ok('MCP: video limits', /grok.*references \(then 480p 720p/.test(await mcp('list_models', { kind: 'video' })));
+  ok('MCP: dismiss unknown', /edit 1 \(dismiss\).*no such generation/.test((await edit({ op: 'dismiss', generation: 'x' })).error));
   const docs = await api('GET', '/openapi.json');
-  ok('API docs', docs.paths['/api/items/{id}/show'] && JSON.stringify(docs.components.schemas).includes('also_on'));
+  ok('API docs', docs.paths['/api/boards/{board}/items/{id}/show'] && JSON.stringify(docs.components.schemas).includes('also_on'));
   ok('counted once', (await api('GET', '/api/boards'))[0].count === 2);
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'six' });
-  const moods = await api('POST', '/api/pages', { name: 'Moods' }), film = await api('POST', '/api/pages', { name: 'Film' });
+  await api('POST', '/api/boards', { name: 'six' });
+  const moods = await api('POST', '/pages', { name: 'Moods' }), film = await api('POST', '/pages', { name: 'Film' });
   const picture = await upload('tall.png', { page: 'Default' }), video = await upload('clip.mp4', { page: 'Default' });
   ok('setup', picture.id && video.id, picture.id ? '' : picture);
 
@@ -233,14 +234,14 @@ run(async () => {
   await page.waitForSelector(itemSelector(picture.id));
   await page.waitForTimeout(500);
 
-  const text = await api('POST', '/api/texts', { text: 'a note about light', page: 'Default' });
+  const text = await api('POST', '/texts', { text: 'a note about light', page: 'Default' });
   ok('move menu is only that', await moveMenuText(page, picture.id) === 'Move to pageMoodsFilm');
   const pictureRef = await checkAddingFromAnotherPage(page, moods, picture, video);
   await checkBarsFit(page);
   await goTo(page, 'default');
   await page.waitForTimeout(500);
   ok('moves only where it is not', await moveMenuText(page, picture.id) === 'Move to pageMoodsHas a referenceFilm');
-  await api('DELETE', '/api/items/' + text.id);
+  await api('DELETE', '/items/' + text.id);
   await checkSharedEdits(page, picture, pictureRef);
   await checkPickers(page, pictureRef);
   await checkShowingTheOriginal(page, moods, film, picture, pictureRef);

@@ -1,60 +1,58 @@
 // Zones: MCP, API and the page.
 const {
-  PHONE, api, drag, errors, itemSelector, mcp, newPage, ok, openBoard, run, setView, shot,
+  PHONE, api, drag, edit, errors, itemSelector, mcp, newPage, ok, openBoard, run, setView, shot,
 } = require('./browser');
 
 const HOME_VIEW = { s: .5, x: 100, y: 120 };
 
 // 160 texts, 16 a row, 400 apart and 200 down.
 async function addTexts() {
-  const add = async (i) => (await api('POST', '/api/texts', { text: `note ${i}`, x: (i % 16) * 400, y: Math.floor(i / 16) * 200, w: 300 })).id;
+  const add = async (i) => (await api('POST', '/texts', { text: `note ${i}`, x: (i % 16) * 400, y: Math.floor(i / 16) * 200, w: 300 })).id;
   const ids = [];
   for (let i = 0; i < 160; i += 20) ids.push(...await Promise.all([...Array(20).keys()].map((k) => add(i + k))));
   return ids;
 }
 
 async function checkApi(ids) {
-  const getPage = (args) => mcp('get_page', args);
-  const countOf = async (args) => (await getPage(args)).items.length;
-  const getItem = (id) => api('GET', '/api/items/' + id);
+  const countOf = async (args) => { const said = await mcp('get_items', args); return +(/^(\d+) texts?/.exec(said) || [said, said])[1]; };
+  const getItem = (id) => api('GET', '/items/' + id), zoneOf = async (tag) => {
+    const { tags, zones } = await api('GET', '');
+    return zones.find((z) => z.tag === tags.find((t) => t.name === tag)?.id);
+  };
 
-  ok('no zones: every item', await countOf() === 160);
-  const film = await mcp('create_zone', { tag: 'Main film', x: -50, y: -50, width: 1700, height: 1000 });
-  ok('create_zone', film.items_with_tag === 20, film);
-  const old = await mcp('create_zone', { tag: 'Old takes', x: 3150, y: -50, width: 1700, height: 1000 });
-  await mcp('update_tag', { tag: 'Old takes', skip: true });
-  const overview = await getPage();
-  ok('large page: overview', !overview.items && overview.tags.length === 2 && overview.tags[0].items === 20 && overview.tags[1].skip
-    && overview.untagged.items === 120 && overview.left_out[0].items === 20, overview);
-  const tagged = await getPage({ tag: 'main FILM' });
-  ok('by tag', tagged.items.length === 20 && tagged.zones[0].id === film.id && !tagged.items[0].zone_tags, tagged.items[0]);
+  ok('no zones: every item', await countOf({ page: 'Default' }) === 160);
+  const made = await edit({ op: 'add_zone', tag: 'Main film', x: -50, y: -50, width: 1700, height: 1000 },
+    { op: 'add_zone', tag: 'Old takes', x: 3150, y: -50, width: 1700, height: 1000 }, { op: 'update_tag', tag: 'Old takes', skip: true });
+  ok('add_zone', /1\. .*Main film.* 20 items.*\n2\. .*Old takes.* 20 items/.test(made), made);
+  const overview = await mcp('get_board');
+  ok('get_board: the zones', /Main film \(20, 1 zone\), Old takes \(20, 1 zone, skip/.test(overview), overview);
+  ok('by tag', await countOf({ tag: 'main FILM' }) === 20);
   ok('skip: asked for', await countOf({ tag: 'Old takes' }) === 20);
-  ok('untagged', await countOf({ untagged: true }) === 120);
-  ok('all', await countOf({ all: true }) === 160);
-  ok('unknown tag', /tags: Main film/.test((await getPage({ tag: 'x' })).error));
-  const board = await mcp('get_board');
-  ok('get_board', board.pages[0].zones.join() === 'Main film,Old takes' && board.tags[1].skip, board);
-  const inFilm = await api('GET', '/api/items?tag=Main%20film'), listed = await api('GET', '/api/items');
+  ok('untagged', await countOf({ page: 'Default', untagged: true }) === 120);
+  ok('all', await countOf({ page: 'Default', all: true }) === 160);
+  ok('unknown tag', /tags: Main film/.test((await mcp('get_items', { tag: 'x' })).error));
+  const inFilm = await api('GET', '/items?tag=Main%20film'), listed = await api('GET', '/items');
   ok('API list', inFilm.items.length === 20 && listed.items.length === 140 && listed.left_out === 20);
-  ok('API: bad flag tolerated', (await api('GET', '/api/items?untagged=true')).items.length === 120);
+  ok('API: bad flag tolerated', (await api('GET', '/items?untagged=true')).items.length === 120);
 
-  const placed = await mcp('add_text', { text: 'placed', zone: 'Main film', width: 60 });
-  ok('add into a zone', placed.zone_tags?.[0] === 'Main film', placed);
-  ok('no room', /no free spot/.test((await mcp('add_text', { text: 'x', zone: 'Main film', width: 1699 })).error));
-  const moved = await mcp('update_item', { id: ids[159], zone: 'Old takes', width: 50 });
-  ok('move into a zone', moved.zone_tags?.[0] === 'Old takes', moved);
+  const itemMade = async (said) => getItem(/#(\d+)/.exec(said)[1]);
+  const placed = await itemMade(await edit({ op: 'add_text', text: 'placed', width: 60, to: { zone: 'Main film' } }));
+  ok('add into a zone', placed.zone_tags?.[0] === (await zoneOf('Main film')).tag, placed);
+  ok('no room', /no free spot|smaller `width`/.test((await edit({ op: 'add_text', text: 'x', width: 1699, to: { zone: 'Main film' } })).error));
+  await edit({ op: 'arrange', items: [ids[159]], width: 50, to: { zone: 'Old takes' } });
+  ok('move into a zone', (await getItem(ids[159])).zone_tags?.[0] === (await zoneOf('Old takes')).tag);
   const first = await getItem(ids[0]);
   ok('own tags not touched', first.tags === undefined && first.zone_tags.length === 1);
-  const movedZone = await mcp('update_zone', { id: old.id, x: 3150, y: 5000, move_items: true });
-  ok('move with items', movedZone.items_with_tag === 21 && (await getItem(ids[8])).y === 5050, movedZone);
-  await mcp('update_zone', { id: old.id, y: -50, move_items: true });
-  const { paths } = await api('GET', '/openapi.json'), one = paths['/api/zones/{id}'];
-  ok('in the API docs', paths['/api/zones'] && one && paths['/api/items'].get && JSON.stringify(one).includes('ZonePatch'));
+  const movedZone = await edit({ op: 'update_zone', zone: 'Old takes', y: 5000, move_items: true });
+  ok('move with items', (await getItem(ids[8])).y === 5050 && (await zoneOf('Old takes')).y === 5000, movedZone);
+  await edit({ op: 'update_zone', zone: 'Old takes', y: -50, move_items: true });
+  const { paths } = await api('GET', '/openapi.json'), one = paths['/api/boards/{board}/zones/{id}'];
+  ok('in the API docs', paths['/api/boards/{board}/zones'] && one && paths['/api/boards/{board}/items'].get && JSON.stringify(one).includes('ZonePatch'));
 }
 
-const savedZones = async () => (await api('GET', '/api/board')).zones;
+const savedZones = async () => (await api('GET', '')).zones;
 const drawnZone = async () => (await savedZones())[2];
-const savedX = async (id) => (await api('GET', '/api/items/' + id)).x;
+const savedX = async (id) => (await api('GET', '/items/' + id)).x;
 const zoneSelector = (id) => `.zone[data-zone="${id}"] `, labelSelector = (id) => zoneSelector(id) + '.zone-label';
 const waitForZones = (page, count) => page.waitForFunction((count) => filmothy.boardZones().length === count, count);
 const deselect = (page) => page.evaluate(() => filmothy.selectZone(null));
@@ -146,7 +144,7 @@ async function checkMenu(page, id) {
   await shot(page, 'z3');
   await page.click('.zone-menu .lb-switch >> nth=0');
   await page.waitForFunction(() => document.querySelector('.zone-menu .lb-switch').getAttribute('aria-checked') === 'true');
-  ok('skip set', (await api('GET', '/api/board')).tags[2].skip === true);
+  ok('skip set', (await api('GET', '')).tags[2].skip === true);
   await page.fill('.zone-menu .lb-name', 'Spare');
   await page.keyboard.press('Enter');
   await page.waitForFunction((label) => document.querySelector(label).textContent === 'Spare', labelSelector(id));
@@ -155,9 +153,10 @@ async function checkMenu(page, id) {
 }
 
 async function checkTags(page, ids) {
-  const agents = await mcp('create_zone', { tag: 'Agent', x: 0, y: 1500, width: 400, height: 300 });
+  await edit({ op: 'add_zone', tag: 'Agent', x: 0, y: 1500, width: 400, height: 300 });
+  const agents = (await savedZones()).at(-1);
   await page.waitForFunction((id) => filmothy.zoneViews.has(id), agents.id);
-  await mcp('delete_zone', { id: agents.id });
+  await edit({ op: 'delete_zone', zone: 'Agent' });
   await page.waitForFunction((id) => !filmothy.zoneViews.has(id), agents.id);
   ok('agent: shows and goes at once', true);
   const chipOf = (id, chip) => page.evaluate(([id, chip]) => filmothy.nodes.get(id).querySelector(chip)?.textContent, [id, chip]);
@@ -276,7 +275,7 @@ async function checkPhone() {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'z' });
+  await api('POST', '/api/boards', { name: 'z' });
   const ids = await addTexts();
   await checkApi(ids);
 

@@ -1,21 +1,22 @@
 use super::library::{board_name, name_of};
-use super::{App, AppState, BoardSummary, JobOut, Shared};
-use crate::board::{Board, move_to, real_path};
+use super::{App, AppState, BoardSummary, JobOut, history::board_asked};
+use crate::board::{Board, move_to, page_names, peek};
 use crate::error::{Error, Result};
+use std::collections::HashSet;
 
 impl AppState {
     pub fn boards_of(&self, app: &App) -> Vec<BoardSummary> {
-        let open = app.open.as_ref().map(|o| name_of(o.board.root()));
-        let mut out: Vec<BoardSummary> = self.library.names().into_iter().map(|name| {
-            let path = self.library.dir.join(&name);
-            let peek = self.library.peek(&path);
+        let open: HashSet<String> = self.screens().into_iter().filter(|s| s.open).filter_map(|s| s.screen.board).collect();
+        let mut out: Vec<BoardSummary> = self.library.all().into_iter().map(|b| {
+            let peek = app.boards.get(&b.id).map_or_else(|| self.library.peek(&b.root), |on| Some(peek::of(on.board.items())));
             BoardSummary {
-                path: path.display().to_string(),
+                name: b.name(),
+                path: b.root.display().to_string(),
                 count: peek.as_ref().map_or(0, |p| p.count),
                 previews: peek.map(|p| p.previews).unwrap_or_default(),
-                opened: app.config.opened.get(&name).copied().unwrap_or(0),
-                open: open.as_deref() == Some(name.as_str()),
-                name,
+                opened: app.config.opened.get(&b.id).copied().unwrap_or(0),
+                open: open.contains(&b.id),
+                id: b.id,
             }
         }).collect();
         out.sort_by(|a, b| b.opened.cmp(&a.opened).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -26,97 +27,72 @@ impl AppState {
         self.boards_of(&*self.app.lock().await)
     }
 
-    pub fn page_of(&self, app: &App, since: Option<u64>) -> Option<String> {
-        let open = app.open.as_ref()?;
-        Some(open.views.page(&open.board, self.clock.now(), since, self.jobs(&open.board)))
+    /// The whole board, or what changed since a revision.
+    pub async fn board_json(&self, since: Option<u64>) -> Result<String> {
+        let mut app = self.app.lock().await;
+        let on = self.named(&mut app)?;
+        Ok(on.views.board(&on.board, on.rev, since.filter(|s| *s <= self.clock.now()), self.jobs(&on.board)))
     }
 
-    pub async fn page(&self, since: Option<u64>) -> Result<String> {
-        self.page_of(&*self.app.lock().await, since).ok_or_else(Error::no_board)
-    }
-
-    pub fn jobs(&self, b: &Board) -> Vec<JobOut> {
+    fn jobs(&self, b: &Board) -> Vec<JobOut> {
         b.generations().iter().filter(|g| g.job.is_some())
             .map(|g| JobOut { generation: g.clone(), progress: self.videos.progress(&g.id) }).collect()
     }
 
-    pub async fn open(self: &Shared, name: &str) -> Result<()> {
-        let dir = self.library.board_dir(name)?;
-        let board = Board::open(&dir).map_err(|e| Error::invalid(format!("could not open the board: {e}")))?;
+    /// The board used last, for what was left undone on it: videos on their way, pictures not searchable yet.
+    pub(super) async fn load_last(&self) {
         let mut app = self.app.lock().await;
-        app.config.touch(&name_of(board.root()));
-        self.follow_jobs(&board);
-        self.show(&mut app, board);
-        Ok(())
-    }
-
-    pub async fn open_first(self: &Shared, name: Option<String>) {
-        let last = self.app.lock().await.config.last.clone();
-        let Some(name) = name.or_else(|| last.filter(|n| self.library.board_dir(n).is_ok())) else { return };
-        if let Err(e) = self.open(&name).await {
-            eprintln!("Could not open the board \"{name}\": {}", e.msg);
+        let Some(last) = self.boards_of(&app).into_iter().find(|b| b.opened > 0) else { return };
+        if let Err(e) = self.loaded(&mut app, &last.id) {
+            eprintln!("The board \"{}\": {}", last.name, e.msg);
         }
     }
 
-    pub async fn create(self: &Shared, name: &str) -> Result<()> {
-        let name = self.library.create(name)?;
-        self.open(&name).await
+    pub(super) fn summary(&self, app: &App, id: &str) -> Result<BoardSummary> {
+        self.boards_of(app).into_iter().find(|b| b.id == id).ok_or_else(|| Error::not_found("the board disappeared"))
     }
 
-    pub async fn rename_board(&self, name: &str, to: &str) -> Result<BoardSummary> {
-        let from = self.library.board_dir(name)?;
-        let old = name_of(&from);
-        let to = board_name(to)?;
-        let dest = self.library.dir.join(&to);
-        // With only its case changed, the name finds this same board.
-        if to != old && self.library.board_dir(&to).is_ok_and(|d| d != from) {
-            return Err(Error::invalid(format!("there's already a board called \"{to}\"")));
-        }
+    pub(super) async fn used(&self, id: &str) {
+        self.app.lock().await.config.touch(id);
+        self.clock.tick();
+    }
+
+    /// `pages`: the ones it starts with, if not one called Default. -> its id.
+    pub async fn create(&self, name: &str, pages: &[String]) -> Result<String> {
+        let pages = page_names(pages)?;
+        let id = self.library.create(name)?;
+        self.on_board(&id, |b| {
+            if !pages.is_empty() { b.start_with(&pages) }
+            Ok(())
+        }).await?;
+        self.used(&id).await;
+        Ok(id)
+    }
+
+    pub async fn rename_board(&self, to: &str) -> Result<BoardSummary> {
+        let (id, to) = (board_asked()?, board_name(to)?);
         let mut app = self.app.lock().await;
-        let root = real_path(&from).unwrap_or(from.clone());
-        let was_open = app.open.as_ref().is_some_and(|o| o.board.root() == root);
-        if to != old {
-            if was_open {
-                self.let_go();
+        let root = self.library.root_of(&id)?;
+        self.library.free_but_for(&to, Some(&id))?;
+        if to != name_of(&root) {
+            let there = app.boards.contains_key(&id);
+            self.let_go(&mut app, &id);
+            let moved = move_to(&root, &self.library.dir.join(&to));
+            if there {
+                self.load(&mut app, &id, &self.library.root_of(&id)?)?;
             }
-            if let Err(e) = move_to(&from, &dest) {
-                if was_open {
-                    self.watch_open(Some(&root));
-                }
-                return Err(Error::invalid(format!("couldn't rename the board: {e}")));
-            }
-            app.config.board_moved(&old, Some(&to));
-            if let Ok(new) = real_path(&dest) {
-                self.videos.board_moved(&root, &new);
-            }
-            match was_open {
-                true => self.show(&mut app, Board::open(&dest)?),
-                false => { self.clock.tick(); }
-            }
+            moved.map_err(|e| Error::invalid(format!("couldn't rename the board: {e}")))?;
+            self.clock.tick();
         }
-        self.boards_of(&app).into_iter().find(|b| b.name == to).ok_or_else(|| Error::not_found("the board disappeared"))
+        self.summary(&app, &id)
     }
 
-    pub async fn delete_board(&self, name: &str) -> Result<()> {
-        let dir = self.library.board_dir(name)?;
-        let old = name_of(&dir);
+    pub async fn delete_board(&self) -> Result<()> {
+        let id = board_asked()?;
         let mut app = self.app.lock().await;
-        if app.open.as_ref().is_some_and(|o| o.board.root() == real_path(&dir).unwrap_or(dir.clone())) {
-            app.open = None;
-            self.let_go();
-        }
-        self.library.delete(&dir)?;
-        app.config.board_moved(&old, None);
+        self.let_go(&mut app, &id);
+        self.library.delete(&self.library.root_of(&id)?)?;
         self.clock.tick();
         Ok(())
-    }
-
-    pub async fn close(&self) {
-        let mut app = self.app.lock().await;
-        app.open = None;
-        self.watch_open(None);
-        app.config.last = None;
-        app.config.save();
-        self.clock.tick();
     }
 }

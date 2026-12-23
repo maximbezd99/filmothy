@@ -2,7 +2,7 @@ const { test } = require('node:test'), fs = require('fs'), { setup, file, png, w
 const t = setup({ name: 'b' });
 
 const DAY = 86400, now = () => Date.now() / 1000;
-const items = () => t.get('/api/trash/items'), boards = () => t.get('/api/trash/boards');
+const items = () => t.get('/trash'), boards = () => t.get('/api/trash/boards');
 const files = (...at) => fs.readdirSync(t.folder(...at)).filter((n) => !n.startsWith('.')).sort();
 const plain = ({ url, ...i }) => i;
 
@@ -21,16 +21,16 @@ test('deleted items are listed, the latest first, and can be seen', async () => 
   const text = await t.text('some words', { x: 5, y: 6 }), image = await t.upload(png(9, 9, 40), 'name=pic.png&caption=c&x=7&y=8');
   const video = await t.looked((await t.upload(file('clip.mp4'), 'name=clip.mp4')).id);
   assert.deepEqual(await items(), []);
-  for (const i of [text, image, video]) await t.delete('/api/items/' + i.id);
+  for (const i of [text, image, video]) await t.delete('/items/' + i.id);
   const gone = await items();
   assert.deepEqual(gone.map((g) => g.item.id), [video.id, image.id, text.id]);
   assert.equal(gone[2].item.text, 'some words');
   assert.deepEqual((await t.call('GET', gone[1].item.url)).body, png(9, 9, 40));
-  assert.equal((await t.call('GET', '/files/' + gone[0].item.poster)).status, 200);
+  assert.equal((await t.call('GET', t.fileUrl(gone[0].item.poster))).status, 200);
   for (const g of gone) { assert.ok(Math.abs(g.at - now()) < 5); assert.equal(g.until - g.at, 7 * DAY); }
   await t.restart();
   assert.deepEqual(await items(), gone);
-  for (const [n, was] of [video, image, text].entries()) assert.deepEqual(plain(await t.post('/api/items/restore', gone[n])), plain(was));
+  for (const [n, was] of [video, image, text].entries()) assert.deepEqual(plain(await t.post('/items/restore', gone[n])), plain(was));
   assert.deepEqual(await items(), []);
   assert.deepEqual(files('b', '.trash'), []);
 });
@@ -42,7 +42,7 @@ test('files in the trash that nothing is known of are kept for a week from now',
   const gone = await items();
   assert.deepEqual(gone.map((g) => [g.item.kind, g.item.file, g.item.iw]).sort(), [['image', 'images/old.png', 30], ['text', 'texts/old.md', undefined]]);
   for (const g of gone) assert.ok(Math.abs(g.at - now()) < 5);
-  const back = await t.post('/api/items/restore', gone.find((g) => g.item.kind === 'text'));
+  const back = await t.post('/items/restore', gone.find((g) => g.item.kind === 'text'));
   assert.equal(back.text, 'an old note');
   assert.deepEqual(files('b', '.trash'), ['old.png', 'what.xyz']);
 });
@@ -52,12 +52,12 @@ test('after a week they’re erased, with their stills and smaller copies; what�
   const old = await t.looked((await t.upload(file('clip.mp4'), 'name=same.mp4')).id);
   await t.call('GET', wide.url + '&w=480');
   const small = files('b', '.thumbs', '480');
-  for (const i of [wide, kept, old]) await t.delete('/api/items/' + i.id);
+  for (const i of [wide, kept, old]) await t.delete('/items/' + i.id);
   // The same name, so its stills are in the same folder.
   const next = await t.looked((await t.upload(file('shots.mp4'), 'name=same.mp4')).id);
   assert.equal(next.file, old.file);
   const other = await t.looked((await t.upload(file('clip.mp4'), 'name=other.mp4')).id);
-  await t.delete('/api/items/' + other.id);
+  await t.delete('/items/' + other.id);
   const stills = (v) => [v.poster, ...v.frames.map((f) => f.file)].map((f) => t.folder('b', f));
   assert.ok(stills(other).every((f) => fs.existsSync(f)));
   await t.stop();
@@ -68,81 +68,82 @@ test('after a week they’re erased, with their stills and smaller copies; what�
   assert.ok(small.length === 1 && !files('b', '.thumbs', '480').includes(small[0]));
   assert.ok(stills(other).every((f) => !fs.existsSync(f)));
   assert.ok(stills(next).every((f) => fs.existsSync(f)));
-  await t.refused(404, /no longer in \.trash/, 'POST', '/api/items/restore', { item: wide, trashed: '.trash/wide.png' });
+  await t.refused(404, /no longer in \.trash/, 'POST', '/items/restore', { item: wide, trashed: '.trash/wide.png' });
 });
 
 test('an erased file’s name, used again, doesn’t bring back the wrong thing', async () => {
-  const one = await t.upload(png(5, 5, 1), 'name=twice.png'), gone = await t.delete('/api/items/' + one.id);
+  const one = await t.upload(png(5, 5, 1), 'name=twice.png'), gone = await t.delete('/items/' + one.id);
   fs.rmSync(t.folder('b', gone.trashed));
   const two = await t.upload(png(5, 5, 2), 'name=twice.png');
-  assert.equal((await t.delete('/api/items/' + two.id)).trashed, gone.trashed);
-  await t.refused(404, /no longer in \.trash/, 'POST', '/api/items/restore', { item: gone.item, trashed: gone.trashed });
+  assert.equal((await t.delete('/items/' + two.id)).trashed, gone.trashed);
+  await t.refused(404, /no longer in \.trash/, 'POST', '/items/restore', { item: gone.item, trashed: gone.trashed });
 });
 
 test('deleted boards: listed with their pictures, and put back whole', async () => {
-  await t.post('/api/create', { name: 'Film' });
+  await t.post('/api/boards', { name: 'Film' });
   await t.upload(png(8, 4, 9), 'name=a.png'); await t.text('one');
-  const before = (await t.get('/api/board')).items;
-  await t.delete('/api/boards/Film');
+  const before = (await t.get('')).items.map(plain), id = t.board;
+  await t.delete('');
   const [film, ...others] = await boards();
-  assert.deepEqual([film.name, film.folder, film.count, film.previews, others], ['Film', 'Film', 2, ['images/a.png'], []]);
+  assert.deepEqual([film.name, film.id, film.count, film.previews, others], ['Film', id, 2, ['images/a.png'], []]);
   assert.equal(film.until - film.at, 7 * DAY);
   assert.equal((await t.get('/api/state')).trashed, 1);
-  assert.deepEqual((await t.call('GET', '/preview?trashed=true&board=Film&file=images/a.png')).body, png(8, 4, 9));
-  await t.post('/api/create', { name: 'film' });
-  assert.equal((await t.post('/api/trash/boards/restore', { folder: 'Film' })).name, 'Film 2');
-  assert.deepEqual((await t.post('/api/open', { name: 'Film 2' })).items, before);
+  assert.deepEqual((await t.call('GET', `/trash/${id}/images/a.png`)).body, png(8, 4, 9));
+  await t.post('/api/boards', { name: 'film' });
+  const back = await t.post('/api/trash/boards/restore', { board: id });
+  assert.deepEqual([back.name, back.id], ['Film 2', id]);
+  assert.deepEqual((await t.open('Film 2')).items.map(plain), before);
   assert.deepEqual(await boards(), []);
-  for (const folder of ['Film', '', '..', '../b']) assert.ok([400, 404].includes((await t.call('POST', '/api/trash/boards/restore', { folder })).status));
+  for (const board of [id, 'Film', '', '..', '../b']) await t.refused(404, /no longer in the trash/, 'POST', '/api/trash/boards/restore', { board });
 });
 
 test('emptied: all of it is erased at once, and nothing else', async () => {
-  await t.post('/api/create', { name: 'Full' });
+  await t.post('/api/boards', { name: 'Full' });
   const video = await t.looked((await t.upload(file('clip.mp4'), 'name=v.mp4')).id), kept = await t.text('stays');
-  const text = await t.text('goes'), gone = await t.delete('/api/items/' + text.id);
-  await t.delete('/api/items/' + video.id);
+  const text = await t.text('goes'), gone = await t.delete('/items/' + text.id);
+  await t.delete('/items/' + video.id);
   fs.writeFileSync(t.folder('Full', '.trash', 'what.xyz'), 'not the board’s');
   assert.equal((await items()).length, 2);
-  const { rev } = await t.post('/api/sync');
-  await t.delete('/api/trash/items');
-  assert.ok((await t.post('/api/sync')).rev > rev, 'open pages hear of it');
+  const { rev } = await t.sync();
+  await t.delete('/trash');
+  assert.ok((await t.sync()).rev > rev, 'open pages hear of it');
   assert.deepEqual([await items(), files('Full', '.trash')], [[], ['what.xyz']]);
   assert.ok(video.frames.every((f) => !fs.existsSync(t.folder('Full', f.file))));
-  assert.deepEqual((await t.get('/api/board')).items.map((i) => i.id), [kept.id]);
-  await t.refused(404, /no longer in \.trash/, 'POST', '/api/items/restore', { item: gone.item, trashed: gone.trashed });
-  await t.delete('/api/trash/items');
+  assert.deepEqual((await t.get('')).items.map((i) => i.id), [kept.id]);
+  await t.refused(404, /no longer in \.trash/, 'POST', '/items/restore', { item: gone.item, trashed: gone.trashed });
+  await t.delete('/trash');
 
-  await t.delete('/api/boards/Full');
+  await t.delete('/api/boards/' + t.board);
   fs.mkdirSync(t.folder('.trash', 'mine'));
   assert.equal((await boards()).length, 1);
-  await t.refused(409, /no board is open/, 'DELETE', '/api/trash/items');
+  await t.refused(404, /"Full" was deleted/, 'DELETE', '/trash');
   await t.delete('/api/trash/boards');
   assert.deepEqual([await boards(), files('.trash')], [[], ['mine']]);
   fs.rmdirSync(t.folder('.trash', 'mine'));
-  await t.post('/api/open', { name: 'Film 2' });
+  await t.open('Film 2');
 });
 
-test('after a week boards are erased, and what’s in the trash of those not open', async () => {
-  const text = await t.text('in a closed board'); await t.delete('/api/items/' + text.id);
-  for (const name of ['Old', 'Newer']) { await t.post('/api/create', { name }); await t.delete('/api/boards/' + name); }
+test('after a week boards are erased, and what’s in the trash of those nobody uses', async () => {
+  const text = await t.text('in a board not in use'); await t.delete('/items/' + text.id);
+  for (const name of ['Old', 'Newer']) { await t.post('/api/boards', { name }); await t.delete(''); }
   fs.mkdirSync(t.folder('.trash', 'not a board'));
-  await t.post('/api/open', { name: 'b' });
+  await t.open('b');
   await t.stop();
   age(8, ['Film 2']); age(8, [], ['Old']);
   await t.start();
-  await until(() => !files('Film 2', '.trash').length, 'the closed board’s item is still there');
+  await until(() => !files('Film 2', '.trash').length, 'the item of the board not in use is still there');
   assert.deepEqual((await boards()).map((b) => b.name), ['Newer']);
   assert.deepEqual(files('.trash'), ['Newer', 'not a board']);
-  assert.equal((await t.get('/api/board')).name, 'b');
-  assert.equal((await t.post('/api/open', { name: 'Film 2' })).items.length, 2);
+  assert.equal((await t.get('')).name, 'b');
+  assert.equal((await t.open('Film 2')).items.length, 2);
 });
 
 test('what can’t be put in the trash stays on the board as it was', async () => {
-  await t.post('/api/create', { name: 'stuck' });
+  await t.post('/api/boards', { name: 'stuck' });
   const text = await t.text('kept', { x: 11, y: 12, caption: 'mine' });
   fs.rmSync(t.folder('stuck', '.trash'), { recursive: true, force: true }); fs.writeFileSync(t.folder('stuck', '.trash'), 'not a folder');
-  await t.refused(400, /./, 'DELETE', '/api/items/' + text.id);
+  await t.refused(400, /./, 'DELETE', '/items/' + text.id);
   assert.deepEqual(await t.item(text.id), text);
   fs.rmSync(t.folder('stuck', '.trash'));
-  await t.delete('/api/items/' + text.id);
+  await t.delete('/items/' + text.id);
 });

@@ -1,4 +1,4 @@
-//! The revision: a number that goes up whenever anything shown changes.
+//! The revision: a number that goes up whenever anything shown changes, on any board.
 
 use std::{
     sync::atomic::{AtomicU64, Ordering},

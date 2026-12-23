@@ -10,11 +10,6 @@ export const midSentence = (label) => String(label || 'change')
   .map((w) => (w.length > 1 && w === w.toUpperCase() ? w : w.toLowerCase()))
   .join(' ');
 
-// "/home/ada/boards" -> "~/boards"
-export const shortPath = (p, home) => (
-  home && (p === home || p.startsWith(home + '/') || p.startsWith(home + '\\')) ? '~' + p.slice(home.length) : p
-);
-
 export function timeAgo(sec) {
   const d = Date.now() / 1000 - sec;
   if (d < 60) return 'just now';

@@ -6,7 +6,7 @@ const COUNT = 400, START = { x: 100, y: 600, s: 1 };
 async function addTexts() {
   const add = async (i) => {
     const text = `note ${i}\n` + 'some words here '.repeat(i % 9);
-    return (await api('POST', '/api/texts', { text, x: (i % 10) * 500, y: Math.floor(i / 10) * 400, w: 320 })).id;
+    return (await api('POST', '/texts', { text, x: (i % 10) * 500, y: Math.floor(i / 10) * 400, w: 320 })).id;
   };
   const ids = [];
   for (let i = 0; i < COUNT; i += 20) ids.push(...await Promise.all([...Array(20).keys()].map((k) => add(i + k))));
@@ -51,17 +51,17 @@ async function checkChangesFarAway(page, updates, ids) {
   ok('first one not drawn', await page.evaluate((id) => !filmothy.nodes.has(id), ids[0]));
 
   updates.length = 0;
-  await api('PATCH', '/api/items/' + ids[0], { text: 'changed far away' });
+  await api('PATCH', '/items/' + ids[0], { text: 'changed far away' });
   await waitForItem(page, ids[0], { text: 'changed far away' });
   await page.waitForTimeout(100);
   const update = JSON.parse(updates.at(-1));
   ok('only the change is sent', update.items.length === 1 && update.removed.length === 0, updates.at(-1).length + ' bytes');
   updates.length = 0;
-  await api('DELETE', '/api/items/' + ids[5]);
+  await api('DELETE', '/items/' + ids[5]);
   await page.waitForFunction((id) => !filmothy.items.has(id), ids[5]);
   for (let i = 0; i < 40 && !updates.length; i++) await page.waitForTimeout(50);
   ok('removal too', JSON.parse(updates.at(-1)).removed.join() === ids[5]);
-  const near = await api('POST', '/api/texts', { text: 'new here', x: 100, y: 7100, w: 320 });
+  const near = await api('POST', '/texts', { text: 'new here', x: 100, y: 7100, w: 320 });
   await page.waitForSelector(itemSelector(near.id));
   ok('new one on screen shows at once', true);
   return near.id;
@@ -71,8 +71,8 @@ async function checkEditingWhileItChanges(page, updates, near, far) {
   const nearItem = itemSelector(near);
   await page.dblclick(nearItem + ' .text');
   await page.keyboard.type('mine');
-  await api('PATCH', '/api/items/' + near, { x: 160 });
-  await api('PATCH', '/api/items/' + far, { text: 'other' });
+  await api('PATCH', '/items/' + near, { x: 160 });
+  await api('PATCH', '/items/' + far, { text: 'other' });
   await waitForItem(page, far, { text: 'other' });
   updates.length = 0;
   await page.waitForTimeout(900);
@@ -133,9 +133,9 @@ async function checkVideo(page, clip) {
 }
 
 async function checkOrderAtEqualHeight(page) {
-  const under = await api('POST', '/api/texts', { text: 'under', x: 8000, y: 0, w: 300 });
-  const over = await api('POST', '/api/texts', { text: 'over', x: 8000, y: 0, w: 300 });
-  for (const { id } of [under, over]) await api('PATCH', '/api/items/' + id, { z: 7 });
+  const under = await api('POST', '/texts', { text: 'under', x: 8000, y: 0, w: 300 });
+  const over = await api('POST', '/texts', { text: 'over', x: 8000, y: 0, w: 300 });
+  for (const { id } of [under, over]) await api('PATCH', '/items/' + id, { z: 7 });
   await waitForItem(page, over.id, { z: 7 });
   await setView(page, { x: -7800, y: 200 });
   await page.waitForTimeout(300);
@@ -146,14 +146,14 @@ async function checkOrderAtEqualHeight(page) {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'v' });
+  await api('POST', '/api/boards', { name: 'v' });
   const ids = await addTexts();
   const clip = await upload('clip.mp4', { x: 0, y: -500 });
 
   const page = await newPage({ viewport: { width: 1000, height: 700 } });
   const updates = [];
   page.on('response', async (response) => {
-    if (/api\/board\?since/.test(response.url())) updates.push(await response.text().catch(() => ''));
+    if (/api\/boards\/\w+\?since/.test(response.url())) updates.push(await response.text().catch(() => ''));
   });
   await openBoard(page);
   await page.waitForFunction((count) => filmothy.items.size === count, COUNT + 1);
@@ -166,7 +166,7 @@ run(async () => {
   await checkSelection(page, near, ids[399]);
   await checkVideo(page, clip);
   await checkOrderAtEqualHeight(page);
-  const everything = await api('GET', '/api/board?since=1');
+  const everything = await api('GET', '?since=1');
   ok('too old: everything', everything.items.length === 403 && everything.removed === undefined, everything.items.length);
   ok('no errors', !errors.length, errors);
 });

@@ -4,14 +4,14 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const near = (a, b) => Math.abs(a - b) < 1e-4;
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'select' });
-  const words = await api('POST', '/api/texts', { text: 'Words', x: 1500, y: 100 });
+  await api('POST', '/api/boards', { name: 'select' });
+  const words = await api('POST', '/texts', { text: 'Words', x: 1500, y: 100 });
   // V1: a 0–2, b 2–4, c 5–7, d 8–10; V2: e 1–3, f 6–8 (25 fps)
   const put = (track, start, duration) => ({ op: 'add_clip', item: words.id, track, start, duration });
-  const tl = await api('POST', '/api/timelines', { name: 'Cut', size: '640x360', fps: 25, x: 0, y: 0, ops: [
+  const tl = await api('POST', '/timelines', { name: 'Cut', size: '640x360', fps: 25, x: 0, y: 0, ops: [
     { op: 'add_track', kind: 'video', name: 'V2', at: 1 },
     put('V1', 0, 2), put('V1', 2, 2), put('V1', 5, 2), put('V1', 8, 2), put('V2', 1, 2), put('V2', 6, 2)] });
-  const get = async () => (await api('GET', '/api/timelines/' + tl.id)).timeline;
+  const get = async () => (await api('GET', '/timelines/' + tl.id)).timeline;
   const t0 = await get();
   const [a, b, c, d] = t0.tracks[0].clips.map((x) => x.id), [e, f] = t0.tracks[1].clips.map((x) => x.id);
   const name = { [a]: 'a', [b]: 'b', [c]: 'c', [d]: 'd', [e]: 'e', [f]: 'f' };
@@ -21,7 +21,7 @@ run(async () => {
   // Some edits here are refused, and some answers never arrive.
   const p = await open({ width: 1400, ignore: /Failed to load resource/ }), H = timeline(p, tl.id), T = H.sel;
   const sent = [];
-  p.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith(`/api/timelines/${tl.id}/edit`)) sent.push(JSON.parse(r.postData())); });
+  p.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith(`/timelines/${tl.id}/edit`)) sent.push(JSON.parse(r.postData())); });
   await focus(p, tl.id);
 
   const box = (id) => p.locator(`${T}.tl-clip[data-clip="${id}"]`).boundingBox();
@@ -86,7 +86,7 @@ run(async () => {
 
   await click(c); await click(d, ['Shift']);
   // Held back, to see what's shown before the server answers.
-  await p.route(`**/api/timelines/${tl.id}/edit`, async (r) => { await new Promise((ok2) => setTimeout(ok2, 1000)); await r.continue(); });
+  await p.route(`**/timelines/${tl.id}/edit`, async (r) => { await new Promise((ok2) => setTimeout(ok2, 1000)); await r.continue(); });
   sent.length = 0;
   let [cx, cy] = await mid(c);
   await p.mouse.move(cx, cy); await p.mouse.down();
@@ -97,7 +97,7 @@ run(async () => {
   ok('dragged: both shown moved at once, before the server answers',
     Math.abs(before[0] - before[2] - 6 * k) < 1.5 && Math.abs(before[1] - before[0] - 3 * k) < 1.5,
     [before, k]);
-  await p.waitForTimeout(1500); await p.unroute(`**/api/timelines/${tl.id}/edit`);
+  await p.waitForTimeout(1500); await p.unroute(`**/timelines/${tl.id}/edit`);
   let now = places(await get());
   ok('the server has them a second later, the rest as it was',
     same(now.c, ['V1', 6, 8]) && same(now.d, ['V1', 9, 11]) && same(now.b, ['V1', 2, 4]) && same(now.f, ['V2', 6, 8]), now);
@@ -106,12 +106,12 @@ run(async () => {
   ok('still selected after', same(await selected(), ['c', 'd']), await selected());
 
   const refusal = JSON.stringify({ error: 'they\'d run into something: they can move at most 0 s later' });
-  await p.route(`**/api/timelines/${tl.id}/edit`, (r) => r.fulfill({ status: 400, contentType: 'application/json', body: refusal }));
+  await p.route(`**/timelines/${tl.id}/edit`, (r) => r.fulfill({ status: 400, contentType: 'application/json', body: refusal }));
   [cx, cy] = await mid(c);
   await p.mouse.move(cx, cy); await p.mouse.down();
   for (let i = 1; i <= 6; i++) await p.mouse.move(cx + k * 0.5 * i / 6, cy);
   await p.mouse.up(); await p.waitForTimeout(500);
-  await p.unroute(`**/api/timelines/${tl.id}/edit`);
+  await p.unroute(`**/timelines/${tl.id}/edit`);
   const toast = await p.locator('#toast').textContent();
   const cBox = await box(c);
   ok('refused: back where they were, and the reason said',
@@ -195,7 +195,7 @@ run(async () => {
   await p.keyboard.press('Control+z'); await settle();
   ok('undone too', same(places(await get()), t8));
 
-  await api('POST', `/api/timelines/${tl.id}/edit`, { ops: [{ op: 'update_clip', clip: f, start: 9 }] });
+  await api('POST', `/timelines/${tl.id}/edit`, { ops: [{ op: 'update_clip', clip: f, start: 9 }] });
   await p.waitForFunction(([id, f]) => filmothy.timeline(id).view().timeline.tracks[1].clips.some((x) => x.id === f && x.start === 9), [tl.id, f]);
   const t9 = places(await get());   // V1: a 0–2, b 2–4, c 4–6, d 8.2–10.2; V2: e 1–3, f 9–11
   await p.mouse.dblclick(xAt(7), y1); await settle();
@@ -228,7 +228,7 @@ run(async () => {
   await click(d);
   const t10 = places(await get());
   let tries = 0, says = '';
-  await p.route(`**/api/timelines/${tl.id}/edit`, async (r) => {
+  await p.route(`**/timelines/${tl.id}/edit`, async (r) => {
     tries++;
     if (tries === 1) { await r.fetch(); return r.abort('failed'); }   // made, but its answer is lost
     // This one never gets there.
@@ -242,7 +242,7 @@ run(async () => {
   sent.length = 0;
   await p.keyboard.press('.');
   for (let i = 0; i < 40 && tries < 3; i++) await p.waitForTimeout(100);
-  await settle(); await p.unroute(`**/api/timelines/${tl.id}/edit`);
+  await settle(); await p.unroute(`**/timelines/${tl.id}/edit`);
   now = places(await get());
   ok('sent again while it doesn\'t get through, with the same key',
     tries === 3 && sent.length === 3 && sent.every((x) => x.key === sent[0].key),

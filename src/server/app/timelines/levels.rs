@@ -1,4 +1,5 @@
 use super::{AppState, range};
+use crate::board::few;
 use crate::error::{Error, Result};
 use crate::media::render::{Levels, Limiter, levels};
 use serde::Serialize;
@@ -17,6 +18,12 @@ pub struct LevelsOut {
     pub warnings: Vec<String>,
 }
 
+const SILENT: f64 = -60.0;
+
+fn at_ceiling(db: f64) -> bool {
+    db >= 20.0 * (Limiter::CEILING as f64).log10() - 0.05
+}
+
 impl AppState {
     pub async fn timeline_levels(&self, id: &str, from: Option<f64>, to: Option<f64>, step: Option<f64>) -> Result<LevelsOut> {
         let media = self.media()?.clone();
@@ -28,11 +35,15 @@ impl AppState {
             let peak_db = lv.iter().map(|l| l.peak_db).fold(-90.0, f64::max);
             let mut warnings = warnings;
             warnings.extend(missing);
-            if peak_db >= 20.0 * (Limiter::CEILING as f64).log10() - 0.05 {
-                warnings.push("it's so loud in places that it's turned down there (so as not to go past full scale): turn some volumes down".into());
+            if at_ceiling(peak_db) {
+                let loud: Vec<&Levels> = lv.iter().filter(|l| at_ceiling(l.peak_db)).collect();
+                warnings.push(format!("it's so loud that it's turned down there (so as not to go past full scale) at second {}: turn some volumes down",
+                    few(loud.into_iter(), |l| format!("{:.1}", l.t))));
             }
-            if peak_db <= -60.0 {
+            if peak_db <= SILENT {
                 warnings.push("it's silent there".into());
+            } else if let Some(quiet) = lv.iter().rposition(|l| l.peak_db > SILENT).and_then(|n| lv.get(n + 1)) {
+                warnings.push(format!("nothing is heard after {:.1} s", quiet.t));
             }
             Ok(LevelsOut { step, levels: lv, peak_db, warnings })
         }).await.map_err(|e| Error::internal(e.to_string()))?

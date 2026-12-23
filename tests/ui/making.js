@@ -3,7 +3,7 @@
 const { api, errors, newPage, ok, openBoard, run, shot } = require('./browser');
 
 const DESKTOP = { viewport: { width: 1200, height: 800 } };
-const IMAGES = '**/api/images/generate';
+const IMAGES = '**/images/generate';
 
 async function make(page, prompt) {
   await page.evaluate(() => filmothy.openGen({ mode: 'image', refs: [] }));
@@ -88,7 +88,7 @@ async function checkArrivingInHand(page, firstId) {
   await page.mouse.move(x - 40, y + 20, { steps: 4 });
   await page.mouse.up();
   await page.waitForTimeout(500);
-  const image = await arrived(), saved = await api('GET', '/api/items/' + image.id);
+  const image = await arrived(), saved = await api('GET', '/items/' + image.id);
   const followed = Math.abs(image.x - (making.x - 240)) < 3 && Math.abs(image.y - (making.y + 80)) < 3;
   ok('it arrives in mid-drag, and the drag goes on', followed && saved.x === image.x && saved.y === image.y, [making, image, saved.x, saved.y]);
   await page.keyboard.press('Control+z');
@@ -139,7 +139,7 @@ async function checkFailing(page, other) {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'making' });
+  await api('POST', '/api/boards', { name: 'making' });
   const page = await newPage(DESKTOP), other = await newPage(DESKTOP);
   await Promise.all([openBoard(page), openBoard(other)]);
   const first = await checkMoving(page, other);

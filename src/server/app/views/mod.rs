@@ -4,7 +4,7 @@
 mod item;
 pub mod out;
 
-pub use item::{file_url, files_url, item_out, item_value, trashed_item};
+pub use item::{file_url, files_url, in_address, item_out, item_value, trashed_item};
 
 use crate::board::{Board, Changes};
 use item::Inputs;
@@ -59,7 +59,7 @@ impl Views {
 
     fn make(&mut self, b: &Board, id: &str, rev: u64) {
         let Some(item) = b.item(id) else { return };
-        let json = serde_json::value::to_raw_value(&Inputs::of(b, item, false).out(item, true)).expect("an item can be written");
+        let json = serde_json::value::to_raw_value(&Inputs::of(b, item, false).out(b.id(), item, true)).expect("an item can be written");
         if let Some(old) = self.items.insert(id.to_string(), Seen { json, at: rev }) {
             self.changed.remove(&(old.at, id.to_string()));
         }
@@ -69,8 +69,9 @@ impl Views {
         }
     }
 
-    pub fn page(&self, b: &Board, rev: u64, since: Option<u64>, jobs: Vec<JobOut>) -> String {
-        let since = since.filter(|s| *s >= self.from && *s <= rev);
+    /// All of it, or what changed since, if that's known.
+    pub fn board(&self, b: &Board, rev: u64, since: Option<u64>, jobs: Vec<JobOut>) -> String {
+        let since = since.filter(|s| *s >= self.from);
         let (items, removed) = match since {
             None => (b.items().iter().filter_map(|i| self.items.get(&i.id)).map(|s| &*s.json).collect(), None),
             Some(since) => {
@@ -83,6 +84,7 @@ impl Views {
             }
         };
         let out = BoardOut {
+            id: b.id().to_string(),
             path: b.root().display().to_string(),
             name: b.name(),
             rev,

@@ -3,7 +3,7 @@
 import { updateEmpty, upsert } from '../board/draw.js';
 import { recordAdded } from '../board/edit.js';
 import { select, toolBtn } from '../board/select.js';
-import { api } from '../core/api.js';
+import { api, onBoard } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { viewCenter } from '../core/screen.js';
 import { state } from '../core/state.js';
@@ -88,7 +88,7 @@ export const character = { build, update, doubled };
 
 async function add(body, label) {
   try {
-    const it = await api('POST', '/api/characters', { page: state.currentPage, ...body });
+    const it = await api('POST', onBoard('/characters'), { page: state.currentPage, ...body });
     upsert(it);
     select(it.id);
     updateEmpty();

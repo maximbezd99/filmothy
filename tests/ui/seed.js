@@ -50,11 +50,11 @@ const zoneArea = (i) => ({ x: (i % 3) * 3300, y: Math.floor(i / 3) * 4600, w: 29
 
 exports.seed = async (base) => {
   const post = async (url, body, type = 'application/json') => {
-    const response = await fetch(base + url, { method: 'POST', headers: { 'content-type': type }, body });
+    const response = await fetch(url, { method: 'POST', headers: { 'content-type': type }, body });
     if (!response.ok) throw Error(url + ' ' + await response.text());
     return response.json();
   };
-  await post('/api/create', '{"name":"large"}');
+  const board = `${base}/api/boards/${(await post(base + '/api/boards', '{"name":"large"}')).id}`;
 
   const images = range(8).map((i) => png([1200, 900, 640][i % 3], [800, 900, 960][i % 3], stripes(i)));
   const clip = fs.readFileSync(path.join(__dirname, '../files/clip.mp4'));
@@ -65,19 +65,19 @@ exports.seed = async (base) => {
     const area = zoneArea(n % ZONES), place = Math.floor(n / ZONES);
     const x = area.x + 60 + (place % 5) * 560, y = area.y + 60 + Math.floor(place / 5) * 590;
     const kind = n % 13;
-    if (kind < 7) return post('/api/texts', JSON.stringify({ text: textOf(n), x, y, w: 300 + (n % 4) * 50, font: [22, 28, 28, 36][n % 4] }));
+    if (kind < 7) return post(board + '/texts', JSON.stringify({ text: textOf(n), x, y, w: 300 + (n % 4) * 50, font: [22, 28, 28, 36][n % 4] }));
     const caption = n % 3 ? '&caption=' + encodeURIComponent(`Take ${n}, ${textOf(n % 5)}`) : '';
     const where = `&x=${x}&y=${y}&w=480${caption}`;
-    if (kind < 11) return post(`/api/images?name=v${n}.mp4${where}`, clips[n % 6], 'video/mp4');
-    return post(`/api/images?name=p${n}.png${where}`, images[n % 8], 'image/png');
+    if (kind < 11) return post(`${board}/images?name=v${n}.mp4${where}`, clips[n % 6], 'video/mp4');
+    return post(`${board}/images?name=p${n}.png${where}`, images[n % 8], 'image/png');
   };
-  for (const i of range(ZONES)) await post('/api/zones', JSON.stringify({ tag: 'Scene ' + (i + 1), ...zoneArea(i) }));
+  for (const i of range(ZONES)) await post(board + '/zones', JSON.stringify({ tag: 'Scene ' + (i + 1), ...zoneArea(i) }));
   const left = range(ITEMS);
   await Promise.all(range(AT_ONCE).map(async () => { while (left.length) await addItem(left.shift()); }));
 
   // Taking the videos' stills changes the board: it stays put once they all have one.
   for (let i = 0; i < 600; i++) {
-    const { items } = await (await fetch(base + '/api/board')).json();
+    const { items } = await (await fetch(board)).json();
     if (items.every((item) => item.kind !== 'video' || item.poster)) return;
     await new Promise((resolve) => setTimeout(resolve, 200));
   }

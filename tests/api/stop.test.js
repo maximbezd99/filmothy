@@ -14,9 +14,9 @@ function childrenOf(pid) {
 test('Ctrl+C while a long export runs: it stops at once, and its ffmpegs with it', { skip: !LINUX && 'reads /proc' }, async () => {
   const still = (await t.upload(file('still.jpg'), 'name=still.jpg&x=0&y=0')).id;
   const ops = [{ op: 'add_clip', item: still, track: 'V1', start: 0, duration: 300 }];
-  const { id } = await t.post('/api/timelines', { name: 'long', size: '1920x1080', fps: 30, ops });
-  let render = await t.post(`/api/timelines/${id}/render`, {});
-  for (let i = 0; i < 100 && !render.progress; i++) { await wait(100); render = await t.get('/api/renders/' + render.id); }
+  const { id } = await t.post('/timelines', { name: 'long', size: '1920x1080', fps: 30, ops });
+  let render = await t.post(`/timelines/${id}/render`, {});
+  for (let i = 0; i < 100 && !render.progress; i++) { await wait(100); render = await t.get('/renders/' + render.id); }
   const ffmpegs = childrenOf(t.server.process.pid);
   assert.ok(ffmpegs.length && render.status === 'running', `the export is running: ${JSON.stringify(render)}`);
   const from = Date.now(), gone = new Promise((done) => t.server.process.on('exit', done));

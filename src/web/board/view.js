@@ -104,7 +104,7 @@ function saveViewSoon() {
 
 function viewKey() {
   const { board, currentPage: page } = state;
-  return 'view:' + board.path + (page && page !== board.pages?.[0]?.id ? '#' + page : '');
+  return 'view:' + board.id + (page && page !== board.pages?.[0]?.id ? '#' + page : '');
 }
 
 export function saveViewNow() {

@@ -4,15 +4,15 @@ const layout = (tl) => tl.tracks.map((t) => t.clips.map((c) => [+c.start.toFixed
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'tracks' });
+  await api('POST', '/api/boards', { name: 'tracks' });
   const files = [
     ['clip.mp4', readFile('clip.mp4'), { x: 1300, y: 0 }],
     ['still.jpg', readFile('still.jpg'), { x: 1300, y: 300 }],
   ];
   const [v, pic] = await uploadAll(files, (it) => it.kind === 'image' || it.seconds);
-  const tl = await api('POST', '/api/timelines', { name: 'Cut', size: '640x360', fps: 25, x: 0, y: 0, ops: [
+  const tl = await api('POST', '/timelines', { name: 'Cut', size: '640x360', fps: 25, x: 0, y: 0, ops: [
     { op: 'add_clip', item: v.id, track: 'V1' }, { op: 'add_clip', item: pic.id, track: 'V1', duration: 2 }, { op: 'add_clip', item: v.id, track: 'V1' }] });
-  const get = async () => (await api('GET', '/api/timelines/' + tl.id)).timeline;
+  const get = async () => (await api('GET', '/timelines/' + tl.id)).timeline;
   const first = layout(await get());
 
   const p = await open({ width: 1400 }), H = timeline(p, tl.id), T = H.sel;

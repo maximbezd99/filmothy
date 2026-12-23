@@ -11,7 +11,7 @@ export function dot(pack, color) {
   return d;
 }
 
-// `root`: where they're shown. `choose(traits, label)`: change these, as PATCH /api/characters/{id} takes them.
+// `root`: where they're shown. `choose(traits, label)`: change these, as PATCH /api/boards/{board}/characters/{id} takes them.
 export class Items {
   constructor(root, pack, choose) {
     this.pack = pack;

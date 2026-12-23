@@ -1,11 +1,11 @@
 use super::model::Timeline;
-use super::place::{ClipSource, snap_and_check};
+use super::place::{Find, snap_and_check};
 use super::rules::{color, level, size, slack};
 use crate::error::{Error, Result};
 use std::collections::HashSet;
 
 /// A clip whose item is gone is kept only if it was in `before` too.
-pub fn checked(mut tl: Timeline, find: &dyn Fn(&str, &str) -> Option<ClipSource>, before: Option<&Timeline>) -> Result<Timeline> {
+pub fn checked(mut tl: Timeline, find: Find, before: Option<&Timeline>) -> Result<Timeline> {
     (tl.width, tl.height) = (size(tl.width)?, size(tl.height)?);
     if !(1..=120).contains(&tl.fps) {
         return Err(Error::invalid("fps is 1 to 120"));
@@ -40,7 +40,7 @@ pub fn checked(mut tl: Timeline, find: &dyn Fn(&str, &str) -> Option<ClipSource>
 }
 
 fn check_one(
-    tl: &mut Timeline, t: usize, c: usize, find: &dyn Fn(&str, &str) -> Option<ClipSource>, before: Option<&Timeline>, ids: &mut HashSet<String>,
+    tl: &mut Timeline, t: usize, c: usize, find: Find, before: Option<&Timeline>, ids: &mut HashSet<String>,
 ) -> Result<()> {
     let mut clip = tl.tracks[t].clips[c].clone();
     if clip.id.trim().is_empty() || !ids.insert(clip.id.clone()) {
@@ -49,11 +49,11 @@ fn check_one(
     }
     clip.volume = level(clip.volume)?;
     match find(&clip.item, &clip.file) {
-        Some(src) => snap_and_check(tl, &mut clip, &src, tl.tracks[t].kind).map_err(|e| Error::new(e.kind, format!("clip {}: {}", clip.id, e.msg)))?,
-        None => {
+        Ok(src) => snap_and_check(tl, &mut clip, &src, tl.tracks[t].kind).map_err(|e| Error::new(e.kind, format!("clip {}: {}", clip.id, e.msg)))?,
+        Err(e) => {
             let kept = before.is_some_and(|b| b.tracks.iter().flat_map(|t| &t.clips).any(|o| o.id == clip.id && o.item == clip.item));
             if !kept {
-                return Err(Error::invalid(format!("clip {}: there's no item \"{}\" on the board", clip.id, clip.item)));
+                return Err(Error::invalid(format!("clip {}: {}", clip.id, e.msg)));
             }
         }
     }

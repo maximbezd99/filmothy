@@ -1,6 +1,6 @@
 //! Signing in to OpenRouter in the browser.
 
-use super::ApiResult;
+use super::{ApiResult, Body};
 use crate::app::{Shared, pasted_code};
 use crate::error::Error;
 use axum::{
@@ -12,12 +12,12 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub struct StartBody {
     origin: String,
 }
 
-pub async fn start(State(s): State<Shared>, Path(service): Path<String>, Json(b): Json<StartBody>) -> ApiResult<Json<Value>> {
+pub async fn start(State(s): State<Shared>, Path(service): Path<String>, Body(b): Body<StartBody>) -> ApiResult<Json<Value>> {
     Ok(Json(s.start_sign_in(&service, &b.origin)?))
 }
 
@@ -64,12 +64,12 @@ fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub struct PastedBody {
     pasted: String,
 }
 
-pub async fn paste(State(s): State<Shared>, Path(id): Path<String>, Json(b): Json<PastedBody>) -> ApiResult<Json<Value>> {
+pub async fn paste(State(s): State<Shared>, Path(id): Path<String>, Body(b): Body<PastedBody>) -> ApiResult<Json<Value>> {
     let code = pasted_code(&b.pasted, &id)?;
     tokio::spawn(async move { s.finish_sign_in(&id, &code).await }).await.map_err(|e| Error::internal(e.to_string()))??;
     Ok(Json(json!({ "status": "done" })))

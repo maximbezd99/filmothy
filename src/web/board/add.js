@@ -1,6 +1,6 @@
 // Adding things: the dock's buttons, pasting, and dropping on the window.
 
-import { api, dataBlob } from '../core/api.js';
+import { api, dataBlob, onBoard } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { toWorld, viewCenter } from '../core/screen.js';
 import { state } from '../core/state.js';
@@ -37,7 +37,7 @@ async function upload(f, at) {
   if (slow) toast(`Adding ${f.name || 'it'}…`, 60000);
   try {
     const q = new URLSearchParams({ name: f.name || 'pasted', x, y, page: state.currentPage || '' });
-    const it = await api('POST', '/api/images?' + q, f);
+    const it = await api('POST', onBoard('/images?' + q), f);
     if (slow) hideToast();
     showAdded(it, LABELS[kind]);
   } catch (err) { toast(`Couldn’t add ${f.name || 'that image'}: ${err.message}`); }
@@ -59,7 +59,7 @@ async function addFromUrl(url, at) {
     return uploadFiles([new File([blob], 'pasted.' + ext, { type: blob.type })], at);
   }
   toast('Adding…', 60000);
-  const it = await api('POST', '/api/images/url', { url, x: Math.round(at.x - 150), y: Math.round(at.y - 100), page: state.currentPage });
+  const it = await api('POST', onBoard('/images/url'), { url, x: Math.round(at.x - 150), y: Math.round(at.y - 100), page: state.currentPage });
   hideToast();
   showAdded(it, LABELS[it.kind] || 'Add image');
 }
@@ -78,7 +78,7 @@ async function addTimeline() {
   const c = viewCenter();
   try {
     const at = { x: Math.round(c.x - 400), y: Math.round(c.y - 300) };
-    showAdded(await api('POST', '/api/timelines', { name: 'Timeline', ...at, page: state.currentPage }), 'Add timeline');
+    showAdded(await api('POST', onBoard('/timelines'), { name: 'Timeline', ...at, page: state.currentPage }), 'Add timeline');
     toast('Drag images, videos, texts and sounds onto its tracks.', 4000);
   } catch (err) { toast('Couldn’t add a timeline: ' + err.message); }
 }

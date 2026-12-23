@@ -2,12 +2,13 @@ use super::{AppState, Shared};
 use crate::board::{Keyframe, frames_folder};
 use crate::error::ErrorKind;
 use crate::media::keyframes;
-use std::{collections::HashSet, path::Path, sync::Mutex};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Mutex};
 use tokio::sync::Notify;
 
 #[derive(Default)]
 pub struct Keyframes {
-    busy: Mutex<HashSet<String>>,
+    /// By the board's id.
+    busy: Mutex<HashMap<String, HashSet<String>>>,
     wake: Notify,
 }
 
@@ -27,10 +28,10 @@ pub fn start(s: &Shared) {
         tokio::spawn(async move {
             loop {
                 s.keyframes.wake.notified().await;
-                while let Some((root, video)) = s.next_video().await {
+                while let Some((board, root, video)) = s.next_video().await {
                     // A wake rouses one worker: each passes it on.
                     s.keyframes.wake();
-                    s.take_frames(&root, &video).await;
+                    s.take_frames(&board, root, &video).await;
                 }
             }
         });
@@ -38,34 +39,30 @@ pub fn start(s: &Shared) {
 }
 
 impl AppState {
-    async fn next_video(&self) -> Option<(std::path::PathBuf, String)> {
+    async fn next_video(&self) -> Option<(String, PathBuf, String)> {
         let app = self.app.lock().await;
-        let b = &app.open.as_ref()?.board;
-        if !b.wants_frames() {
-            return None;
-        }
         let mut busy = self.keyframes.busy.lock().unwrap();
-        let video = b.needs_frames(&busy)?;
-        busy.insert(video.clone());
-        Some((b.root().to_path_buf(), video))
+        app.in_memory().into_iter().map(|l| &l.board).filter(|b| b.wants_frames()).find_map(|b| {
+            let busy = busy.entry(b.id().to_string()).or_default();
+            let video = b.needs_frames(busy)?;
+            busy.insert(video.clone());
+            Some((b.id().to_string(), b.root().to_path_buf(), video))
+        })
     }
 
-    async fn take_frames(&self, root: &Path, video: &str) {
-        let (r, v) = (root.to_path_buf(), video.to_string());
-        let taken = tokio::task::spawn_blocking(move || take_for_board(&r, &v)).await
+    async fn take_frames(&self, board: &str, root: PathBuf, video: &str) {
+        let v = video.to_string();
+        let taken = tokio::task::spawn_blocking(move || take_for_board(&root, &v)).await
             .unwrap_or_else(|_| Err("decoding stopped".into()))
             .unwrap_or_else(|e| {
                 eprintln!("No keyframes from {video}: {e}");
                 (vec![], None)
             });
-        let kept = self.write(|b| {
-            if b.root() == root {
-                b.set_frames(video, taken.0, taken.1);
-            }
-            Ok(())
-        }).await;
-        self.keyframes.busy.lock().unwrap().remove(video);
-        if let Some(e) = kept.err().filter(|e| e.kind != ErrorKind::NoBoard) {
+        let kept = self.on_board(board, |b| { b.set_frames(video, taken.0, taken.1); Ok(()) }).await;
+        if let Some(busy) = self.keyframes.busy.lock().unwrap().get_mut(board) {
+            busy.remove(video);
+        }
+        if let Some(e) = kept.err().filter(|e| e.kind != ErrorKind::NotFound) {
             eprintln!("Couldn't keep the keyframes of {video}: {e}");
         }
     }

@@ -1,7 +1,7 @@
 // Zones: rectangles on a page that give their tag to everything in them (the server works out what: `zone_tags`).
 
 import { catchUp } from '../board/sync.js';
-import { api } from '../core/api.js';
+import { api, onBoard } from '../core/api.js';
 import { state } from '../core/state.js';
 import { itemsIn } from '../lib/geometry.js';
 import { boardTags } from './tags.js';
@@ -39,9 +39,9 @@ async function saving(ids, fn) {
   }
 }
 
-const zoneUrl = (id) => '/api/zones/' + encodeURIComponent(id);
+const zoneUrl = (id) => onBoard('/zones/' + encodeURIComponent(id));
 export const saveZone = (id, patch) => saving([id, ...(patch.items || [])], () => api('PATCH', zoneUrl(id), patch));
-export const postZone = (z) => saving([], () => api('POST', '/api/zones', z));
+export const postZone = (z) => saving([], () => api('POST', onBoard('/zones'), z));
 export const dropZone = (id) => saving([], () => api('DELETE', zoneUrl(id)));
 
 // Those dragged or being saved here are newer than what the server sent.

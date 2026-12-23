@@ -50,9 +50,9 @@ function awaited(W, from, t) {
 }
 
 run(async () => {
-  await api('POST', '/api/create', { name: 'live' });
+  await api('POST', '/api/boards', { name: 'live' });
   const [pattern, red] = await uploadAll([['pattern.mp4', made('testsrc', LOW)], ['red.mp4', made('color=c=0xd02020', HIGH)]]);
-  const tl = await api('POST', '/api/timelines', { name: 'Two', size: '640x360', fps: 25, x: 0, y: 0, ops: [
+  const tl = await api('POST', '/timelines', { name: 'Two', size: '640x360', fps: 25, x: 0, y: 0, ops: [
     { op: 'add_clip', item: pattern.id, track: 'V1', start: 0, duration: SECS },
     { op: 'add_clip', item: red.id, track: 'new', start: 0, duration: SECS }] });
   const top = tl.timeline.tracks[0];

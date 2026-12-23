@@ -1,6 +1,6 @@
 // A ring around the search button that fills while pictures and texts are being made searchable.
 
-import { api, sleep } from '../core/api.js';
+import { api, onBoard, sleep } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { state } from '../core/state.js';
 import { $, isMac } from '../ui/dom.js';
@@ -27,7 +27,7 @@ async function follow(grace, told) {
   const until = Date.now() + grace;
   try {
     while (state.board) {
-      const d = await api('GET', '/api/search');
+      const d = await api('GET', onBoard('/search'));
       if (!show(d) && Date.now() >= until) break;
       told(d);
       await sleep(1000);
@@ -36,7 +36,7 @@ async function follow(grace, told) {
   following = false;
 }
 
-// `told(d)`: how far it got (GET /api/search).
+// `told(d)`: how far it got (GET /api/boards/{board}/search).
 export function install(told) {
   button.insertAdjacentHTML('beforeend', RING);
   button.title = `Search (${KEYS})`;

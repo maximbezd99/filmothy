@@ -1,5 +1,5 @@
 use super::model::{ClipFit, Timeline, TrackKind, round_us};
-use super::place::{ClipChange, ClipSource, Mode, NewClip, add_clip, new_track, split, update_clip};
+use super::place::{ClipChange, Find, Mode, NewClip, add_clip, new_track, split, update_clip};
 use super::rules::{color, level, locked_track, no_clip, size, track_of, unlocked};
 use super::{group, handles};
 use crate::board::Kind;
@@ -31,8 +31,9 @@ pub enum Op {
     /// there's none). `start`: right after the track's last clip. `duration`: the rest of a video
     /// or sound, 3 s for an image or text. `from`: where in a video or sound to start (0).
     /// `mode`: what if it overlaps clips there (`fail`).
-    /// e.g. `{"op":"add_clip","item":"<item id>","track":"V1","start":4,"duration":2.5}`
+    /// e.g. `{"op":"add_clip","item":412,"track":"V1","start":4,"duration":2.5}`
     AddClip {
+        #[serde(deserialize_with = "handles::one")]
         item: String,
         #[serde(default, deserialize_with = "handles::maybe")]
         track: Option<String>,
@@ -50,6 +51,7 @@ pub enum Op {
         #[serde(default, deserialize_with = "handles::maybe")]
         track: Option<String>,
         start: Option<f64>, duration: Option<f64>, from: Option<f64>, volume: Option<f64>, fit: Option<ClipFit>, mode: Option<Mode>,
+        #[serde(default, deserialize_with = "handles::maybe")]
         item: Option<String>,
         #[serde(default)]
         ripple: bool,
@@ -128,8 +130,8 @@ pub fn read_ops(list: Vec<serde_json::Value>) -> Result<Vec<Op>> {
     }).collect()
 }
 
-/// `find`: an item on the board, by id or else by file. -> also what each edit did.
-pub fn apply(tl: &Timeline, ops: &[Op], find: &dyn Fn(&str, &str) -> Option<ClipSource>) -> Result<(Timeline, Vec<String>)> {
+/// -> also what each edit did.
+pub fn apply(tl: &Timeline, ops: &[Op], find: Find) -> Result<(Timeline, Vec<String>)> {
     let mut out = tl.clone();
     let mut said = vec![];
     for (n, op) in ops.iter().enumerate() {
@@ -141,7 +143,7 @@ pub fn apply(tl: &Timeline, ops: &[Op], find: &dyn Fn(&str, &str) -> Option<Clip
     let fps = out.fps as f64;
     for c in out.tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
         (c.start, c.duration) = on_frames(c.start, c.duration, out.fps);
-        let src = find(&c.item, &c.file);
+        let src = find(&c.item, &c.file).ok();
         if src.as_ref().is_some_and(|s| matches!(s.kind, Kind::Image | Kind::Text)) {
             c.from = 0.0;
         }
@@ -164,7 +166,7 @@ fn on_frames(start: f64, duration: f64, fps: u32) -> (f64, f64) {
     (round_us(a / f), round_us((b - a) / f))
 }
 
-fn one(tl: &mut Timeline, op: Op, find: &dyn Fn(&str, &str) -> Option<ClipSource>) -> Result<String> {
+fn one(tl: &mut Timeline, op: Op, find: Find) -> Result<String> {
     match resolved(tl, op)? {
         Op::AddTrack { kind, name, at } => Ok(add_track(tl, kind, name, at)),
         Op::UpdateTrack { track, name, muted, hidden, solo, locked, volume } => {
@@ -221,7 +223,9 @@ pub fn shape(aspect: &str) -> Result<(u32, u32)> {
         "4:3" => (1440, 1080),
         "3:4" => (1080, 1440),
         "21:9" => (2560, 1080),
-        other => return Err(Error::invalid(format!("aspect \"{other}\" isn't one of 16:9, 9:16, 1:1, 4:5, 4:3, 3:4, 21:9: give width and height instead"))),
+        other => return Err(Error::invalid(format!(
+            "aspect \"{other}\" isn't one of 16:9, 9:16, 1:1, 4:5, 4:3, 3:4, 21:9: say the exact size instead \
+             (`size` \"2000x1000\" when it's made, `width` and `height` in a `set` edit)"))),
     })
 }
 

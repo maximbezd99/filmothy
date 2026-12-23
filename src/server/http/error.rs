@@ -27,7 +27,6 @@ pub fn status(kind: ErrorKind) -> StatusCode {
     match kind {
         ErrorKind::Invalid => StatusCode::BAD_REQUEST,
         ErrorKind::NotFound => StatusCode::NOT_FOUND,
-        ErrorKind::NoBoard => StatusCode::CONFLICT,
         ErrorKind::Conflict => StatusCode::PRECONDITION_FAILED,
         ErrorKind::Unreadable => StatusCode::UNPROCESSABLE_ENTITY,
         ErrorKind::Forbidden => StatusCode::FORBIDDEN,

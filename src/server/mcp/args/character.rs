@@ -1,4 +1,4 @@
-use crate::board::character::TraitInput;
+use crate::board::{ItemKey, character::TraitInput, edit::To};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use utoipa::ToSchema;
@@ -26,27 +26,25 @@ pub struct CreateCharacter {
     pub format: Option<String>,
     /// What the features don't say, in words; added to the prompt, e.g. "sleeves rolled up, a scar over the left eyebrow".
     pub note: Option<String>,
-    /// For each category id: a feature's id, or {item, color?}. color: a colour name or `auto`.
+    /// For each category a feature, by the ids in search_assets: {"hairstyle": "hairstyle-bob", "top": {"item": "top-shirt", "color": "navy"}}.
+    /// Basics not given get a default.
     #[serde(default)]
     #[schema(value_type = Object)]
     pub traits: BTreeMap<String, Option<TraitInput>>,
     /// Choose everything that isn't in `traits` at random.
     #[serde(default)]
     pub random: bool,
-    /// Page name (or id) to put it on (default: the first page).
-    pub page: Option<String>,
-    /// Left edge on the board, in canvas px. Omit (with y) to auto-place.
-    pub x: Option<f64>,
-    /// Top edge on the board.
-    pub y: Option<f64>,
-    /// Put it in a free spot in this zone (its tag, or its id).
-    pub zone: Option<String>,
+    /// Where: {page?, zone?} a free spot there; {x, y, page?}; {below: 412} or {right_of: 412} the first free spot beside an item; gap?: px between (24).
+    /// Default: right of everything on the first page.
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub to: To,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct UpdateCharacter {
-    /// The character's item id.
-    pub id: String,
+    /// By number.
+    pub character: ItemKey,
     /// `photorealism`, `anime`, or the name of one of the user's own styles.
     pub style: Option<String>,
     /// What the sheet shows, e.g. `turnaround`.
@@ -63,6 +61,15 @@ pub struct UpdateCharacter {
     /// Choose everything at random first.
     #[serde(default)]
     pub random: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct GetCharacter {
+    /// By number.
+    pub character: ItemKey,
+    /// Also its prompt, to use somewhere else than in generate_image (long: about 5,000 tokens).
+    #[serde(default)]
+    pub prompt: bool,
 }
 
 #[derive(Deserialize, ToSchema)]

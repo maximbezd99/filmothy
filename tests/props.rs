@@ -155,14 +155,14 @@ mod props {
         let mut by_file: HashMap<&str, &Item> = HashMap::new();
         for i in b.items() {
             if let Some(o) = by_file.get(i.file.as_str()) {
-                let unplaced = |i: &Item| Item { id: String::new(), page: String::new(), x: 0.0, y: 0.0, w: 0.0, z: 0, font: None, ..i.clone() };
+                let unplaced = |i: &Item| Item { id: String::new(), n: 0, page: String::new(), x: 0.0, y: 0.0, w: 0.0, z: 0, font: None, ..i.clone() };
                 assert_eq!(unplaced(o), unplaced(i), "items showing one file are alike");
             }
             by_file.insert(&i.file, i);
         }
         let there = std::fs::read_dir(b.root().join(".trash")).into_iter().flatten().flatten().map(|e| e.file_name().into_string().unwrap());
         let there: HashSet<String> = there.filter(|n| !n.starts_with('.')).collect();
-        assert_eq!(there, b.trash().iter().map(|g| g.name.clone()).collect(), "the trash is what's in its folder");
+        assert_eq!(there, b.trash().map(|g| g.name.clone()).collect(), "the trash is what's in its folder");
         let kept: Index = serde_json::from_slice(&std::fs::read(b.root().join(INDEX_FILE)).unwrap()).unwrap();
         assert!(kept.items == b.items() && kept.zones == b.zones() && kept.pages == b.pages() && kept.tags == b.tags(), "the index file is the board");
         assert!(kept.generations == b.generations(), "the index file has every generation");
@@ -233,7 +233,7 @@ mod props {
             Op::Look => {}
             Op::Week => {
                 b.tidy_trash(now() + KEPT_FOR).unwrap();
-                assert!(b.trash().is_empty());
+                assert_eq!(b.trash().len(), 0);
             }
             Op::AddMedia(is_video, p) => {
                 let (bytes, name) = if is_video { (CLIP, "clip.mp4") } else { (PNG, "tall.png") };

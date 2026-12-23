@@ -10,7 +10,7 @@ import { image } from './board/images.js';
 import * as keys from './board/keys.js';
 import { kinds } from './board/kinds.js';
 import * as lock from './board/lock.js';
-import { showBoard } from './board/open.js';
+import * as looking from './board/looking.js';
 import * as pointer from './board/pointer.js';
 import * as select from './board/select.js';
 import { syncLoop } from './board/sync.js';
@@ -20,8 +20,7 @@ import * as video from './board/video.js';
 import * as view from './board/view.js';
 import * as zooming from './board/zooming.js';
 import * as character from './character/item.js';
-import { api } from './core/api.js';
-import { state } from './core/state.js';
+import { boardToShow } from './core/address.js';
 import { exposeHandle } from './debug.js';
 import * as details from './generate/details.js';
 import * as form from './generate/form.js';
@@ -78,6 +77,7 @@ lock.setLocked(lock.lockedAtStart());
 undoButtons.install();
 popover.install();
 // what an item's toolbar has, from left to right, and what else plugs into the board
+looking.install();
 installWordTools();
 tagMenu.install();
 chips.install();
@@ -115,10 +115,7 @@ exposeHandle(ready);
 async function start() {
   if (!scene) return sayNoGpu();
   try {
-    const st = await api('GET', '/api/state');
-    state.home = st.home || '';
-    if (st.board) showBoard(st.board);
-    else home.showHome();
+    await home.goTo(boardToShow());
   } catch (err) {
     document.body.textContent = 'Couldn’t reach Filmothy. Is the app still running? (' + err.message + ')';
   }
