@@ -146,7 +146,7 @@ fn text_card(ff: &Ffmpeg, text: &str, scratch: &Path, size: (u32, u32)) -> Resul
     std::fs::write(&words, &wrapped).map_err(|e| e.to_string())?;
     let draw = format!(
         concat!(
-            "drawtext=textfile={name}:fontcolor=white:fontsize={font:.0}:line_spacing={:.0}:x=(w-text_w)/2:y=(h-text_h)/2",
+            "drawtext=textfile={name}:expansion=none:fontcolor=white:fontsize={font:.0}:line_spacing={:.0}:x=(w-text_w)/2:y=(h-text_h)/2",
             ":shadowcolor=black@0.55:shadowx={s}:shadowy={s}",
         ),
         font * 0.25, s = (font / 14.0).ceil(), font = font, name = name,
