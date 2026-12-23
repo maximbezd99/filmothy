@@ -10,7 +10,7 @@ const get = (url, headers) => fetch(t.base + url, { headers });
 test('the page names all its files, which browsers keep until the app is updated', async () => {
   const page = await get('/'), html = await page.text(), { ui } = await t.post('/api/sync');
   const named = [...html.matchAll(/(?:href|src)="(\/v\/[^"]+)"/g)].map((m) => m[1]);
-  const files = inWeb().filter((f) => /\.(js|css)$/.test(f)).map((f) => `/v/${ui}/${f}`);
+  const files = inWeb().filter((f) => /\.(js|css|svg)$/.test(f)).map((f) => `/v/${ui}/${f}`);
   assert.deepEqual([...new Set(named)].sort(), files.sort());
   for (const url of files) {
     const r = await get(url);
