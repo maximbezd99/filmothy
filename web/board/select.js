@@ -44,7 +44,8 @@ export function toolBtn(html, title, fn, cls = '') {
 }
 
 function equip(node, it) {
-  if (node.querySelector(':scope > .tools')) return;
+  if (node.querySelector(':scope > .handle')) return;
+  if (kinds[it.kind].standIn) return node.append(el('div', 'handle'));
   kinds[it.kind].use?.(node);
   const tools = el('div', 'tools'), inner = el('div', 'tools-inner');
   for (const f of hooks.itemTools) f(inner, it, node);

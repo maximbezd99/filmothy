@@ -1,5 +1,5 @@
 use super::names::{hidden, unique_path};
-use super::{AUDIO_DIR, Board, IMAGES_DIR, Item, Kind, Map, Stamp, TEXTS_DIR, TIMELINES_DIR, VIDEOS_DIR, default_page_id, sanitize};
+use super::{AUDIO_DIR, Board, CHARACTERS_DIR, IMAGES_DIR, Item, Kind, Map, Stamp, TEXTS_DIR, TIMELINES_DIR, VIDEOS_DIR, default_page_id, sanitize};
 use crate::error::Result;
 use crate::media::{mp4::video_info, sniff::{ext_of, has_ext}};
 use super::model::{AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS};
@@ -15,7 +15,7 @@ impl Listing {
     pub fn of(root: &Path) -> Listing {
         let mut now: Map<String, Stamp> = Map::default();
         let mut listed = vec![];
-        for kind in [Kind::Image, Kind::Video, Kind::Text, Kind::Audio, Kind::Timeline] {
+        for kind in [Kind::Image, Kind::Video, Kind::Text, Kind::Audio, Kind::Timeline, Kind::Character] {
             let Ok(entries) = fs::read_dir(root.join(kind.dir())) else { continue };
             let entries: Vec<fs::DirEntry> = entries.flatten()
                 .filter(|e| {
@@ -92,7 +92,7 @@ impl Board {
         let Listing { now, listed } = listing;
         let root = self.root.clone();
         // An older board may have files elsewhere: those are looked at on their own.
-        let in_folders = |f: &str| [IMAGES_DIR, VIDEOS_DIR, TEXTS_DIR, AUDIO_DIR, TIMELINES_DIR].iter()
+        let in_folders = |f: &str| [IMAGES_DIR, VIDEOS_DIR, TEXTS_DIR, AUDIO_DIR, TIMELINES_DIR, CHARACTERS_DIR].iter()
             .any(|d| f.strip_prefix(d).is_some_and(|r| r.starts_with('/') && !r[1..].contains('/')));
         let listable = |i: &Item| !in_folders(&i.file) || !hidden(Path::new(&i.file)) && has_ext(Path::new(&i.file), i.kind.exts());
         let gone = self.remove_where(|i| !(now.contains_key(&i.file) || listable(i) && root.join(&i.file).is_file()));

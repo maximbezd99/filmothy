@@ -17,7 +17,7 @@ import { followTheme, mix, rgb, theme } from './theme.js';
 
 const GRID = 24;                // board units between dots
 export const NARROW_ZONE = 60;  // screen px: a zone narrower than this shows no name
-const CORNER = { image: 3, video: 3, timeline: 6, audio: 12 };   // board units, as in the page's stylesheets
+const CORNER = { image: 3, video: 3, timeline: 6, audio: 12, character: 14, making: 6 };   // board units, as in the page's stylesheets
 
 // Set once the graphics card is ready (see startScene); null until then, and where there's none.
 export let scene = null;

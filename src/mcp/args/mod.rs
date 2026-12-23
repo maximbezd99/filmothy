@@ -1,7 +1,9 @@
 //! What the tools take. The `///` here go into their `inputSchema`s: assistants read them.
 
+mod character;
 mod timeline;
 
+pub use character::{CreateCharacter, SearchAssets, UpdateCharacter};
 pub use timeline::{CheckRender, CreateTimeline, EditTimeline, RenderTimeline, TimelineId, TimelineLevels, ViewTimeline};
 
 use crate::board::{Place, Priority, TagColor};

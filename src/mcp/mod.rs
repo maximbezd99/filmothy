@@ -2,6 +2,7 @@
 
 mod args;
 mod calls;
+mod character;
 mod present;
 mod schema;
 mod timeline;
@@ -19,7 +20,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 use present::error_result;
-use tools::{TOOLS, Tool};
+use tools::Tool;
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -54,7 +55,10 @@ priority are shared between them, place and size are not.\n\
 Sounds (music, voices) are items too, added like images (add_image_from_url, add_image_from_base64). A timeline \
 is a video edit made of items on the board: create_timeline, then edit_timeline to put items on its tracks as clips \
 (nothing is copied: a clip names its item). Check your work before rendering: get_timeline says what's where, \
-view_timeline shows frames as they'll render, timeline_levels says how loud it is; render_timeline makes the video."
+view_timeline shows frames as they'll render, timeline_levels says how loud it is; render_timeline makes the video.\n\
+A character is put together from a catalogue of features (body, face, hair, clothes, accessories) and a style: \
+search_assets finds features, create_character and update_character choose them, and get_character gives the finished \
+prompt, to pass to generate_image as it is (aspect ratio 16:9) or to use elsewhere."
     )
 }
 
@@ -87,7 +91,7 @@ pub async fn handle(s: &Shared, msg: Value) -> Option<Value> {
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": TOOLS.iter().map(Tool::json).collect::<Vec<_>>() }),
+        "tools/list" => json!({ "tools": tools::all().map(Tool::json).collect::<Vec<_>>() }),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));

@@ -1,6 +1,7 @@
 //! Everything the app keeps is in `AppState`, and nowhere else.
 
 mod boards;
+mod characters;
 mod clock;
 mod connect;
 mod fetch;
@@ -22,6 +23,7 @@ pub mod views;
 
 pub use connect::{SignIns, pasted_code};
 pub use fetch::{MAX_UPLOAD, find_preview_image};
+pub use characters::{CharacterPatch, CharacterView, NewCharacter, TraitSaid};
 pub use generate::{GenerateBody, RefInput, VideoBody, keys::read_key_file};
 pub use pick::{Pick, Picked, pick};
 pub use search::{Hit, SearchOut, Source, Store, TextKeys, wanted};
@@ -55,13 +57,14 @@ pub struct AppState {
     pub port: u16,
     pub thumbs: Semaphore,
     models: generate::Models,
-    videos: generate::videos::Followed,
+    videos: generate::Followed,
     sign_ins: SignIns,
     search: search::Search,
     keyframes: keyframes::Keyframes,
     watch: watch::Watch,
     /// `Err`: why there's no ffmpeg.
     media: std::result::Result<Arc<crate::media::render::Sources>, String>,
+    pub packs: crate::packs::Packs,
     renders: timelines::Renders,
     lives: timelines::Lives,
     sounds: sounds::Sounds,
@@ -89,6 +92,7 @@ impl AppState {
             keyframes: Default::default(),
             watch: Default::default(),
             media: crate::media::ffmpeg::Ffmpeg::find().map(|ff| Arc::new(crate::media::render::Sources::new(ff))),
+            packs: Default::default(),
             renders: Default::default(),
             lives: Default::default(),
             sounds: Default::default(),
@@ -104,6 +108,6 @@ impl AppState {
         if let Err(e) = &self.media {
             eprintln!("  ffmpeg isn't there, so timelines can't be rendered: {e}");
         }
-        self.resume_videos().await;
+        self.resume_jobs().await;
     }
 }

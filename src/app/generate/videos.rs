@@ -6,34 +6,17 @@
 pub use super::choice::VideoBody;
 
 use super::choice::{Choice, choose};
-use super::{RefInput, name_from, name_images, ratio};
+use super::jobs::Made;
+use super::{RefInput, name_images, ratio};
 use crate::app::{AppState, Shared};
 use crate::board::{self, Board, GenRef, Generation, GenerationStatus, Job, Media, Place, RefRole};
 use crate::error::{Error, Result};
 use crate::openrouter::videos::{Check, VideoModel, image_name};
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex};
+use std::path::{Path, PathBuf};
 
 /// OpenRouter gives up on a job long before this.
 const GIVE_UP_SECS: u64 = 24 * 3600;
-
-/// By generation id: the job's board, and its progress in percent.
-#[derive(Default)]
-pub struct Followed(Mutex<HashMap<String, (PathBuf, Option<u32>)>>);
-
-impl Followed {
-    pub fn progress(&self, id: &str) -> Option<u32> {
-        self.0.lock().unwrap().get(id)?.1
-    }
-
-    pub fn board_moved(&self, from: &Path, to: &Path) {
-        for (root, _) in self.0.lock().unwrap().values_mut() {
-            if root == from {
-                *root = to.to_path_buf();
-            }
-        }
-    }
-}
 
 impl AppState {
     pub async fn start_video(self: &Shared, b: VideoBody) -> Result<Generation> {
@@ -119,7 +102,7 @@ impl AppState {
                     let (page, x, y) = b.reserve(&b.settle_anyway(place.clone(), w, h), w, h)
                         .or_else(|_| b.reserve(&Place { page: None, zone: None, ..place.clone() }, w, h))?;
                     let caption = place.caption.clone().unwrap_or_default();
-                    record.job = Some(Job { polling_url: polling_url.clone(), x, y, w, h, page, caption });
+                    record.job = Some(Job { polling_url: polling_url.clone(), x, y, w, h, page, caption, title: None });
                 }
                 Err(e) => {
                     record.status = GenerationStatus::Failed;
@@ -130,16 +113,16 @@ impl AppState {
         }).await
     }
 
-    pub(crate) fn follow_videos(self: &Shared, b: &Board) {
+    pub(crate) fn follow_jobs(self: &Shared, b: &Board) {
         for g in b.generations().iter().filter(|g| g.status == GenerationStatus::Running) {
             self.follow(b.root(), g);
         }
     }
 
-    pub(crate) async fn resume_videos(self: &Shared) {
+    pub(crate) async fn resume_jobs(self: &Shared) {
         let app = self.app.lock().await;
         if let Some(o) = app.open.as_ref() {
-            self.follow_videos(&o.board);
+            self.follow_jobs(&o.board);
         }
     }
 
@@ -155,11 +138,15 @@ impl AppState {
         let (s, g) = (self.clone(), g.clone());
         tokio::spawn(async move {
             let (result, cost) = s.wait_for(&g, &job).await;
-            s.finish_video(&g, result, cost).await;
+            s.finish_job(&g.id, Made { result, cost, ..Default::default() }).await;
         });
     }
 
     async fn wait_for(&self, g: &Generation, job: &Job) -> (std::result::Result<Vec<u8>, String>, Option<f64>) {
+        // An image comes to the one who asked, or not at all.
+        if job.polling_url.is_empty() {
+            return (Err("Moodboard was closed while this was being made, so it never arrived".into()), None);
+        }
         let poll = self.settings.video_poll;
         let mut wait = poll;
         loop {
@@ -198,47 +185,6 @@ impl AppState {
             e.1 = progress;
             self.clock.tick();
         }
-    }
-
-    async fn finish_video(&self, g: &Generation, result: std::result::Result<Vec<u8>, String>, cost: Option<f64>) {
-        // Held to the end: renaming and deleting boards need it too, so `root` stays right.
-        let mut app = self.app.lock().await;
-        let Some((root, _)) = self.videos.0.lock().unwrap().remove(&g.id) else { return };
-        if !Board::is_board(&root) {
-            return;
-        }
-        let done = self.on_board_in(&mut app, &root, |b| {
-            let Some(mut rec) = b.generation(&g.id).cloned() else { return Ok(()) };
-            rec.duration_ms = board::now().saturating_sub(rec.started) * 1000;
-            rec.cost = cost;
-            match result {
-                Ok(bytes) => {
-                    let place = rec.job.take().map(|j| Place {
-                        x: Some(j.x), y: Some(j.y), w: Some(j.w), font: None, caption: Some(j.caption),
-                        page: b.find_page(&j.page).map(|p| p.id.clone()),
-                        zone: None,
-                    }).unwrap_or_default();
-                    let item = b.add_media(&bytes, &name_from(&rec.prompt), place, None)?;
-                    rec.status = GenerationStatus::Ok;
-                    (rec.width, rec.height, rec.item) = (item.iw, item.ih, Some(item.id.clone()));
-                    b.attach_generation(&item.id, rec.clone());
-                }
-                Err(msg) => {
-                    // `job` stays: the board shows what went wrong there, until it's dismissed.
-                    rec.status = GenerationStatus::Failed;
-                    rec.error = Some(msg);
-                }
-            }
-            b.update_generation(&g.id, |x| *x = rec);
-            Ok(())
-        });
-        if let Err(e) = done {
-            eprintln!("warning: could not save a finished video to {}: {e}", root.display());
-        }
-    }
-
-    pub async fn dismiss_video(&self, id: &str) -> Result<()> {
-        self.write(|b| b.dismiss_job(id)).await
     }
 }
 

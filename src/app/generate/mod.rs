@@ -1,10 +1,12 @@
 mod choice;
 mod images;
+mod jobs;
 pub mod keys;
 mod refs;
 pub mod videos;
 
 pub use images::GenerateBody;
+pub use jobs::Followed;
 pub use refs::{RefInput, name_images};
 pub use videos::VideoBody;
 
@@ -60,8 +62,11 @@ impl AppState {
     }
 }
 
-fn name_from(prompt: &str) -> String {
-    prompt.split_whitespace().take(6).collect::<Vec<_>>().join("-").to_lowercase()
+/// Random, as a name used before can still be in browsers' caches with another picture.
+fn random_name() -> String {
+    let mut b = [0u8; 8];
+    getrandom::fill(&mut b).expect("the system has no random numbers");
+    format!("gen-{:016x}", u64::from_ne_bytes(b))
 }
 
 pub fn ratio(a: &str) -> Option<f64> {

@@ -69,8 +69,9 @@
   .dock .dock-buttons { flex-direction: row; }
   .dock-btn span { display: none; }
 }
-/* eight buttons only just fit */
+/* nine buttons only just fit */
 @media (max-width: 400px) {
   .dock .dock-buttons { gap: 0; }
   .dock-btn { width: 40px; }
 }
+@media (max-width: 385px) { .dock-btn { width: 35px; } }

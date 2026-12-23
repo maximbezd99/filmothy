@@ -14,6 +14,7 @@ use std::{
 const LAYERS: &[(&str, u8)] = &[
     ("error", 0),
     ("media", 0),
+    ("packs", 0),
     ("board", 1),
     ("config", 1),
     ("openrouter", 1),

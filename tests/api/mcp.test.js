@@ -153,8 +153,11 @@ test('generate', async () => {
   await t.mcpRefused(/no generation nope/, 'check_generation', { id: 'nope' });
 });
 
-// Used in search.test.js and timelines.test.js.
-const ELSEWHERE = ['search', 'create_timeline', 'get_timeline', 'edit_timeline', 'view_timeline', 'timeline_levels', 'render_timeline', 'check_render'];
+// Used in search.test.js, timelines.test.js and characters.test.js.
+const ELSEWHERE = [
+  'search', 'create_timeline', 'get_timeline', 'edit_timeline', 'view_timeline', 'timeline_levels', 'render_timeline', 'check_render',
+  'search_assets', 'create_character', 'update_character', 'get_character',
+];
 test('every tool was used here', () => assert.deepEqual(tools.map((x) => x.name).filter((n) => !t.called.has(n) && !ELSEWHERE.includes(n)), []));
 
 async function stdio(port, env, use) {

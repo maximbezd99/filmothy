@@ -2,6 +2,7 @@
 //! of which marks what it changed (`Changes`).
 
 mod changes;
+pub mod character;
 mod files;
 mod generation;
 mod items;
@@ -21,8 +22,8 @@ pub use map::Map;
 pub use files::Stamp;
 pub use generation::{GenRef, Generation, GenerationStatus, Job, Media, RefRole};
 pub use model::{
-    AUDIO_EXTS, AUDIO_HEIGHT, DEFAULT_PAGE_ID, Deleted, IMAGE_EXTS, Index, Item, ItemPatch, Keyframe, Kind, Page, Place, Priority, TEXT_EXTS,
-    TIMELINE_EXTS, TIMELINE_PANEL, Tag, TagColor, VIDEO_EXTS, Zone, ZonePatch, default_page_id, oldest_id, text_height,
+    AUDIO_EXTS, AUDIO_HEIGHT, CHARACTER_SHAPE, DEFAULT_PAGE_ID, Deleted, IMAGE_EXTS, Index, Item, ItemPatch, Keyframe, Kind, Page, Place, Priority,
+    TEXT_EXTS, TIMELINE_EXTS, TIMELINE_PANEL, Tag, TagColor, VIDEO_EXTS, Zone, ZonePatch, default_page_id, oldest_id, text_height,
 };
 pub use names::{display_path, frames_folder, resolve_in, sanitize};
 pub use scan::Listing;
@@ -43,6 +44,7 @@ pub const VIDEOS_DIR: &str = "videos";
 pub const TEXTS_DIR: &str = "texts";
 pub const AUDIO_DIR: &str = "audio";
 pub const TIMELINES_DIR: &str = "timelines";
+pub const CHARACTERS_DIR: &str = "characters";
 pub const POSTERS_DIR: &str = ".posters";
 pub const FRAMES_DIR: &str = ".frames";
 pub const TRASH_DIR: &str = ".trash";
@@ -70,7 +72,7 @@ impl Board {
             return Err(Error::not_found("folder does not exist"));
         }
         let root = dir.canonicalize()?;
-        for d in [IMAGES_DIR, VIDEOS_DIR, TEXTS_DIR, AUDIO_DIR, TIMELINES_DIR] {
+        for d in [IMAGES_DIR, VIDEOS_DIR, TEXTS_DIR, AUDIO_DIR, TIMELINES_DIR, CHARACTERS_DIR] {
             fs::create_dir_all(root.join(d))?;
         }
         let index_path = root.join(INDEX_FILE);

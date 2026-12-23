@@ -17,7 +17,7 @@ export function el(tag, cls, text) {
   return e;
 }
 
-async function copyText(text) {
+export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {

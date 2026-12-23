@@ -189,7 +189,9 @@ async function checkFromToolbar(page, second, third) {
 async function checkReloading(page) {
   let newVersion = 'new';
   await page.evaluate(() => {
-    for (const node of document.querySelectorAll('.generating')) if (!moodboard.isJobNode(node)) node.remove();
+    for (const node of document.querySelectorAll('.generating')) {
+      if (!moodboard.isJobNode(node)) moodboard.deleteItem(node.closest('.item').dataset.id);
+    }
     window.old = true;
     document.querySelector('#gen-prompt').value = 'half written';
   });

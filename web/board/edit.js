@@ -10,6 +10,7 @@ import { clamp } from '../lib/geometry.js';
 import { el, toast, world } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { draw, drawItem, queueDraw, removeNode, updateEmpty, upsert } from './draw.js';
+import { kinds } from './kinds.js';
 import { select, toolBtn } from './select.js';
 import { saving } from './sync.js';
 
@@ -17,7 +18,11 @@ import { saving } from './sync.js';
 // back at their default are left out of the reply.
 const patchItem = (id, patch) => saving(id, () => api('PATCH', itemUrl(id), patch));
 
+const standInOf = (id) => kinds[state.items.get(id)?.kind]?.standIn;
+
 export async function save(id, patch) {
+  const standIn = standInOf(id);
+  if (standIn) return standIn.save(id, patch);
   try {
     const updated = await patchItem(id, patch);
     if (state.items.has(id)) upsert(updated);
@@ -51,7 +56,8 @@ export function changeItem(id, label, patch) {
 }
 
 export function recordPatch(id, label, before, after) {
-  undoLog.record({ label, undo: () => applyPatch(id, before), redo: () => applyPatch(id, after) });
+  const apply = standInOf(id)?.save || applyPatch;
+  undoLog.record({ label, undo: () => apply(id, before), redo: () => apply(id, after) });
 }
 
 // -> { item, trashed }: what's needed to restore it
@@ -71,6 +77,10 @@ export function showAdded(it, label) {
   upsert(it);
   select(it.id);
   updateEmpty();
+  recordAdded(it, label);
+}
+
+export function recordAdded(it, label) {
   let gone;
   undoLog.record({
     label,
@@ -80,6 +90,8 @@ export function showAdded(it, label) {
 }
 
 export async function deleteItem(id) {
+  const standIn = standInOf(id);
+  if (standIn) return standIn.remove(id);
   try {
     let gone = await removeItem(id);
     const still = (gone.item.also_on || []).map((p) => `“${state.board.pages.find((x) => x.id === p.page)?.name}”`);
@@ -98,6 +110,7 @@ function setFont(id, factor) {
 }
 
 export function editWords(id) {
+  if (standInOf(id)) return;
   const node = state.nodes.get(id) || drawItem(id);
   const target = node.querySelector(state.items.get(id).kind === 'text' ? '.text' : '.caption');
   startEdit(target, (value) => commitWords(id, value, target));

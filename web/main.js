@@ -19,19 +19,21 @@ import * as undoButtons from './board/undo-buttons.js';
 import * as video from './board/video.js';
 import * as view from './board/view.js';
 import * as zooming from './board/zooming.js';
+import * as character from './character/item.js';
 import { api } from './core/api.js';
 import { state } from './core/state.js';
 import { exposeHandle } from './debug.js';
 import * as details from './generate/details.js';
 import * as form from './generate/form.js';
 import * as history from './generate/history.js';
+import * as jobs from './generate/jobs.js';
 import * as mention from './generate/mention.js';
 import * as modelMenu from './generate/model-menu.js';
 import * as panel from './generate/panel.js';
+import * as placeholders from './generate/placeholders.js';
 import * as refRow from './generate/ref-row.js';
 import { installAsReference, installInVideo } from './generate/use.js';
 import * as videoOptions from './generate/video-options.js';
-import * as videos from './generate/videos.js';
 import { scene, startScene } from './gpu/scene.js';
 import * as connect from './home/connect.js';
 import * as home from './home/home.js';
@@ -51,6 +53,8 @@ Object.assign(kinds, {
   text, image, audio,
   video: video.video,
   timeline: { build: timeline.buildTimeline, update: timeline.updateTimeline },
+  character: character.character,
+  making: placeholders.making,
 });
 
 fillIcons();
@@ -85,9 +89,11 @@ mention.install();
 pageMenu.install();
 references.install();
 videoOptions.install();
-videos.install();
+jobs.install();
+placeholders.install();
 zones.install();
 timeline.install();
+character.install();
 installRemoveTool();
 const sceneReady = startScene(queueDraw).catch((err) => console.error('The graphics card can’t be used:', err));
 search.install();

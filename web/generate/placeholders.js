@@ -1,44 +1,63 @@
-import { updateEmpty } from '../board/draw.js';
-import { maxZ } from '../core/space.js';
-import { gen } from '../core/state.js';
-import { sentence } from '../lib/format.js';
-import { button, el, stopEvent, world } from '../ui/dom.js';
-import { modelLabel } from './models.js';
+import { state } from '../core/state.js';
+import { clockTime, sentence } from '../lib/format.js';
+import { button, el, stopEvent } from '../ui/dom.js';
+import { generateImage } from './images.js';
+import { askedHere, removeJob, saveJob } from './jobs.js';
+import { modelOf } from './models.js';
 import { openGen } from './panel.js';
+import { remake } from './remake.js';
+import { generateVideo } from './videos.js';
 
-export function placeholder({ x, y, w, h }, prompt, label) {
-  const ph = el('div', 'generating'), meta = el('div', 'g-meta'), text = el('span', '', label);
-  Object.assign(ph.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', zIndex: maxZ() + 1 });
-  meta.append(el('span', 'spin'), text);
-  ph.append(el('div', 'g-prompt', prompt), meta);
-  world.append(ph);
-  return { ph, meta, text };
+function label(g) {
+  const [name] = modelOf(g);
+  if (g.status === 'failed') return name;
+  const time = clockTime(Math.max(0, Math.floor(Date.now() / 1000 - g.started)));
+  return `${g.media === 'video' ? '' : 'Generating with '}${name} · ${g.progress ? g.progress + '% · ' : ''}${time}`;
 }
 
-export function failPlaceholder({ ph, meta }, label, message, { retry, edit, dismiss }) {
-  const actions = el('div', 'g-actions');
-  actions.append(button('Try again', 'sm', retry), button('Edit prompt', 'sm', edit), button('Dismiss', 'sm', dismiss));
-  for (const b of actions.children) b.onpointerdown = stopEvent;
-  ph.classList.add('failed');
-  meta.replaceChildren(el('span', '', label));
-  ph.append(el('div', 'g-error', sentence(message)), actions);
+function update(node, it) {
+  const box = node.querySelector('.generating'), g = it.job, failed = g.status === 'failed', meta = el('div', 'g-meta');
+  box.style.aspectRatio = `${it.iw} / ${it.ih}`;
+  box.classList.toggle('failed', failed);
+  if (!failed) meta.append(el('span', 'spin'));
+  meta.append(el('span', 'g-text', label(g)));
+  box.replaceChildren(el('div', 'g-prompt', g.job.title || g.prompt), meta);
+  if (failed) box.append(el('div', 'g-error', sentence(g.error || 'It couldn’t be made')), actions(it.id));
 }
 
-// One for a job, w × h around job.at: several at once step down and to the right (unless
-// `job.exact`). `failed(err)` then offers to try again (`again(at)`), edit or dismiss.
-export function jobPlaceholder(job, mode, w, h, label, again) {
-  const step = job.exact ? 0 : world.querySelectorAll('.generating').length * 28;
-  const x = Math.round(job.at.x - w / 2 + step), y = Math.round(job.at.y - h / 2 + step);
-  const shown = placeholder({ x, y, w, h }, job.prompt, label), { ph } = shown;
-  updateEmpty();
-  const failed = (err) => {
-    const at = { x: x + w / 2, y: y + h / 2 }, gone = () => { ph.remove(); updateEmpty(); };
-    failPlaceholder(shown, modelLabel(job.model), err.message, {
-      retry: () => { ph.remove(); again(at); },
-      edit: () => { gone(); openGen({ ...job, mode, at }); },
-      dismiss: gone,
-    });
-    if (/API key/i.test(err.message)) gen.settings = null;   // asked for again next time
+function actions(id) {
+  const box = el('div', 'g-actions');
+  const instead = async (go) => {
+    const job = await sameAgain(state.items.get(id));
+    await removeJob(id);
+    go(job);
   };
-  return { ph, x, y, failed };
+  box.append(
+    button('Try again', 'sm', () => instead((job) => {
+      // Without all its images it's another picture: the user decides.
+      if (job.missing) openGen(job); else (job.mode === 'video' ? generateVideo : generateImage)(job);
+    })),
+    button('Edit prompt', 'sm', () => instead(openGen)),
+    button('Dismiss', 'sm', () => removeJob(id)),
+  );
+  for (const b of box.children) b.onpointerdown = stopEvent;
+  return box;
+}
+
+// What to ask for to make the same again, in the same place.
+async function sameAgain({ x, y, w, iw, ih, job: g }) {
+  return { ...(askedHere(g) || await remake(g)), title: g.job.title, w, at: { x: x + w / 2, y: y + w * ih / iw / 2 }, exact: true };
+}
+
+function tick() {
+  for (const [id, node] of state.nodes) {
+    const it = state.items.get(id), text = it?.kind === 'making' && node.querySelector('.g-text'), now = text && label(it.job);
+    if (text && text.textContent !== now) text.textContent = now;
+  }
+}
+
+export const making = { build: () => el('div', 'generating'), update, standIn: { save: saveJob, remove: removeJob } };
+
+export function install() {
+  setInterval(tick, 1000);
 }

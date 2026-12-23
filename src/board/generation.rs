@@ -1,4 +1,4 @@
-use super::Board;
+use super::{Board, ItemPatch};
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -28,12 +28,13 @@ impl Media {
     }
 }
 
-/// Where a video that's being made goes on the board. Kept on its generation
+/// Where an image or video that's being made goes on the board. Kept on its generation
 /// until it arrives (or, if it failed, until that's dismissed), and shown on
 /// the board as a placeholder.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Job {
-    /// Where OpenRouter reports on the job.
+    /// Where OpenRouter reports on the job (videos only: an image comes with the answer).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub polling_url: String,
     pub x: f64,
     pub y: f64,
@@ -42,6 +43,9 @@ pub struct Job {
     pub page: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub caption: String,
+    /// What to call it meanwhile, instead of showing the prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// A reference image given to a generation.
@@ -128,7 +132,7 @@ pub struct Generation {
     /// original is deleted. For a video: its first frame, then its last frame.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub references: Vec<GenRef>,
-    /// While a video is being made (or failed and not dismissed): its place on the board.
+    /// While it's being made (or failed and not dismissed): its place on the board.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<Job>,
 }
@@ -165,10 +169,23 @@ impl Board {
         }
     }
 
+    /// The placeholder, or what has taken its place by now.
+    pub fn move_job(&mut self, id: &str, x: Option<f64>, y: Option<f64>, w: Option<f64>) -> Result<()> {
+        let g = self.index.generations.iter_mut().find(|g| g.id == id).ok_or_else(|| Error::not_found("no such generation"))?;
+        if let Some(j) = &mut g.job {
+            let w = w.unwrap_or(j.w).max(20.0);
+            (j.x, j.y, j.h, j.w) = (x.unwrap_or(j.x), y.unwrap_or(j.y), j.h * w / j.w, w);
+            self.changed_board();
+            return Ok(());
+        }
+        let item = g.item.clone().ok_or_else(|| Error::not_found("it's not on the board any more"))?;
+        self.update(&item, ItemPatch { x, y, w, ..Default::default() }).map(|_| ())
+    }
+
     pub fn dismiss_job(&mut self, id: &str) -> Result<()> {
         let g = self.index.generations.iter_mut().find(|g| g.id == id).ok_or_else(|| Error::not_found("no such generation"))?;
         if g.status == GenerationStatus::Running {
-            return Err(Error::invalid("that video is still being made, and it can't be cancelled"));
+            return Err(Error::invalid("it's still being made, and it can't be cancelled"));
         }
         if g.job.take().is_some() {
             self.changed_board();

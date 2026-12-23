@@ -46,7 +46,7 @@ impl AppState {
         let board = Board::open(&dir).map_err(|e| Error::invalid(format!("could not open the board: {e}")))?;
         let mut app = self.app.lock().await;
         app.config.touch(&name_of(board.root()));
-        self.follow_videos(&board);
+        self.follow_jobs(&board);
         self.show(&mut app, board);
         Ok(())
     }

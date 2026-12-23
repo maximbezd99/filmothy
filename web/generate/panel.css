@@ -31,6 +31,15 @@
   max-height: 180px; padding: 0 4px 0 0;
 }
 #gen-prompt::placeholder { color: var(--muted); }
+/* written for the user, from a character */
+#gen-prompt.written {
+  animation: gen-tint 1.4s ease-out, gen-reveal .7s ease-out;
+  -webkit-mask: linear-gradient(#000 60%, transparent 75%) 0 0 / 100% 400% no-repeat;
+  mask: linear-gradient(#000 60%, transparent 75%) 0 0 / 100% 400% no-repeat;
+}
+@keyframes gen-tint { 0%, 35% { color: var(--accent); } }
+@keyframes gen-reveal { from { -webkit-mask-position: 0 100%; mask-position: 0 100%; } }
+@media (prefers-reduced-motion: reduce) { #gen-prompt.written { animation: gen-tint 1.4s ease-out; } }
 .gen-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
 .gen-row .grow { flex: 1; }
 

@@ -4,12 +4,12 @@ import { hooks } from '../core/hooks.js';
 import { gen } from '../core/state.js';
 import { $, toast } from '../ui/dom.js';
 import { signInModal } from '../ui/sign-in.js';
-import { growPrompt, promptBox, renderGenControls } from './controls.js';
+import { growPrompt, promptBox, renderGenControls, showWritten } from './controls.js';
 import { defaultModel, isKnown, loadModels, modeModels } from './models.js';
 import { renumberRefs, startKey } from './refs.js';
 
 // `prefill`: { mode, prompt, refs, model, aspect, resolution, duration, audio, at }, all optional;
-// else it's as it was left, or as it was used last.
+// else it's as it was left, or as it was used last. `written`: the prompt was written for the user.
 export async function openGen(prefill = {}) {
   if (!gen.settings) {
     try { gen.settings = await request('GET', '/api/settings'); } catch (err) { return toast(err.message); }
@@ -25,7 +25,7 @@ export async function openGen(prefill = {}) {
   fillChoices(prefill);
   growPrompt();
   promptBox.focus();
-  promptBox.select();
+  if (prefill.written) showWritten(); else promptBox.select();
   renderGenControls();
   await fillModels();
 }

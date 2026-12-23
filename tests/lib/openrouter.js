@@ -8,7 +8,7 @@ const PLAIN_MODEL = {
   supported_parameters: { aspect_ratio: { values: ['1:1'] }, input_references: { max: 4 } },
 };
 
-/// A prompt can say REFUSE, FAIL, NEED<n> (asked n times before it's done), NOTHING or ELSEWHERE.
+/// A prompt can say REFUSE, FAIL, NEED<n> (asked n times before it's done), SLOW<n> (answered after n ms), NOTHING or ELSEWHERE.
 /// `elsewhere`: another server's address, which answers then point to.
 exports.start = async ({ models = [], elsewhere, log } = {}) => {
   const jobs = new Map(), codes = new Map(), asked = [], signIns = [];
@@ -78,6 +78,8 @@ exports.start = async ({ models = [], elsewhere, log } = {}) => {
     if (!allowed) return error(401, 'no key');
     for (const f of r.frame_images || []) f.image_url.url = f.image_url.url.slice(0, 30);
     note(r);
+    const slow = /SLOW(\d+)/.exec(r.prompt);
+    if (slow) await new Promise((ok) => setTimeout(ok, +slow[1]));
     if (r.prompt.includes('REFUSE')) return error(403, 'Prompt was flagged');
     if (at === '/images') {
       const data = r.prompt.includes('NOTHING') ? [] : [{ b64_json: fs.readFileSync(FILES + 'tall.png').toString('base64') }];

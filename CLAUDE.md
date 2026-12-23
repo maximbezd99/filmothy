@@ -11,7 +11,8 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 | Layer | What it is |
 |---|---|
 | `src/media/` | Files: thumbnails, keyframes, and `src/media/render/`, which turns a timeline's `Plan` into pictures and sound through ffmpeg. Knows nothing of boards. |
-| `src/board/` | A board on disk and its rules, with no network or threads. `src/board/timeline/` has the edits (`ops.rs`), their placing (`place.rs`, `group.rs`) and what must hold (`check.rs`). |
+| `src/packs.rs`, `packs/` | The catalogue characters are put together from (`packs/characters/`), built into the binary. |
+| `src/board/` | A board on disk and its rules, with no network or threads. `src/board/timeline/` has the edits (`ops.rs`), their placing (`place.rs`, `group.rs`) and what must hold (`check.rs`). `src/board/character/` has what goes together (`choose.rs`) and the prompt (`prompt.rs`). |
 | `src/openrouter/` | OpenRouter's API: images, videos, embeddings, signing in. |
 | `src/app/` | The open board and everything around it, in one `AppState`: sync, search, generating, `src/app/timelines/`. |
 | `src/http/`, `src/mcp/` | The two ways in. Both only translate, then call `AppState`. |
@@ -26,6 +27,7 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 | `web/gpu/` | Draws the board with WebGPU. Each item is a picture (a "card") made in a worker. |
 | `web/board/` | Elements for the few items in use, the pointer, the view, editing, sync. `kinds.js` is how it reaches each kind of item. |
 | `web/timeline/`, `web/organize/`, `web/generate/`, `web/home/` | Timelines; tags, zones, pages and search; generating; the home screen. |
+| `web/character/` | Characters: the card, its window, and generating one. Built on `web/generate/`. |
 | `web/main.js` | Installs everything, in a fixed order. `web/debug.js` is `window.moodboard`, for tests and the console. |
 
 ## How a request flows
@@ -36,7 +38,8 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 - **The preview, playing:** `web/timeline/player.js` starts a `Stream` (`stream.js`) with one lane for pictures and one for sound. Each reads `/api/timelines/{id}/live`, made by `src/app/timelines/live.rs` and `src/media/render/live.rs`. After an edit, `feed.js` holds the playhead until the changed part has come. `quality.js` picks the size.
 - **The preview, stopped:** `web/timeline/frames.js` asks for single frames and keeps them, by what each frame shows.
 - **An export:** `src/app/timelines/renders.rs` runs `src/media/render/export.rs`. The preview and the export share one mixer (`audio.rs`) and one way of putting a frame together (`compose.rs`).
-- **An assistant's call:** `src/mcp/tools.rs` lists the tools, `src/mcp/args/` what they take (the `///` there are what assistants read), `calls.rs` and `timeline.rs` run them, `present.rs` shapes the reply.
+- **Generating:** `web/generate/jobs.js` shows a placeholder (an item of the kind `making`, only in the page) and asks the server, which keeps it as the `job` of a generation (`src/app/generate/jobs.rs`) until what's made takes its place.
+- **An assistant's call:** `src/mcp/tools/` lists the tools, `src/mcp/args/` what they take (the `///` there are what assistants read), `calls.rs` and `timeline.rs` run them, `present.rs` shapes the reply.
 
 ## Building and testing
 

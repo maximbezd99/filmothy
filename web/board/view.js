@@ -140,7 +140,7 @@ export function zoomAt(cx, cy, s) {
 let anim = 0;
 export const stopAnimation = () => cancelAnimationFrame(anim);
 
-function animateTo(target) {
+export function animateTo(target) {
   stopAnimation();
   target = clampView(target);
   const from = { ...state.view }, t0 = performance.now();

@@ -2,7 +2,7 @@ use super::args::{self, *};
 use super::present::{
     BRIEF_TEXT, Detail, page_name, present_board, present_generation, present_generations, present_item, present_page, px, tag_out, text_result,
 };
-use super::{timeline, view};
+use super::{character, timeline, view};
 use crate::app::{AppState, GenerateBody, Pick, RefInput, Shared, VideoBody, pick};
 use crate::board::{ItemPatch, TagColor, Zone, ZonePatch};
 use crate::error::{Error, Result};
@@ -40,7 +40,7 @@ pub async fn call(s: &Shared, name: &str, a: Value) -> Result<Value> {
         "list_video_models" => list_video_models(s).await,
         "generate_video" => generate_video(s, read(a)?).await,
         "check_generation" => check_generation(s, &read::<CheckGeneration>(a)?.id).await,
-        "dismiss_generation" => { let id = read::<Dismiss>(a)?.id; s.dismiss_video(&id).await?; Ok(text_result(&json!({ "dismissed": id }))) }
+        "dismiss_generation" => { let id = read::<Dismiss>(a)?.id; s.dismiss_job(&id).await?; Ok(text_result(&json!({ "dismissed": id }))) }
         "list_generations" => list_generations(s, read(a)?).await,
         "create_tag" => { let a: CreateTag = read(a)?; Ok(text_result(&tag_out(&s.add_tag(&a.name, color(a.color)?).await?))) }
         "update_tag" => { let a: UpdateTag = read(a)?; Ok(text_result(&tag_out(&s.update_tag(&a.tag, a.name.as_deref(), color(a.color)?, a.skip).await?))) }
@@ -57,6 +57,10 @@ pub async fn call(s: &Shared, name: &str, a: Value) -> Result<Value> {
         "timeline_levels" => timeline::levels(s, read(a)?).await,
         "render_timeline" => timeline::render(s, read(a)?).await,
         "check_render" => timeline::check(s, read(a)?).await,
+        "search_assets" => character::search(s, read(a)?),
+        "create_character" => character::create(s, read(a)?).await,
+        "update_character" => character::update(s, read(a)?).await,
+        "get_character" => character::get(s, read(a)?).await,
         _ => Err(Error::invalid(format!("unknown tool `{name}`"))),
     }
 }
@@ -142,7 +146,7 @@ async fn delete_item(s: &AppState, id: &str) -> Result<Value> {
 
 async fn generate_image(s: &AppState, a: GenerateImage) -> Result<Value> {
     let place = a.at.place(None, a.caption);
-    let body = GenerateBody { prompt: a.prompt, model: a.model, aspect_ratio: a.aspect_ratio, references: refs(a.references)?, place };
+    let body = GenerateBody { prompt: a.prompt, model: a.model, aspect_ratio: a.aspect_ratio, references: refs(a.references)?, wait: None, title: None, place };
     let item = s.generate_image(body).await?;
     let mut out = brief(s, &item).await;
     let g = &item["generation"];

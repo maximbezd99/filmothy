@@ -20,6 +20,8 @@ The board's implicit rules, written down, and how each is known to hold.
 | No two pages share a name. | Tested. A name cut to 60 characters could end in a space; it is now trimmed again. |
 | Items that show one file are alike apart from where they are (id, page, x, y, w, z, font). | Tested |
 | The index file on disk is the board, generations included. | Tested |
+| A character never holds two features that can't go together: the one chosen last stays. Chosen at random, it has every basic one. | Tested, on 60 random ones (tests/api/characters.test.js) |
+| Everything the catalogue points at is in it, and every item has a picture. | Tested (tests/api/characters.test.js) |
 
 ## Timelines (`check` in tests/timelines.rs, after each of up to 23 random batches of edits; also evals/timeline.rs and evals/agent_timeline.rs)
 
@@ -54,6 +56,7 @@ The board's implicit rules, written down, and how each is known to hold.
 | Rule | Status |
 |---|---|
 | A page that only ever asks `?since=` has exactly what a page loading the whole board has, made anew from nothing. | Tested, after every kind of change (text edits on disk, keyframes and posters, generations landing, zones moved), plus a 400-item board on two pages. Counterexamples, fixed: an item that was not moved but whose other places changed was given the previous item's zone tags; a change to one place of a file didn't send its other places again (`regression_long_text_shown_then_moved_to_page`, `regression_zone_undo_page_then_show_on`). |
+| What's generated lands where its placeholder is at that moment, in every open page, also while it's being dragged. | Tested (tests/ui/making.js, tests/api/generate.test.js) |
 | A picture is shown by its file's name and version. | Tested (tests/ui/same-name.js). Counterexample, fixed: a new picture with a deleted one's file name was drawn as the deleted one. |
 | The page and the server agree on which items each zone holds. | Tested against the page's own code from web/. Counterexample (a50a803, fixed earlier): a text ending in a line break was measured one line taller by the server. |
 | What `/api/board` says of an item is what `/api/items/{id}` says. | Tested |

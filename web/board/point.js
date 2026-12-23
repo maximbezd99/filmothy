@@ -8,7 +8,7 @@ import { coarse } from '../ui/dom.js';
 import { draw } from './draw.js';
 import { kinds } from './kinds.js';
 
-const OTHERS = '.generating, #zone-sheet';   // on the board, but not items
+const OTHERS = '#zone-sheet';   // on the board, but not an item
 const OWN = '.tools, .handle, [contenteditable]';
 
 let at = null;   // the mouse's place in the window; null: it isn't over the board
@@ -55,8 +55,8 @@ function hover(id) {
 // What's pressed there: a finger comes out of nowhere, so the item (or a zone's name or edge)
 // may only get its element now.
 export function pressedOn({ target, clientX, clientY }) {
-  const node = target.closest('.item, .generating'), inZones = target.closest('#zones');
-  if (target.closest(OWN + ', #zone-sheet') || (node && !node.dataset.id) || (inZones && state.spaceHeld)) return target;
+  const node = target.closest('.item'), inZones = target.closest('#zones');
+  if (target.closest(OWN + ', ' + OTHERS) || (node && !node.dataset.id) || (inZones && state.spaceHeld)) return target;
   const id = itemAt(toWorld(clientX, clientY));
   if (!id) {
     const other = !node && !inZones && !state.spaceHeld && hooks.offItems.some((f) => f(clientX, clientY));

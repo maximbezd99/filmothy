@@ -1,5 +1,5 @@
 use super::out::{ItemOut, Placement, TimelineOut};
-use crate::board::timeline::parse;
+use crate::board::{character, timeline::parse};
 use crate::board::{Board, Item, Kind, Stamp, oldest_id};
 use std::sync::Arc;
 
@@ -35,14 +35,24 @@ impl Inputs {
             },
             _ => (None, None),
         };
+        let (character, character_error) = match (item.kind, &self.text) {
+            (Kind::Character, Some(t)) => match character::parse(t) {
+                Ok(c) => (Some(c), None),
+                Err(e) => (None, Some(e.msg)),
+            },
+            _ => (None, None),
+        };
         ItemOut {
             h: item.height(),
             text: self.text.filter(|_| item.kind == Kind::Text).map(|t| t.to_string()),
             timeline,
             timeline_error,
+            character,
+            character_error,
             zone_tags: self.zone_tags,
             url: file_url(item, self.stamp.map(|s| s.version()).as_deref()),
             generated: slim && item.generation.is_some(),
+            generation_id: item.generation.as_ref().filter(|_| slim).map(|g| g.id.clone()),
             also_on: self.others.iter().map(placement).collect(),
             original,
             item: shown,

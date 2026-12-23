@@ -12,6 +12,7 @@ import { surface } from './surface.js';
 import { theme } from './theme.js';
 
 const SMALL = 0.25;   // pixels per board unit of the card every item on the page has
+const IN_PLACE = new Set(['audio', 'timeline', 'character', 'making']);
 const LIMITS = coarse   // see ROOM in deck.js
   ? { pictures: 20e6, near: .8, atOnce: 3, waiting: 4 }
   : { pictures: 150e6, near: 1.6, atOnce: 12, waiting: 80 };
@@ -202,9 +203,9 @@ function wantsSharp(it, t, sig, k, far) {
 }
 
 // Shown by its element instead: moving pictures, what's on another site, videos without a still
-// yet (their element makes one), and sounds and timelines.
+// yet (their element makes one), and the kinds that are used in place.
 export function cantBeDrawn(it) {
   if (it.kind === 'image') return !it.file || /\.gif$/i.test(it.file) || cantBeCard(it);
   if (it.kind === 'video') return !it.poster;
-  return it.kind === 'audio' || it.kind === 'timeline';
+  return IN_PLACE.has(it.kind);
 }

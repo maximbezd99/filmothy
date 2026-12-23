@@ -230,7 +230,7 @@ fn count(items: &[&Item]) -> Value {
     let of = |kind: Kind| items.iter().filter(|i| i.kind == kind).count();
     json!({
         "items": items.len(), "images": of(Kind::Image), "videos": of(Kind::Video), "texts": of(Kind::Text),
-        "sounds": of(Kind::Audio), "timelines": of(Kind::Timeline),
+        "sounds": of(Kind::Audio), "timelines": of(Kind::Timeline), "characters": of(Kind::Character),
     })
 }
 

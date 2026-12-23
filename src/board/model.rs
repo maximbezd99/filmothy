@@ -7,10 +7,13 @@ pub const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mov"];
 pub const TEXT_EXTS: &[&str] = &["md", "txt"];
 pub const AUDIO_EXTS: &[&str] = &["mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "flac"];
 pub const TIMELINE_EXTS: &[&str] = &["json"];
+pub const CHARACTER_EXTS: &[&str] = &["json"];
 
 // The same as the page's.
 pub const AUDIO_HEIGHT: f64 = 88.0;
 pub const TIMELINE_PANEL: f64 = 190.0;
+/// A character's height, for its width.
+pub const CHARACTER_SHAPE: f64 = 0.8;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -22,6 +25,8 @@ pub enum Kind {
     Audio,
     /// A video edit: clips of other items on tracks, shown as a preview (see `timeline`).
     Timeline,
+    /// A character put together from an asset pack (see `character`).
+    Character,
 }
 
 impl Kind {
@@ -32,6 +37,7 @@ impl Kind {
             Kind::Text => super::TEXTS_DIR,
             Kind::Audio => super::AUDIO_DIR,
             Kind::Timeline => super::TIMELINES_DIR,
+            Kind::Character => super::CHARACTERS_DIR,
         }
     }
 
@@ -42,6 +48,7 @@ impl Kind {
             Kind::Text => TEXT_EXTS,
             Kind::Audio => AUDIO_EXTS,
             Kind::Timeline => TIMELINE_EXTS,
+            Kind::Character => CHARACTER_EXTS,
         }
     }
 
@@ -52,15 +59,16 @@ impl Kind {
             Kind::Text => 320.0,
             Kind::Audio => 360.0,
             Kind::Timeline => 800.0,
+            Kind::Character => 420.0,
         }
     }
 
     pub fn is_words(self) -> bool {
-        matches!(self, Kind::Text | Kind::Timeline)
+        matches!(self, Kind::Text | Kind::Timeline | Kind::Character)
     }
 }
 
-/// Something on the board: an image, a video, a piece of text, a sound, or a timeline.
+/// Something on the board: an image, a video, a piece of text, a sound, a timeline, or a character.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Item {
     pub id: String,
@@ -130,6 +138,7 @@ impl Item {
         match (self.kind, self.iw, self.ih) {
             (Kind::Image | Kind::Video, Some(iw), Some(ih)) if iw > 0 && ih > 0 => Some(self.w * ih as f64 / iw as f64),
             (Kind::Audio, ..) => Some(AUDIO_HEIGHT),
+            (Kind::Character, ..) => Some(self.w * CHARACTER_SHAPE),
             _ => None,
         }
     }

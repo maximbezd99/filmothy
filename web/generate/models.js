@@ -15,9 +15,11 @@ export async function loadModels(mode) {
   else gen.videoModels = (await request('GET', '/api/videos/models')).map((m) => ({ ...m, video: true, min_references: 0 }));
 }
 
+export const bestOf = (models) => PREFERRED.map((id) => models.find((m) => m.id === id)).find(Boolean) || models[0];
+
 export function defaultModel() {
-  if (gen.mode === 'video') return gen.videoModels[0]?.id || null;   // the server puts its pick first
-  return PREFERRED.find((id) => modelInfo(id)) || gen.models?.[0]?.id || null;
+  const best = gen.mode === 'video' ? gen.videoModels[0] : bestOf(gen.models || []);   // the server puts its pick of videos first
+  return best?.id || null;
 }
 
 export const modelLabel = (id) => {

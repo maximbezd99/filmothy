@@ -14,7 +14,8 @@ body.locked .item { cursor: inherit; }
 .item.image img.loaded { opacity: 1; }
 @media (pointer: coarse) { .item.image img { box-shadow: none; } }
 /* it would fall over the ring around the item, which is drawn underneath */
-.item.selected.image img, .item.selected .vid, .item.selected.timeline .tl, .item.selected.audio .aud { box-shadow: none; }
+.item.selected.image img, .item.selected .vid, .item.selected.timeline .tl, .item.selected.audio .aud,
+.item.selected.character .chr { box-shadow: none; }
 
 .item .caption {
   margin-top: 10px; padding: 0 2px;

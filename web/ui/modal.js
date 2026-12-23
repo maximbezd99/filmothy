@@ -9,7 +9,7 @@ export function modal(build, cls = '', onDismiss) {
   const box = el('div', 'modal ' + cls);
   root.append(box);
   const dismiss = () => { close(); onDismiss?.(); };
-  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); dismiss(); } };
+  const onKey = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.stopPropagation(); dismiss(); } };
   const close = () => {
     root.hidden = true;
     root.replaceChildren();

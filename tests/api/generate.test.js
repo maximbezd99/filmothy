@@ -49,7 +49,8 @@ test('make an image', async () => {
   pic2 = await t.upload(png(60, 90), 'name=two.png&x=400&y=0');
   clip = await t.upload(file('clip.mp4'), 'name=c.mp4&x=800&y=0');
   const i = await image({ prompt: ' A quiet harbor at first light, wide ', aspect_ratio: '1:1', caption: 'Harbor', x: 5, y: 900, w: 240 });
-  assert.deepEqual([i.kind, i.caption, i.x, i.y, i.w, i.file], ['image', 'Harbor', 5, 900, 240, 'images/a-quiet-harbor-at-first-light.png']);
+  assert.deepEqual([i.kind, i.caption, i.x, i.y, i.w], ['image', 'Harbor', 5, 900, 240]);
+  assert.match(i.file, /^images\/gen-[0-9a-f]{16}\.png$/);
   const { cost, provider, prompt, item } = i.generation;
   assert.deepEqual([cost, provider, prompt, item], [.04, 'Stand-in', 'A quiet harbor at first light, wide', i.id]);
   assert.deepEqual(sent(), { model: 'google/gemini-3.1-flash-image', prompt: 'A quiet harbor at first light, wide', aspect_ratio: '1:1' });
@@ -120,6 +121,37 @@ test('what a video model can’t do is refused before anything is sent', async (
   assert.equal(t.openrouter.asked.length, n);
 });
 
+const jobs = async () => (await t.get('/api/board')).jobs || [];
+const jobOf = async (id) => (await jobs()).find((g) => g.id === id)?.job;
+const moveJob = (id, place) => t.patch(`/api/generations/${id}/placeholder`, place);
+
+test('make an image without waiting: a placeholder that can be moved, and the image takes its place', async () => {
+  const g = await image({ prompt: 'SLOW700 a pier', aspect_ratio: '1:1', x: 10, y: 6000, w: 200, wait: false, title: 'Pier' });
+  assert.deepEqual([g.status, g.job.title, g.job.w, g.job.h], ['running', 'Pier', 200, 200]);
+  await moveJob(g.id, { x: 500, y: 6100 });
+  await moveJob(g.id, { w: 300 });
+  const { x, y, w, h } = await jobOf(g.id);
+  assert.deepEqual([x, y, w, h], [500, 6100, 300, 300]);
+  await t.refused(400, /still being made/, 'DELETE', `/api/generations/${g.id}/placeholder`);
+  const d = await done(g.id);
+  assert.deepEqual([d.status, d.cost, d.provider, d.job ?? null], ['ok', .04, 'Stand-in', null]);
+  const it = (await t.get('/api/board')).items.find((i) => i.generation_id === g.id);
+  assert.deepEqual([it.id, it.x, it.y, it.w], [d.item, 500, 6100, 300]);
+  await moveJob(g.id, { x: 700 });
+  assert.equal((await t.item(it.id)).x, 700, 'it had arrived meanwhile: moved itself');
+});
+
+test('an image that failed keeps its placeholder till it’s dismissed', async () => {
+  const f = await image({ prompt: 'REFUSE', x: 10, y: 6500, wait: false });
+  assert.match((await done(f.id)).error, /flagged/);
+  await moveJob(f.id, { x: 20 });
+  assert.equal((await jobOf(f.id)).x, 20);
+  await t.delete(`/api/generations/${f.id}/placeholder`);
+  assert.equal(await jobOf(f.id), undefined);
+  await t.refused(404, /no such generation/, 'PATCH', '/api/generations/nope/placeholder', { x: 1 });
+  await refuse(/describe the image/, { prompt: ' ', wait: false });
+});
+
 test('make a video: a placeholder, then the video in its place', async () => {
   const g = await video({ prompt: 'Waves roll in slowly', x: 10, y: 2000, w: 320, caption: 'Sea', first_frame: { item: pic2.id } });
   assert.deepEqual([g.status, g.seconds, g.resolution, g.aspect_ratio, g.audio], ['running', 4, '720p', '9:16', true]);   // the shape of its first frame
@@ -130,7 +162,8 @@ test('make a video: a placeholder, then the video in its place', async () => {
   const d = await done(g.id);
   assert.deepEqual([d.status, d.cost, d.width, d.on_board], ['ok', .5, 640, true]);
   const i = await t.item(d.item);
-  assert.deepEqual([i.kind, i.x, i.y, i.w, i.caption, i.file], ['video', 10, 2000, 320, 'Sea', 'videos/waves-roll-in-slowly.mp4']);
+  assert.deepEqual([i.kind, i.x, i.y, i.w, i.caption], ['video', 10, 2000, 320, 'Sea']);
+  assert.match(i.file, /^videos\/gen-[0-9a-f]{16}\.mp4$/);
   assert.deepEqual((await t.call('GET', i.url)).body, file('clip.mp4'));
   assert.deepEqual((await t.get('/api/board')).jobs ?? [], []);
 });

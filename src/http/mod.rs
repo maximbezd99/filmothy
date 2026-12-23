@@ -1,4 +1,5 @@
 mod boards;
+mod characters;
 mod connect;
 mod error;
 mod files;
@@ -24,7 +25,7 @@ use serde_json::json;
 use tower_http::compression::{CompressionLayer, predicate::{DefaultPredicate, NotForContentType, Predicate}};
 
 pub fn router(state: Shared, ui: ui::Ui, more: Router<Shared>) -> Router {
-    timelines::routes(ui::routes(Router::new(), ui))
+    characters::routes(timelines::routes(ui::routes(Router::new(), ui)))
         .route("/openapi.json", get(openapi::spec))
         .route("/api/state", get(boards::state))
         .route("/api/boards", get(boards::boards))
@@ -54,7 +55,7 @@ pub fn router(state: Shared, ui: ui::Ui, more: Router<Shared>) -> Router {
         .route("/api/images/generate", post(generate::generate_image))
         .route("/api/videos/models", get(generate::video_models))
         .route("/api/videos/generate", post(generate::generate_video))
-        .route("/api/generations/{id}/placeholder", delete(generate::dismiss_failed))
+        .route("/api/generations/{id}/placeholder", delete(generate::dismiss_failed).patch(generate::move_placeholder))
         .route("/api/settings", get(generate::get_settings))
         .route("/api/settings/openrouter", put(generate::set_key).delete(generate::remove_key))
         .route("/api/connect/{id}/start", post(connect::start))

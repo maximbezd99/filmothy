@@ -7,6 +7,7 @@ mod ffmpeg;
 
 fn main() {
     ffmpeg::provide();
+    packs();
     println!("cargo:rerun-if-changed=web");
     let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
     let mut files = vec![];
@@ -31,6 +32,27 @@ fn main() {
     }
     out += "];\n";
     fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("ui.rs"), out).unwrap();
+}
+
+/// The asset packs, as `BUILT_IN` in src/packs.rs.
+fn packs() {
+    println!("cargo:rerun-if-changed=packs");
+    let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("packs");
+    let sorted = |dir: &Path| {
+        let mut found: Vec<_> = fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+        found.sort();
+        found
+    };
+    let mut out = String::from("/// Each pack: what it says (JSON), and its items' pictures (WebP) by item id.\nconst BUILT_IN: &[BuiltIn] = &[\n");
+    for dir in sorted(&all).into_iter().filter(|d| d.join("pack.json").is_file()) {
+        out += &format!("    (include_str!({:?}), &[\n", dir.join("pack.json").to_string_lossy());
+        for t in sorted(&dir.join("thumbs")).into_iter().filter(|p| p.extension().is_some_and(|x| x == "webp")) {
+            out += &format!("        ({:?}, include_bytes!({:?})),\n", t.file_stem().unwrap().to_string_lossy(), t.to_string_lossy());
+        }
+        out += "    ]),\n";
+    }
+    out += "];\n";
+    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("packs.rs"), out).unwrap();
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {

@@ -11,6 +11,16 @@ export function growPrompt() {
   promptBox.style.height = Math.min(promptBox.scrollHeight, 180) + 'px';
 }
 
+// The prompt is there to be read, not typed over: from its start, and coming in with a little colour.
+export function showWritten() {
+  promptBox.setSelectionRange(0, 0);
+  promptBox.scrollTop = 0;
+  promptBox.classList.remove('written');
+  void promptBox.offsetWidth;   // so that it starts again
+  promptBox.classList.add('written');
+  promptBox.onanimationend = (e) => { if (e.animationName === 'gen-tint') promptBox.classList.remove('written'); };
+}
+
 // Show the choices in `gen`, after making them fit the chosen model.
 export function renderGenControls() {
   const m = modelInfo(gen.model), allowed = aspectsFor(gen.model), price = $('#gen-model .chip-price');

@@ -8,6 +8,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+use utoipa::ToSchema;
 
 /// List generations
 ///
@@ -39,7 +40,8 @@ pub async fn image_models(State(s): State<Shared>) -> ApiResult<Json<Vec<ImageMo
 ///
 /// Generates an image with OpenRouter and adds it to the open board. Needs an
 /// OpenRouter API key, set in the app. Can take up to a few minutes, and is
-/// billed to the OpenRouter account.
+/// billed to the OpenRouter account. With `wait: false` it answers right away
+/// with the generation's record instead, and a placeholder shows where the image will go.
 #[utoipa::path(post, path = "/api/images/generate", tag = "generate", request_body = GenerateBody,
     responses(
         (status = 200, description = "The new item", body = ItemOut),
@@ -49,6 +51,11 @@ pub async fn image_models(State(s): State<Shared>) -> ApiResult<Json<Vec<ImageMo
         (status = 502, description = "OpenRouter or the model failed", body = ErrorOut),
     ))]
 pub async fn generate_image(State(s): State<Shared>, Json(b): Json<GenerateBody>) -> ApiResult<Json<Value>> {
+    if b.wait == Some(false) {
+        // On its own task: if the browser goes away halfway, a paid image is still recorded.
+        let g = tokio::spawn(async move { s.start_image(b).await }).await.map_err(|e| Error::internal(e.to_string()))??;
+        return Ok(Json(serde_json::to_value(g).map_err(|e| Error::internal(e.to_string()))?));
+    }
     Ok(Json(s.generate_image(b).await?))
 }
 
@@ -85,9 +92,9 @@ pub async fn generate_video(State(s): State<Shared>, Json(b): Json<VideoBody>) -
     Ok(Json(r.map_err(|e| Error::internal(e.to_string()))??))
 }
 
-/// Dismiss a failed video
+/// Dismiss a failed generation
 ///
-/// Takes a failed video's placeholder off the board. It stays in the generation log.
+/// Takes the placeholder of a failed image or video off the board. It stays in the generation log.
 #[utoipa::path(delete, path = "/api/generations/{id}/placeholder", tag = "generate",
     params(("id" = String, Path, description = "Generation id")),
     responses(
@@ -96,7 +103,32 @@ pub async fn generate_video(State(s): State<Shared>, Json(b): Json<VideoBody>) -
         (status = 404, description = "No such generation", body = ErrorOut),
     ))]
 pub async fn dismiss_failed(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    s.dismiss_video(&id).await?;
+    s.dismiss_job(&id).await?;
+    Ok(ok())
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct MoveBody {
+    /// Left edge, in canvas px.
+    pub x: Option<f64>,
+    /// Top edge, in canvas px.
+    pub y: Option<f64>,
+    /// Width, in canvas px (the height follows).
+    pub w: Option<f64>,
+}
+
+/// Move a placeholder
+///
+/// Moves or resizes what's still being made: the image or video will take that place.
+/// If it's there already, it's moved itself.
+#[utoipa::path(patch, path = "/api/generations/{id}/placeholder", tag = "generate", request_body = MoveBody,
+    params(("id" = String, Path, description = "Generation id")),
+    responses(
+        (status = 200, description = "Moved", body = OkOut),
+        (status = 404, description = "No such generation, or it's no longer on the board", body = ErrorOut),
+    ))]
+pub async fn move_placeholder(State(s): State<Shared>, UrlPath(id): UrlPath<String>, Json(b): Json<MoveBody>) -> ApiResult<Json<Value>> {
+    s.move_job(&id, b.x, b.y, b.w).await?;
     Ok(ok())
 }
 

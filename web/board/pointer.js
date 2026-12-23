@@ -4,6 +4,7 @@ import { state } from '../core/state.js';
 import { viewport } from '../ui/dom.js';
 import { follow, moreFingers, press, release } from './drag.js';
 import { editWords, newText } from './edit.js';
+import { kinds } from './kinds.js';
 import { lookAgain, pointerLeft, pointerMoved, pressedOn } from './point.js';
 
 // These have a pointerdown of their own.
@@ -41,11 +42,11 @@ function doubleAt(clientX, clientY) {
   if (!there || !viewport.contains(there)) return;
   const target = pressedOn({ target: there, clientX, clientY });
   if (state.locked || target.closest('[contenteditable], .tools')) return;
-  const node = target.closest('.item');
+  const node = target.closest('.item'), it = state.items.get(node?.dataset.id);
   if (!node) {
     const p = toWorld(clientX, clientY);
     newText({ x: p.x, y: p.y - 18 });
-  } else if (state.items.has(node.dataset.id)) editWords(node.dataset.id);
+  } else if (it && !kinds[it.kind].doubled?.(it, target)) editWords(it.id);
 }
 
 export function install() {

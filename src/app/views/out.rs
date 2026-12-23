@@ -1,6 +1,6 @@
 //! What the REST API returns. Its OpenAPI description is made from these, `///` text included.
 
-use crate::board::{Generation, Item, Page, Tag, Zone, timeline::Timeline};
+use crate::board::{Generation, Item, Page, Tag, Zone, character::Character, timeline::Timeline};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use utoipa::ToSchema;
@@ -22,6 +22,12 @@ pub struct ItemOut {
     /// Why a timeline's file can't be read (someone wrote something wrong in it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeline_error: Option<String>,
+    /// The character (character items only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character: Option<Character>,
+    /// Why a character's file can't be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character_error: Option<String>,
     /// Ids of the tags it gets from the zones it's in (besides its own, in `tags`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub zone_tags: Vec<String>,
@@ -35,6 +41,9 @@ pub struct ItemOut {
     /// `GET /api/items/{id}` or `GET /api/generations`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub generated: bool,
+    /// Which generation made it, where `generated` is given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation_id: Option<String>,
     /// Where else on the board this same thing is. Everything but the place,
     /// the size and the font size is shared between them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -89,12 +98,12 @@ pub struct BoardOut<'a> {
     /// The board's pages, in order (at least one). Each item has a `page` id.
     #[schema(value_type = Vec<Page>)]
     pub pages: &'a [Page],
-    /// Videos being made, and failed ones not dismissed yet (each has its place in `job`).
+    /// Images and videos being made, and failed ones not dismissed yet (each has its place in `job`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<JobOut>,
 }
 
-/// A video that's being made (or failed), shown on the board as a placeholder.
+/// An image or video that's being made (or failed), shown on the board as a placeholder.
 #[derive(Serialize, ToSchema)]
 pub struct JobOut {
     #[serde(flatten)]

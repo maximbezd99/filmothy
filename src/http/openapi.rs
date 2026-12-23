@@ -1,4 +1,4 @@
-use super::{boards, files, generate, items, labels, timelines};
+use super::{boards, characters, files, generate, items, labels, timelines};
 use crate::app::Shared;
 use axum::{extract::State, http::header, response::IntoResponse};
 use utoipa::{OpenApi, openapi::server::Server};
@@ -44,6 +44,12 @@ its top-left corner.",
         timelines::render,
         timelines::render_status,
         timelines::stop_render,
+        characters::packs,
+        characters::pack,
+        characters::thumb,
+        characters::create,
+        characters::get,
+        characters::update,
         labels::create_tag,
         labels::update_tag,
         labels::delete_tag,
@@ -60,6 +66,7 @@ its top-left corner.",
         generate::video_models,
         generate::generate_video,
         generate::dismiss_failed,
+        generate::move_placeholder,
     ),
     security(()),
     tags(
@@ -68,6 +75,10 @@ its top-left corner.",
         (
             name = "timelines",
             description = "Timelines: video edits made of other items on the board (videos, images, texts, sounds) on tracks; frames, loudness and rendering"
+        ),
+        (
+            name = "characters",
+            description = "Characters put together from an asset pack (body, face, hair, wardrobe…), made into a prompt to generate them with; and the packs"
         ),
         (name = "tags", description = "Tags on the open board"),
         (name = "zones", description = "Zones: rectangles that give their tag to the items in them"),

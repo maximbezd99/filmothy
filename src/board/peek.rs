@@ -17,7 +17,7 @@ pub fn read(dir: &Path) -> Option<Peek> {
     let mut images: Vec<(i64, &String)> = items.iter().filter_map(|i| match i.kind {
         Kind::Image => Some((i.z, &i.file)),
         Kind::Video => i.poster.as_ref().map(|p| (i.z, p)),
-        Kind::Text | Kind::Audio | Kind::Timeline => None,
+        Kind::Text | Kind::Audio | Kind::Timeline | Kind::Character => None,
     }).collect();
     images.sort_by_key(|i| std::cmp::Reverse(i.0));
     Some(Peek {

@@ -12,6 +12,8 @@ import { pickPage, renderPage, showBoard } from './open.js';
 let lastRev = null;
 const savingIds = new Map();   // item id -> number of our saves in flight
 
+export const isSaving = (id) => savingIds.has(id);
+
 export async function saving(id, fn) {
   savingIds.set(id, (savingIds.get(id) || 0) + 1);
   try { return await fn(); }

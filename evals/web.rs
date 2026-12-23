@@ -23,10 +23,11 @@ const LAYERS: &[(&str, u8)] = &[
     ("organize", 5),
     ("generate", 5),
     ("home", 5),
+    ("character", 6),
     ("main.js", TOP),
     ("debug.js", TOP),
 ];
-const TOP: u8 = 6;
+const TOP: u8 = 7;
 
 const MAX_FILE: usize = 400;
 const MAX_FN: usize = 60;

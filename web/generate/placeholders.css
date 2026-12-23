@@ -1,5 +1,5 @@
 .generating {
-  position: absolute;
+  position: relative; width: 100%; min-height: 0;
   border-radius: 6px;
   background: color-mix(in srgb, var(--ink) 5%, var(--bg));
   overflow: hidden;
