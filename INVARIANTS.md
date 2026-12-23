@@ -21,7 +21,10 @@ The board's implicit rules, written down, and how each is known to hold.
 | Items that show one file are alike apart from where they are (id, page, x, y, w, z, font). | Tested |
 | The index file on disk is the board, generations included. | Tested |
 | A character never holds two features that can't go together: the one chosen last stays. Chosen at random, it has every basic one. | Tested, on 60 random ones (tests/api/characters.test.js) |
-| Everything the catalogue points at is in it, and every item has a picture. | Tested (tests/api/characters.test.js) |
+| Everything the catalogue points at is in it, and every item has a picture. The views of a sheet format fill it. | Tested (tests/api/characters.test.js) |
+| A style or format changes nothing in a prompt about who the character is. | Tested, for every format and both styles (tests/api/characters.test.js) |
+| A character's style and format are ones there are: a change that would leave it without is refused, and nothing is written. A style of the user's own that's deleted stays with the characters that have it. | Tested (tests/api/characters.test.js) |
+| No two styles that are offered share a name (ASCII case ignored), the catalogue's included. | Tested (tests/api/characters.test.js) |
 
 ## Timelines (`check` in tests/timelines.rs, after each of up to 23 random batches of edits; also evals/timeline.rs and evals/agent_timeline.rs)
 

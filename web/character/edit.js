@@ -27,6 +27,9 @@ function indexed(pack) {
   return pack;
 }
 
+// Undefined if the pack doesn't have it (any more).
+export const formatOf = (pack, c) => pack.formats.find((f) => f.id === c.format);
+
 export const thumbUrl = (pack, item) => `/api/packs/${pack.id}/thumbs/${encodeURIComponent(item)}?v=${pack.version}`;
 
 // In the pack's order: [{ category, item, trait }].
@@ -50,7 +53,7 @@ async function send(id, body) {
 }
 
 // A change that puts back exactly this.
-const back = (c) => ({ clear: true, style: c.style, note: c.note || '', traits: structuredClone(c.traits) });
+const back = (c) => ({ clear: true, style: c.style, format: c.format, note: c.note || '', traits: structuredClone(c.traits) });
 
 // `label`: its name in the undo list. -> the character as it is then (with its prompt), or null
 // if it couldn't be changed.

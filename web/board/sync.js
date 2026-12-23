@@ -77,8 +77,8 @@ export async function catchUp() {
 
 function reconcile(b) {
   for (const f of hooks.received) f(b);
-  const { name, tags, zones, pages, jobs = [] } = b;
-  Object.assign(state.board, { name, tags, zones, pages, jobs });
+  const { name, tags, zones, styles, pages, jobs = [] } = b;
+  Object.assign(state.board, { name, tags, zones, styles, pages, jobs });
   $('#board-name').textContent = name;
   const busy = busyIds();
   const gone = b.removed || missing(b.items), changed = b.items.map((i) => i.id);

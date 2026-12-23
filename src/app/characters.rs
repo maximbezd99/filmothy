@@ -1,6 +1,6 @@
 use super::AppState;
 use super::views::{files_url, item_value};
-use crate::board::character::{Change, Character, Style, TraitInput, prompt};
+use crate::board::character::{Change, Character, OwnStyle, StylePatch, TraitInput, prompt};
 use crate::board::{Board, Item, Place};
 use crate::error::{Error, Result};
 use crate::packs::{Pack, thumb_url};
@@ -8,9 +8,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use utoipa::ToSchema;
-
-/// The reference sheet's shape.
-const ASPECT: &str = "16:9";
 
 /// A new character.
 #[derive(Deserialize, ToSchema, Default)]
@@ -29,7 +26,11 @@ pub struct NewCharacter {
 /// Changes to a character: only what's given changes.
 #[derive(Deserialize, ToSchema, Default)]
 pub struct CharacterPatch {
-    pub style: Option<Style>,
+    /// How it's drawn: one of the pack's styles, or of the board's own (`styles` of
+    /// `GET /api/board`), by id or name.
+    pub style: Option<String>,
+    /// What the sheet shows: one of the pack's `formats`, by id.
+    pub format: Option<String>,
     /// What to add to the prompt, about the whole character, e.g. "a scar over the left eyebrow,
     /// wet hair". Empty: nothing. It stays when the features are cleared or chosen at random.
     pub note: Option<String>,
@@ -47,9 +48,10 @@ pub struct CharacterPatch {
 }
 
 impl CharacterPatch {
-    fn change(self) -> Change {
+    fn change(self, b: &Board, pack: &Pack) -> Result<Change> {
+        let style = self.style.map(|s| b.style_id(pack, &s)).transpose()?;
         let random = self.random.then(|| Box::new(dice) as _);
-        Change { style: self.style, note: self.note, clear: self.clear, defaults: false, random, traits: self.traits }
+        Ok(Change { style, format: self.format, note: self.note, clear: self.clear, defaults: false, random, traits: self.traits })
     }
 }
 
@@ -65,6 +67,7 @@ pub struct CharacterView {
     pub id: String,
     pub name: String,
     pub character: Character,
+    pub style_name: String,
     /// What's chosen, in words.
     pub said: Vec<TraitSaid>,
     /// Traits taken off by this change, because they can't go with what was chosen.
@@ -92,17 +95,21 @@ pub struct TraitSaid {
     pub image: String,
 }
 
-fn view(pack: &Pack, item: &Item, c: Character, did: Vec<String>) -> CharacterView {
+fn view(b: &Board, pack: &Pack, item: &Item, c: Character, did: Vec<String>) -> Result<CharacterView> {
+    let (style_name, look) = pack.style(&c.style).map(|s| (s.label.clone(), s.look.clone()))
+        .or_else(|| b.styles().iter().find(|s| s.id == c.style).map(|s| (s.name.clone(), s.look())))
+        .ok_or_else(|| Error::invalid(format!("its style \"{}\" isn't on this board: choose another", c.style)))?;
+    let format = pack.format(&c.format).ok_or_else(|| Error::invalid(format!("there's no format \"{}\": choose another", c.format)))?;
     let said: Vec<TraitSaid> = pack.categories.iter().filter_map(|cat| {
         let t = c.traits.get(&cat.id)?;
         let i = cat.item(&t.item)?;
         Some(TraitSaid { category: cat.id.clone(), item: i.id.clone(), label: i.label.clone(), color: t.color.clone(), image: thumb_url(pack, &i.id) })
     }).collect();
     let missing = c.traits.iter().filter(|(k, _)| !said.iter().any(|s| s.category == **k)).map(|(k, t)| format!("{k}: {}", t.item)).collect();
-    CharacterView {
-        id: item.id.clone(), name: item.caption.clone(), prompt: prompt(pack, &c), aspect_ratio: ASPECT.into(),
-        url: files_url(&item.file), character: c, said, did, missing,
-    }
+    Ok(CharacterView {
+        id: item.id.clone(), name: item.caption.clone(), prompt: prompt(pack, &look, format, &c), aspect_ratio: format.aspect_ratio.clone(),
+        url: files_url(&item.file), character: c, style_name, said, did, missing,
+    })
 }
 
 impl AppState {
@@ -116,29 +123,43 @@ impl AppState {
 
     pub async fn create_character(&self, b: NewCharacter) -> Result<Value> {
         let pack = self.packs.first();
-        let mut c = Character::new(pack);
-        let change = Change { defaults: !b.bare && !b.choices.random, ..b.choices.change() };
-        c.change(pack, change)?;
         let name = b.name.unwrap_or_else(|| "Character".into());
+        let defaults = !b.bare && !b.choices.random;
         self.write(|board| {
+            let mut c = Character::new(pack);
+            c.change(pack, Change { defaults, ..b.choices.change(board, pack)? })?;
             let item = board.add_character(&name, &c, b.place)?;
             Ok(item_value(board, &item))
         }).await
     }
 
     pub async fn character_view(&self, id: &str) -> Result<CharacterView> {
-        let (item, c) = self.read(|b: &Board| b.character(id)).await?;
-        Ok(view(self.pack(&c.pack)?, &item, c, vec![]))
+        self.read(|b: &Board| {
+            let (item, c) = b.character(id)?;
+            view(b, self.pack(&c.pack)?, &item, c, vec![])
+        }).await
     }
 
     pub async fn update_character(&self, id: &str, patch: CharacterPatch) -> Result<CharacterView> {
-        let change = patch.change();
         self.write(|b| {
             let (item, mut c) = b.character(id)?;
             let pack = self.pack(&c.pack)?;
-            let did = c.change(pack, change)?;
-            b.keep_character(&item, &c)?;
-            Ok(view(pack, &item, c, did))
+            let did = c.change(pack, patch.change(b, pack)?)?;
+            let view = view(b, pack, &item, c, did)?;
+            b.keep_character(&item, &view.character)?;
+            Ok(view)
         }).await
+    }
+
+    pub async fn styles(&self) -> Vec<OwnStyle> {
+        self.read(|b| Ok(b.styles().to_vec())).await.unwrap_or_default()
+    }
+
+    pub async fn add_style(&self, name: &str, description: &str) -> Result<OwnStyle> {
+        self.write(|b| b.add_style(self.packs.first(), name, description)).await
+    }
+
+    pub async fn update_style(&self, key: &str, patch: StylePatch) -> Result<OwnStyle> {
+        self.write(|b| b.update_style(self.packs.first(), key, patch)).await
     }
 }

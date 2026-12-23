@@ -1,6 +1,6 @@
 //! What can't go together is taken off: what was chosen last stays.
 
-use super::{Character, Style, Trait};
+use super::{Character, Trait, first_format, first_style};
 use crate::error::{Error, Result};
 use crate::packs::{Asset, Category, Pack};
 use serde::Deserialize;
@@ -27,7 +27,9 @@ pub enum TraitInput {
 /// Made in this order.
 #[derive(Default)]
 pub struct Change {
-    pub style: Option<Style>,
+    /// An id.
+    pub style: Option<String>,
+    pub format: Option<String>,
     pub note: Option<String>,
     pub clear: bool,
     /// Give every category that needs one its first item.
@@ -39,7 +41,9 @@ pub struct Change {
 
 impl Character {
     pub fn new(pack: &Pack) -> Character {
-        Character { pack: pack.id.clone(), pack_version: pack.version, style: Style::default(), traits: BTreeMap::new(), note: String::new() }
+        Character {
+            pack: pack.id.clone(), pack_version: pack.version, style: first_style(), format: first_format(), traits: BTreeMap::new(), note: String::new(),
+        }
     }
 
     /// -> what was taken off because it can't go with what was chosen.
@@ -47,6 +51,13 @@ impl Character {
         self.pack_version = pack.version;
         if let Some(style) = change.style {
             self.style = style;
+        }
+        if let Some(format) = change.format {
+            if pack.format(&format).is_none() {
+                let all: Vec<&str> = pack.formats.iter().map(|f| f.id.as_str()).collect();
+                return Err(Error::invalid(format!("there's no format \"{format}\" (formats: {})", all.join(", "))));
+            }
+            self.format = format;
         }
         if let Some(note) = &change.note {
             self.note = note.trim().to_string();

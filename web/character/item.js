@@ -1,4 +1,4 @@
-// A character on the board: a card with its style and what was chosen for it.
+// A character on the board: a card with its style, its format and what was chosen for it.
 
 import { updateEmpty, upsert } from '../board/draw.js';
 import { recordAdded } from '../board/edit.js';
@@ -10,9 +10,10 @@ import { state } from '../core/state.js';
 import { $, el, toast } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openConstructor } from './constructor.js';
-import { change, chosen, packOf, thumbUrl } from './edit.js';
+import { change, chosen, formatOf, packOf, thumbUrl } from './edit.js';
 import { goButton } from './go-button.js';
-import { copyPrompt, styleSwitch, unlocked } from './parts.js';
+import { copyPrompt, unlocked } from './parts.js';
+import { styleOf } from './styles.js';
 
 const SHOWN = 18;                    // pictures on the card
 const SIZE = { w: 420, h: 336 };     // of a new one: the server's CHARACTER_WIDTH, and its shape
@@ -28,17 +29,30 @@ function build(node, it) {
 function update(node, { id, character: c, character_error: error }) {
   const box = node.querySelector('.chr');
   if (!c) return box.replaceChildren(el('div', 'chr-note', error || 'This character can’t be read.'));
-  const head = el('div', 'chr-head'), grid = el('div', 'chr-grid'), foot = el('div', 'chr-foot');
-  head.append(el('span', 'chr-kind', 'Character'), styleSwitch(id, c.style));
+  packOf(c.pack).then((pack) => fill(box, id, pack, c))
+    .catch(() => box.replaceChildren(el('div', 'chr-note', 'Couldn’t load the catalogue.')));
+}
+
+function fill(box, id, pack, c) {
+  const head = el('div', 'chr-head'), grid = el('div', 'chr-grid'), foot = el('div', 'chr-foot'), format = formatOf(pack, c);
+  head.append(
+    el('span', 'chr-kind', 'Character'),
+    chip(id, 'style', styleOf(pack, c.style)?.name || 'Choose a style'), chip(id, 'format', format?.label || 'Choose a format'),
+  );
   foot.append(
     footButton('pencil', 'Edit', 'Choose features', () => { if (unlocked()) openConstructor(id); }),
     footButton('shuffle', '', 'Choose everything at random', () => { if (unlocked()) change(id, { random: true }, 'Randomize character'); }),
     footButton('copy', '', 'Copy the prompt', () => copyPrompt(id)),
-    goButton(id, unlocked),
+    goButton(id, format?.aspect_ratio, unlocked),
   );
+  showChosen(grid, id, pack, c);
   box.replaceChildren(head, grid, foot);
-  packOf(c.pack).then((pack) => showChosen(grid, id, pack, c))
-    .catch(() => grid.replaceChildren(el('div', 'chr-note', 'Couldn’t load the catalogue.')));
+}
+
+function chip(id, at, text) {
+  return el('button', 'chr-chip', {
+    type: 'button', textContent: text, title: `${text} (click to choose another ${at})`, onclick: () => { if (unlocked()) openConstructor(id, at); },
+  });
 }
 
 function footButton(name, label, title, onclick) {
@@ -94,12 +108,25 @@ async function addNew() {
 
 function duplicate(id) {
   const { caption, character: c, x, y, w } = state.items.get(id);
-  const same = { style: c.style, note: c.note, traits: c.traits };
+  const same = { style: c.style, format: c.format, note: c.note, traits: c.traits };
   add({ name: `${caption || 'Character'} (variation)`, bare: true, ...same, x: Math.round(x + w + BESIDE), y, w }, 'Duplicate character');
+}
+
+// A style of the user's own was renamed, perhaps: that changes no item.
+function renameStyles() {
+  for (const [id, node] of state.nodes) {
+    const c = state.items.get(id)?.character;
+    if (c) packOf(c.pack).then((pack) => sayStyle(node.querySelector('.chr-chip'), styleOf(pack, c.style)?.name), () => {});
+  }
+}
+
+function sayStyle(chip, name) {
+  if (chip && name && chip.textContent !== name) chip.textContent = name;
 }
 
 export function install() {
   $('#add-character').onclick = addNew;
+  hooks.boardShown.push(renameStyles);
   hooks.itemTools.push((inner, it) => {
     if (it.kind !== 'character' || !it.character) return;
     inner.append(toolBtn(icon('plus', 16), 'Duplicate, to make a variation', () => duplicate(it.id)));

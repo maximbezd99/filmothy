@@ -1,4 +1,4 @@
-// Characters: what's chosen from the asset pack, the prompt it comes to, and the tools for them.
+// Characters: what's chosen from the asset pack, styles and formats, the prompt it comes to, and the tools for them.
 const { test } = require('node:test'), fs = require('fs'), path = require('path');
 const { setup, assert } = require('./helpers');
 const t = setup({ name: 'cast' });
@@ -26,7 +26,7 @@ test('the pack, as served: every item has a picture, and says what it is', async
 
 test('the pack is whole: nothing in it points at something that isn’t there', () => {
   const pack = JSON.parse(fs.readFileSync(PACK + 'pack.json')), ids = (list) => new Set(list.map((x) => x.id));
-  const categories = ids(pack.categories), groups = ids(pack.groups), collections = ids(pack.collections);
+  const categories = ids(pack.categories), groups = ids(pack.groups);
   const items = ids(pack.categories.flatMap((c) => c.items)), colors = new Set(['auto', ...pack.colors.map((c) => c.name)]);
   assert.equal(categories.size, pack.categories.length, 'each category once');
   for (const c of pack.categories) {
@@ -34,10 +34,18 @@ test('the pack is whole: nothing in it points at something that isn’t there', 
     assert.ok(c.items.length, `${c.id} is empty`);
     assert.equal(ids(c.items).size, c.items.length, `${c.id}: each item once`);
     for (const i of c.items) {
-      assert.ok(collections.has(i.collection), `${i.id}: no collection ${i.collection}`);
       for (const no of i.conflicts || []) assert.ok(categories.has(no), `${i.id}: no category ${no}`);
       if (i.color) assert.ok(i.color.target && colors.has(i.color.default), `${i.id}: what is coloured, and how?`);
     }
+  }
+  for (const list of [pack.styles, pack.formats]) assert.equal(ids(list).size, list.length, 'each style and format once');
+  for (const f of pack.formats) {
+    assert.match(f.aspect_ratio, /^\d+:\d+$/, f.id);
+    assert.equal(!!f.separator, f.views.length > 1, `${f.id}: what is between its views?`);
+    assert.equal(ids(f.views).size, f.views.length, f.id);
+    for (const { at: [x, y, w, h] } of f.views) assert.ok(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w < 1.001 && y + h < 1.001, f.id);
+    const area = f.views.reduce((sum, { at }) => sum + at[2] * at[3], 0);
+    assert.ok(Math.abs(area - 1) < 0.001, `${f.id}: its views fill it`);
   }
   for (const c of pack.colors) assert.match(c.hex, /^#[0-9a-f]{6}$/i, c.name);
   const pictures = fs.readdirSync(PACK + 'thumbs').map((f) => f.replace(/\.webp$/, ''));
@@ -47,7 +55,9 @@ test('the pack is whole: nothing in it points at something that isn’t there', 
 
 test('a new one has the basics, in photorealism; its file is in the board folder', async () => {
   const i = await make({ name: 'Mara', x: 10, y: 20 });
-  assert.deepEqual([i.kind, i.caption, i.h, i.character.style], ['character', 'Mara', i.w * 0.8, 'photorealism']);
+  const { styles, formats } = await t.get('/api/packs/characters');
+  assert.deepEqual([i.kind, i.caption, i.h], ['character', 'Mara', i.w * 0.8]);
+  assert.deepEqual([i.character.style, i.character.format], [styles[0].id, formats[0].id]);
   assert.deepEqual(Object.keys(i.character.traits).sort(), [
     'age', 'bottom', 'ethnicity', 'eye-color', 'gender', 'hairstyle', 'shoes', 'skin-color', 'top',
   ]);
@@ -66,8 +76,76 @@ test('styles: the same person, drawn another way', async () => {
   assert.ok(excludes(photo, /cel shading/));
   assert.ok(excludes(anime, /Photorealism/) && !excludes(anime, /cel shading|Illustration/));
   assert.deepEqual([anime.character, anime.composition], [photo.character, photo.composition]);
-  const { status } = await t.call('PATCH', '/api/characters/' + id, { style: 'oil' });
-  assert.ok(status >= 400 && status < 500);
+  await t.refused(400, /no style "oil"/, 'PATCH', '/api/characters/' + id, { style: 'oil' });
+});
+
+test('formats: the same person and style, with other views, in a shape of its own', async () => {
+  const { id } = await make({ traits: { 'right-hand': 'medieval-weapons-longsword' } }), { formats } = await t.get('/api/packs/characters');
+  const was = JSON.parse((await view(id)).prompt);
+  for (const f of formats) {
+    const v = await change(id, { format: f.id }), said = JSON.parse(v.prompt), whole = f.views.filter((x) => !['portrait', 'face'].includes(x.figure));
+    assert.deepEqual([v.character.format, v.aspect_ratio], [f.id, f.aspect_ratio]);
+    assert.deepEqual(Object.keys(said.composition), ['canvas', ...(f.separator ? ['separator'] : []), ...f.views.map((x) => x.id)]);
+    assert.equal(Object.values(said.composition).filter((x) => /entire weapon/.test(x)).length, whole.length, 'only where it can be seen');
+    assert.deepEqual({ ...said, composition: 0 }, { ...was, composition: 0 });
+  }
+  for (const more of [{ random: true }, { clear: true }, { style: 'anime' }]) {
+    assert.equal((await change(id, more)).character.format, formats.at(-1).id, JSON.stringify(more));
+  }
+  await t.refused(400, /no format "comic"/, 'PATCH', '/api/characters/' + id, { format: 'comic' });
+});
+
+const ownStyles = async () => (await t.get('/api/board')).styles;
+
+test('a style of the user’s own: in words, for each character that has it', async () => {
+  const { id } = await make(), was = JSON.parse((await view(id)).prompt);
+  const ink = await t.post('/api/styles', { name: ' Ink ', description: ' loose "ink" lines ' });
+  assert.deepEqual([ink.name, ink.description], ['Ink', 'loose "ink" lines']);
+  const v = await change(id, { style: ink.id }), said = JSON.parse(v.prompt);
+  assert.deepEqual([v.character.style, v.style_name], [ink.id, 'Ink']);
+  assert.equal(said.rendering.medium, 'Ink: loose "ink" lines');
+  assert.doesNotMatch(v.prompt, /photo|anime/i);
+  assert.deepEqual([said.character, said.composition], [was.character, was.composition]);
+  await t.patch('/api/styles/' + ink.id, { description: 'thick brush' });
+  assert.match((await view(id)).prompt, /Ink: thick brush/);
+  assert.equal((await make({ style: 'ink' })).character.style, ink.id, 'by its name');
+  await t.restart();
+  await t.post('/api/open', { name: 'cast' });
+  assert.deepEqual(await ownStyles(), [{ ...ink, description: 'thick brush' }]);
+});
+
+test('a style taken away isn’t offered, but stays with who has it; no two have one name', async () => {
+  const oil = await t.post('/api/styles', { name: 'Oil', description: 'thick paint' }), { id } = await make({ style: 'Oil' });
+  const add = (name, description = 'x') => ['POST', '/api/styles', { name, description }];
+  await t.refused(400, /called "oil" already/, ...add('oil'));
+  await t.refused(400, /called "Anime" already/, ...add('Anime'));
+  await t.refused(400, /needs a name/, ...add('  '));
+  await t.refused(400, /describe/, ...add('Chalk', ' '));
+  await t.refused(404, /no style of your own/, 'PATCH', '/api/styles/anime', { description: 'x' });
+  await t.patch('/api/styles/' + oil.id, { removed: true });
+  assert.match((await view(id)).prompt, /Oil: thick paint/);
+  await t.refused(400, /no style "Oil"/, 'POST', '/api/characters', { style: 'Oil' });
+  assert.equal((await change(id, { style: oil.id })).character.style, oil.id, 'undo can give it back');
+  const again = await t.post('/api/styles', { name: 'Oil', description: 'thin paint' });
+  await t.refused(400, /called "Oil" already/, 'PATCH', '/api/styles/' + oil.id, { removed: false });
+  assert.notEqual(again.id, oil.id);
+});
+
+test('a style or format that isn’t there any more: said, and nothing is changed until another is chosen', async () => {
+  for (const [key, other] of [['style', 'anime'], ['format', 'turnaround']]) {
+    const i = await make(), file = t.folder('cast', i.file);
+    fs.writeFileSync(file, JSON.stringify({ ...i.character, [key]: 'gone' }));
+    await t.refused(400, new RegExp(`${key} "gone".*choose another`), 'GET', '/api/characters/' + i.id);
+    await t.refused(400, /choose another/, 'PATCH', '/api/characters/' + i.id, { note: 'x' });
+    assert.ok(!('note' in JSON.parse(fs.readFileSync(file))));
+    assert.equal((await change(i.id, { [key]: other })).character[key], other);
+  }
+});
+
+test('one from before there were formats has the first', async () => {
+  const i = await make({ style: 'anime' }), { format, ...before } = i.character;
+  fs.writeFileSync(t.folder('cast', i.file), JSON.stringify(before));
+  assert.deepEqual((await view(i.id)).character, { ...before, format });
 });
 
 test('choosing: colours, and nothing', async () => {
@@ -97,7 +175,7 @@ test('what the user adds in words: in the prompt, with a rule of its own, and it
   delete said.user_direction;
   said.constraints.precedence.pop();
   assert.deepEqual(said, was, 'and nothing else changes');
-  for (const more of [{ style: 'anime' }, { random: true }, { clear: true }, { traits: { top: 'top-shirt' } }]) {
+  for (const more of [{ style: 'anime' }, { format: 'turnaround' }, { random: true }, { clear: true }, { traits: { top: 'top-shirt' } }]) {
     assert.equal((await change(id, more)).character.note, note, JSON.stringify(more));
   }
   const none = await change(id, { note: ' ' });
@@ -130,7 +208,7 @@ test('at random: always whole, never with what can’t go together; and put back
       const clash = (itemOf(category, item).conflicts || []).filter((no) => no !== category && c.traits[no]);
       assert.deepEqual(clash, [], `with ${item} in ${category}`);
     }
-    assert.deepEqual((await change(id, { clear: true, style: c.style, traits: c.traits })).character, c);
+    assert.deepEqual((await change(id, { clear: true, style: c.style, format: c.format, traits: c.traits })).character, c);
   }
   assert.ok(seen.size > 55);
 });
@@ -149,20 +227,29 @@ test('kept over a restart; one written wrong outside the app says so', async () 
 test('the tools', async () => {
   const all = await t.mcp('search_assets');
   assert.equal(all.groups.length, 9);
+  assert.ok(all.styles.some((s) => s.style === 'Anime') && all.formats.some((f) => f.format === 'turnaround' && f.aspect_ratio === '16:9'));
   assert.ok(all.colors.includes('navy'));
   const hair = (await t.mcp('search_assets', { category: 'hairstyle', query: 'bob' })).items;
   assert.ok(hair.length && hair.every((i) => i.category === 'hairstyle'));
   assert.ok((await t.mcp('search_assets', { category: 'clothing', limit: 5 })).more);
   await t.mcpRefused(/no category/, 'search_assets', { category: 'nope' });
+  assert.ok((await t.mcp('search_assets', { query: 'gothic coat' })).items.length, 'found by what’s in its id, too');
   const seen = await t.tool('search_assets', { query: 'coat', thumbnails: true });
   assert.ok(seen.content.some((c) => c.type === 'image' && c.mimeType === 'image/webp'));
 
   const traits = { hairstyle: hair[0].id, top: { item: 'top-shirt', color: 'navy' } };
   const c = await t.mcp('create_character', { name: 'Vex', style: 'anime', traits, note: 'sleeves rolled up' });
-  assert.deepEqual([c.style, c.note, !!c.page], ['anime', 'sleeves rolled up', true]);
+  assert.deepEqual([c.style, c.note, !!c.page], ['Anime', 'sleeves rolled up', true]);
   assert.match(c.prompt, /sleeves rolled up/);
   await t.mcpRefused(/no "nope" in eyewear/, 'update_character', { id: c.id, traits: { eyewear: 'nope' } });
-  assert.equal((await t.mcp('update_character', { id: c.id, style: 'photorealism', traits: { top: null } })).style, 'photorealism');
+  assert.equal((await t.mcp('update_character', { id: c.id, style: 'photorealism', traits: { top: null } })).style, 'Photorealism');
+  await t.mcp('save_style', { name: 'Chalk', description: 'dusty pastel' });
+  await t.mcp('save_style', { style: 'chalk', description: 'dusty chalk' });
+  await t.mcpRefused(/describe the style/, 'save_style', { name: 'Nothing' });
+  assert.ok((await t.mcp('search_assets')).styles.some((s) => s.style === 'Chalk' && s.own && s.description === 'dusty chalk'));
+  const drawn = await t.mcp('update_character', { id: c.id, style: 'Chalk', format: 'full-body' });
+  assert.deepEqual([drawn.style, drawn.format, drawn.aspect_ratio], ['Chalk', 'full-body', '2:3']);
+  assert.match(drawn.prompt, /Chalk: dusty chalk/);
   const g = await t.mcp('get_character', { id: c.id });
   assert.ok(!g.traits.some((x) => x.category === 'top'));
   assert.equal((await t.call('GET', g.references[0])).status, 200);

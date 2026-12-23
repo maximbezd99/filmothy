@@ -1,4 +1,4 @@
-use super::generation::Generation;
+use super::{character::OwnStyle, generation::Generation};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -283,6 +283,9 @@ pub struct Index {
     pub tags: Vec<Tag>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zones: Vec<Zone>,
+    /// The user's own, for characters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub styles: Vec<OwnStyle>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub generations: Vec<Generation>,
     /// Never empty.

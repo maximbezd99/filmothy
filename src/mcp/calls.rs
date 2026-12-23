@@ -57,9 +57,10 @@ pub async fn call(s: &Shared, name: &str, a: Value) -> Result<Value> {
         "timeline_levels" => timeline::levels(s, read(a)?).await,
         "render_timeline" => timeline::render(s, read(a)?).await,
         "check_render" => timeline::check(s, read(a)?).await,
-        "search_assets" => character::search(s, read(a)?),
+        "search_assets" => character::search(s, read(a)?).await,
         "create_character" => character::create(s, read(a)?).await,
         "update_character" => character::update(s, read(a)?).await,
+        "save_style" => character::save_style(s, read(a)?).await,
         "get_character" => character::get(s, read(a)?).await,
         _ => Err(Error::invalid(format!("unknown tool `{name}`"))),
     }

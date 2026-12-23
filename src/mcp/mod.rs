@@ -56,9 +56,9 @@ Sounds (music, voices) are items too, added like images (add_image_from_url, add
 is a video edit made of items on the board: create_timeline, then edit_timeline to put items on its tracks as clips \
 (nothing is copied: a clip names its item). Check your work before rendering: get_timeline says what's where, \
 view_timeline shows frames as they'll render, timeline_levels says how loud it is; render_timeline makes the video.\n\
-A character is put together from a catalogue of features (body, face, hair, clothes, accessories) and a style: \
-search_assets finds features, create_character and update_character choose them, and get_character gives the finished \
-prompt, to pass to generate_image as it is (aspect ratio 16:9) or to use elsewhere."
+A character is put together from a catalogue of features (body, face, hair, clothes, accessories), a style and a sheet format: \
+search_assets finds them, create_character and update_character choose them, and get_character gives the finished \
+prompt, to pass to generate_image as it is (with its aspect_ratio) or to use elsewhere."
     )
 }
 

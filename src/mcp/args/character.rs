@@ -1,11 +1,11 @@
-use crate::board::character::{Style, TraitInput};
+use crate::board::character::TraitInput;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use utoipa::ToSchema;
 
 #[derive(Deserialize, ToSchema)]
 pub struct SearchAssets {
-    /// Words to look for in names, descriptions and collections, e.g. "leather jacket" (all of them have to be there).
+    /// Words to look for in names, ids and descriptions, e.g. "leather jacket" (all of them have to be there).
     pub query: Option<String>,
     /// Only this category (its id, e.g. `hairstyle`), or group of categories (e.g. `clothing`).
     pub category: Option<String>,
@@ -20,8 +20,10 @@ pub struct SearchAssets {
 pub struct CreateCharacter {
     /// What it's called (shown on the board).
     pub name: Option<String>,
-    /// `photorealism` (default) or `anime`.
-    pub style: Option<Style>,
+    /// How it's drawn: `photorealism` (default), `anime`, or the name of one of the user's own styles.
+    pub style: Option<String>,
+    /// What the sheet shows (default `portrait-and-body`), e.g. `turnaround`; search_assets lists them.
+    pub format: Option<String>,
     /// What the features don't say, in words; added to the prompt, e.g. "sleeves rolled up, a scar over the left eyebrow".
     pub note: Option<String>,
     /// For each category id: a feature's id, or {item, color?}. color: a colour name or `auto`.
@@ -45,8 +47,10 @@ pub struct CreateCharacter {
 pub struct UpdateCharacter {
     /// The character's item id.
     pub id: String,
-    /// `photorealism` or `anime`.
-    pub style: Option<Style>,
+    /// `photorealism`, `anime`, or the name of one of the user's own styles.
+    pub style: Option<String>,
+    /// What the sheet shows, e.g. `turnaround`.
+    pub format: Option<String>,
     /// What the features don't say, in words (replaces what was there; empty: nothing).
     pub note: Option<String>,
     /// For each category id to change: a feature's id, or {item?, color?}, or null to take it off.
@@ -59,4 +63,14 @@ pub struct UpdateCharacter {
     /// Choose everything at random first.
     #[serde(default)]
     pub random: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SaveStyle {
+    /// The name (or id) of the user's own style to change. Omit to make a new one.
+    pub style: Option<String>,
+    /// Its name, or its new one. A new style needs it.
+    pub name: Option<String>,
+    /// What it looks like, in words, e.g. "loose ink lines on rough paper, muted watercolour". A new style needs it.
+    pub description: Option<String>,
 }

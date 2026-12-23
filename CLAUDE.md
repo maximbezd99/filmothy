@@ -11,8 +11,8 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 | Layer | What it is |
 |---|---|
 | `src/media/` | Files: thumbnails, keyframes, and `src/media/render/`, which turns a timeline's `Plan` into pictures and sound through ffmpeg. Knows nothing of boards. |
-| `src/packs.rs`, `packs/` | The catalogue characters are put together from (`packs/characters/`), built into the binary. |
-| `src/board/` | A board on disk and its rules, with no network or threads. `src/board/timeline/` has the edits (`ops.rs`), their placing (`place.rs`, `group.rs`) and what must hold (`check.rs`). `src/board/character/` has what goes together (`choose.rs`) and the prompt (`prompt.rs`). |
+| `src/packs.rs`, `packs/` | The catalogue characters are put together from, with the styles and sheet formats there are (`packs/characters/`), built into the binary. |
+| `src/board/` | A board on disk and its rules, with no network or threads. `src/board/timeline/` has the edits (`ops.rs`), their placing (`place.rs`, `group.rs`) and what must hold (`check.rs`). `src/board/character/` has what goes together (`choose.rs`), the user's own styles (`styles.rs`) and the prompt (`prompt.rs`). |
 | `src/openrouter/` | OpenRouter's API: images, videos, embeddings, signing in. |
 | `src/app/` | The open board and everything around it, in one `AppState`: sync, search, generating, `src/app/timelines/`. |
 | `src/http/`, `src/mcp/` | The two ways in. Both only translate, then call `AppState`. |

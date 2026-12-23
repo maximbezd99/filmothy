@@ -11,17 +11,16 @@ export function dot(pack, color) {
   return d;
 }
 
-// `choose(traits, label)`: change these, as PATCH /api/characters/{id} takes them.
+// `root`: where they're shown. `choose(traits, label)`: change these, as PATCH /api/characters/{id} takes them.
 export class Items {
-  constructor(pack, choose) {
+  constructor(root, pack, choose) {
     this.pack = pack;
     this.choose = choose;
-    this.root = el('div', 'chr-main');
+    this.root = root;
     this.category = null;    // the one shown; null: search results
     this.traits = {};        // what's chosen
     this.tiles = [];         // { node, category, item }; no item: None
     this.colors = el('div', 'chr-extra');
-    this.collections = new Map(pack.collections.map((c) => [c.id, c.label]));
   }
 
   show(title, category, tiles) {
@@ -34,13 +33,12 @@ export class Items {
   }
 
   showCategory(category) {
-    const about = (item) => this.collections.get(item.collection);
-    this.show(category.label, category, [this.none(category), ...category.items.map((item) => this.tile(category, item, about(item)))]);
+    this.show(category.label, category, [this.none(category), ...category.items.map((item) => this.tile(category, item))]);
   }
 
   showFound(words) {
     const fits = (category, item) => {
-      const text = [category.label, item.label, item.prompt, this.collections.get(item.collection)].join(' ').toLowerCase();
+      const text = [category.label, item.label, item.prompt, item.id].join(' ').toLowerCase();
       return words.every((w) => text.includes(w));
     };
     const found = this.pack.categories.flatMap((c) => c.items.filter((item) => fits(c, item)).map((item) => [c, item]));
@@ -63,7 +61,8 @@ export class Items {
     });
     const pic = el('span', 'chr-tile-pic');
     pic.append(el('img', '', { src: thumbUrl(this.pack, item.id), alt: '', loading: 'lazy' }));
-    node.append(pic, el('span', 'chr-tile-name', item.label), el('small', '', about || ''));
+    node.append(pic, el('span', 'chr-tile-name', item.label));
+    if (about) node.append(el('small', '', about));
     return { node, category, item };
   }
 

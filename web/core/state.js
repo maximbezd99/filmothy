@@ -3,7 +3,7 @@
 
 export const state = {
   home: '',                     // the user's home folder, to show paths short
-  board: null,                  // the open board: { path, name, pages, tags, zones, jobs, rev }
+  board: null,                  // the open board: { path, name, pages, tags, zones, styles, jobs, rev }
   boardRev: 0,                  // the revision `all` is at
   currentPage: null,            // id of the page that's shown
   all: new Map(),               // id -> item, on every page

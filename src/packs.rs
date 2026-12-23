@@ -1,5 +1,5 @@
 //! Asset packs: catalogues of things to choose from, each with the words a prompt says it in and a
-//! picture. They're built into the app from `packs/<id>/`: `pack.json`, and `thumbs/<item>.webp`,
+//! picture, and the styles and formats to draw what's chosen in. They're built into the app from `packs/<id>/`: `pack.json`, and `thumbs/<item>.webp`,
 //! 256 px wide. After changing one, raise its `version`: browsers keep pictures by it.
 
 use serde::{Deserialize, Serialize};
@@ -15,14 +15,89 @@ pub struct Pack {
     pub id: String,
     pub name: String,
     pub version: u32,
+    /// The first is a new character's.
+    pub styles: Vec<Style>,
+    /// The first is a new character's.
+    pub formats: Vec<Format>,
     /// The colours items can be given.
     pub colors: Vec<Swatch>,
     /// Categories that belong together, in order.
     pub groups: Vec<Named>,
-    /// Sets of items made in one look.
-    pub collections: Vec<Named>,
     /// In the order a prompt says them.
     pub categories: Vec<Category>,
+}
+
+/// A way of drawing: it changes nothing about who is drawn.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Style {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub look: Look,
+}
+
+/// A style, in words for the prompt.
+#[derive(Serialize, Deserialize, Clone, ToSchema)]
+pub struct Look {
+    pub rendering: Rendering,
+    /// How to read what was chosen.
+    pub interpretation: String,
+    pub exclusions: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, ToSchema)]
+pub struct Rendering {
+    pub medium: String,
+    pub materials: String,
+    pub lighting: String,
+    pub background: String,
+    pub camera: String,
+}
+
+/// What a sheet shows of a character, and where.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Format {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    /// The shape to generate it in, e.g. `16:9`.
+    pub aspect_ratio: String,
+    /// The whole of it, in words for the prompt.
+    pub canvas: String,
+    /// What's between the views, in words for the prompt. Missing: there's one view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<String>,
+    pub views: Vec<SheetView>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SheetView {
+    /// Its name in the prompt.
+    pub id: String,
+    pub figure: Figure,
+    /// Left, top, width and height, as parts of the sheet's.
+    pub at: [f64; 4],
+    /// What it shows, in words for the prompt.
+    pub framing: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Figure {
+    /// Head and shoulders.
+    Portrait,
+    /// Head and shoulders, for the expression.
+    Face,
+    /// From head to toe.
+    Front,
+    Side,
+    Back,
+}
+
+impl Figure {
+    pub fn is_whole(self) -> bool {
+        matches!(self, Figure::Front | Figure::Side | Figure::Back)
+    }
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -59,8 +134,6 @@ pub struct Category {
 pub struct Asset {
     pub id: String,
     pub label: String,
-    /// The collection it's from.
-    pub collection: String,
     /// What a prompt says.
     pub prompt: String,
     /// Set if its colour can be chosen.
@@ -80,6 +153,14 @@ pub struct AssetColor {
 }
 
 impl Pack {
+    pub fn style(&self, id: &str) -> Option<&Style> {
+        self.styles.iter().find(|s| s.id == id)
+    }
+
+    pub fn format(&self, id: &str) -> Option<&Format> {
+        self.formats.iter().find(|f| f.id == id)
+    }
+
     pub fn category(&self, id: &str) -> Option<&Category> {
         self.categories.iter().find(|c| c.id == id)
     }

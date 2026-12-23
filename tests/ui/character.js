@@ -1,39 +1,8 @@
 // Characters: the card, its window, undo, and generating one.
-const { PHONE, api, errors, newPage, ok, openBoard, run, shot } = require('./browser');
+const { PHONE, api, errors, ok, openBoard, run, shot } = require('./browser');
+const { characterOn, open, until, waitForImages, waitForWindow } = require('./character-kit');
 
 const IMAGES = '**/api/images/generate';
-const model = (id, name, aspect_ratios, cost) => ({
-  id, name, aspect_ratios, created: 1, description: '', max_references: 0, min_references: 0,
-  price: { per_image: cost, unit: 'image', unit_cost: cost },
-});
-const MODELS = [
-  model('google/gemini-3.1-flash-image', 'Google: Nano', ['1:1', '16:9'], 0.04),
-  model('x/wide', 'X: Wide', ['16:9'], 0.11),
-  model('x/square', 'X: Square', ['1:1'], 0.01),
-];
-
-async function open(options) {
-  const page = await newPage({ viewport: { width: 1280, height: 860 }, ...options });
-  await page.route('**/api/images/models', (route) => route.fulfill({ json: MODELS }));
-  await openBoard(page);
-  return page;
-}
-
-const itemsOf = (page, kind) => page.evaluate((kind) => [...moodboard.items.values()].filter((it) => it.kind === kind), kind);
-const characterOn = async (page) => (await itemsOf(page, 'character'))[0];
-
-// The character, once `fits(it)`; null if that takes over 2 s.
-async function until(page, fits) {
-  for (let n = 0; n < 40; n++) {
-    const it = await characterOn(page);
-    if (it && fits(it.character)) return it;
-    await page.waitForTimeout(50);
-  }
-  return null;
-}
-
-const waitForWindow = (page) => page.waitForSelector('.chr-modal .chr-tile');
-
 async function edit(page) {
   await page.click('.chr-btn:has-text("Edit")');
   await waitForWindow(page);
@@ -42,12 +11,17 @@ async function edit(page) {
 async function checkChoosing(page) {
   await page.click('#add-character');
   await waitForWindow(page);
-  ok('added, and its window opens', !!(await characterOn(page)) && (await page.$$('.chr-cat')).length === 59);
+  const rows = await page.$$eval('.chr-cat', (all) => all.map((row) => (
+    row.querySelector('.chr-cat-words span').textContent + (row.matches('.on') ? '*' : '')
+  )));
+  const first = rows.slice(0, 3).join() === 'Style*,Format,Gender';
+  ok('added, and its window opens, at the style', !!(await characterOn(page)) && rows.length === 61 && first, rows);
   await page.click('.chr-cat:has-text("Hairstyle")');
   await page.waitForTimeout(400);
   const { character } = await characterOn(page);
   await page.click('.chr-tile:nth-child(6)');
   const chosen = await until(page, (c) => c.traits.hairstyle.item !== character.traits.hairstyle.item);
+  ok('nothing beneath the items but their names', !(await page.$('.chr-items small')));
   ok('an item chosen', !!chosen && (await page.$$('.chr-tile.on')).length === 1);
   await page.click('.chr-colors button[title^="purple"]');
   ok('its colour', !!(await until(page, (c) => c.traits.hairstyle.color === 'purple')));
@@ -72,7 +46,8 @@ async function checkSearchAndRandom(page) {
   const found = await until(page, (c) => c.traits.outerwear);
   ok('chosen from the search', !!found && (await page.inputValue('.chr-find')) === 'gothic frock coat');
   await shot(page, 'search');
-  await page.click('.chr-modal .chr-styles button:has-text("Anime")');
+  await page.click('.chr-cat:has-text("Style")');
+  await page.click('.chr-style-pick:has-text("Anime")');
   ok('style', !!(await until(page, (c) => c.style === 'anime')));
   await page.fill('.chr-notes', 'a scar');
   await page.click('.chr-modal .chr-pill:has-text("Randomize")');
@@ -106,14 +81,10 @@ async function checkCard(page) {
   ok('dragged by its pictures', (await characterOn(page)).x > before.x + 20);
   await page.dblclick('.chr-pic:nth-child(3)');
   await waitForWindow(page);
-  ok('double click opens that category', !!(await page.$('.chr-modal .chr-cat.on')));
+  const [title, on] = await page.evaluate(() => ['.chr-m-title', '.chr-cat.on span span'].map((part) => document.querySelector(part)?.textContent));
+  ok('double click opens that category', title === on && !['Style', 'Format'].includes(on), [title, on]);
   await page.keyboard.press('Escape');
 }
-
-const waitForImages = async (page, n) => {
-  await page.waitForFunction((n) => [...moodboard.items.values()].filter((it) => it.kind === 'image').length >= n, n);
-  return itemsOf(page, 'image');
-};
 
 // From the card: in the sheet's shape, once for a double click, each where there's room.
 async function checkGenerating(page) {
@@ -128,7 +99,6 @@ async function checkGenerating(page) {
   await page.dblclick('.chr .chr-go-main');
   await page.waitForSelector('.generating');
   await page.waitForTimeout(400);
-  await shot(page, 'generating');
   const shown = await page.evaluate(() => {
     const all = document.querySelectorAll('.generating'), { offsetWidth: w, offsetHeight: h } = all[0];
     return {
@@ -136,6 +106,7 @@ async function checkGenerating(page) {
       panel: !document.querySelector('#gen').hidden, selected: String(getSelection()),
     };
   });
+  await shot(page, 'generating');
   ok('no text selected by it', !shown.selected);
   const right = shown.n === 1 && Math.abs(shown.ratio - 16 / 9) < 0.02 && shown.says === 'Character · Anime' && !shown.panel;
   ok('a placeholder in its shape, that says who it is; no panel', right, shown);

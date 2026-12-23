@@ -90,6 +90,7 @@ impl Views {
             removed,
             tags: b.tags(),
             zones: b.zones(),
+            styles: b.styles(),
             pages: b.pages(),
             jobs,
         };

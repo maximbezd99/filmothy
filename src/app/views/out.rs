@@ -1,6 +1,6 @@
 //! What the REST API returns. Its OpenAPI description is made from these, `///` text included.
 
-use crate::board::{Generation, Item, Page, Tag, Zone, character::Character, timeline::Timeline};
+use crate::board::{Generation, Item, Page, Tag, Zone, character::{Character, OwnStyle}, timeline::Timeline};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use utoipa::ToSchema;
@@ -95,6 +95,9 @@ pub struct BoardOut<'a> {
     /// Zones: rectangles that give their tag to the items in them (see `zone_tags` on those).
     #[schema(value_type = Vec<Zone>)]
     pub zones: &'a [Zone],
+    /// Styles of the user's own, for characters.
+    #[schema(value_type = Vec<OwnStyle>)]
+    pub styles: &'a [OwnStyle],
     /// The board's pages, in order (at least one). Each item has a `page` id.
     #[schema(value_type = Vec<Page>)]
     pub pages: &'a [Page],

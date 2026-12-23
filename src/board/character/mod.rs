@@ -1,11 +1,13 @@
-//! Characters: each is an item whose file says what was chosen for it from an asset pack, and what the
-//! user has to add. It comes to a prompt, to generate the character with.
+//! Characters: each is an item whose file says what was chosen for it from an asset pack, how it's
+//! drawn, and what the user has to add. It comes to a prompt, to generate the character with.
 
 mod choose;
 mod prompt;
+mod styles;
 
 pub use choose::{Change, TraitInput, category};
 pub use prompt::prompt;
+pub use styles::{OwnStyle, StylePatch};
 
 use super::names::{relative, unique_path};
 use super::{Board, CHARACTER_SHAPE, CHARACTERS_DIR, Item, Kind, Place, sanitize};
@@ -14,25 +16,18 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs};
 use utoipa::ToSchema;
 
-/// How a character is drawn.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum Style {
-    /// A photograph.
-    #[default]
-    Photorealism,
-    /// Japanese animation.
-    Anime,
-}
-
 /// What was chosen for a character.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ToSchema)]
 pub struct Character {
     /// The asset pack it's made from, and that pack's version when it was last changed.
     pub pack: String,
     pub pack_version: u32,
-    #[serde(default)]
-    pub style: Style,
+    /// The id of one of the pack's styles, or of the board's own.
+    #[serde(default = "first_style")]
+    pub style: String,
+    /// What the sheet shows: the id of one of the pack's formats.
+    #[serde(default = "first_format")]
+    pub format: String,
     /// What was chosen in each category (by its id); nothing: not in here.
     #[serde(default)]
     pub traits: BTreeMap<String, Trait>,
@@ -49,6 +44,14 @@ pub struct Trait {
     /// The colour's name, or `auto` (the model chooses). Missing: it can't be coloured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+fn first_style() -> String {
+    "photorealism".into()
+}
+
+fn first_format() -> String {
+    "portrait-and-body".into()
 }
 
 pub fn parse(text: &str) -> Result<Character> {

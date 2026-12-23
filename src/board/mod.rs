@@ -79,7 +79,7 @@ impl Board {
         let is_new = !index_path.exists();
         let index = if is_new {
             Index {
-                version: 1, items: vec![], tags: vec![], zones: vec![], generations: vec![], pages: vec![],
+                version: 1, items: vec![], tags: vec![], zones: vec![], styles: vec![], generations: vec![], pages: vec![],
                 frames_version: crate::media::keyframes::VERSION,
             }
         } else {

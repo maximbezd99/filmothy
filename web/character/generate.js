@@ -1,5 +1,5 @@
-// Generating a character's reference sheet beside its card. Its prompt is written for one shape, so
-// there's nothing to choose but the model.
+// Generating a character's reference sheet beside its card. Its format says the shape, so there's
+// nothing to choose but the model.
 
 import { animateTo } from '../board/view.js';
 import { boxes } from '../core/space.js';
@@ -11,19 +11,18 @@ import { ratio } from '../lib/models.js';
 import { toast } from '../ui/dom.js';
 import { signInModal } from '../ui/sign-in.js';
 import { viewOf } from './edit.js';
-import { SHAPE, current, load } from './model.js';
-import { styleName } from './parts.js';
+import { current, load } from './model.js';
 
-const WIDTH = 480, GAP = 40;   // board units: the picture's width, and what's kept free around it
+const AREA = 480 * 270, GAP = 40;   // board units: the picture's size in any shape, and what's kept free around it
 const EDGE = 24;               // px between it and the window's edges
 const TWICE = 700;             // ms in which a second press is a double click: it makes, and costs, one
 
 // Beside the card, then down, then further right.
-function freePlace(it, h) {
+function freePlace(it, w, h) {
   const taken = [...boxes].filter(([id]) => id !== it.id).map(([, b]) => b);
-  for (let x = it.x + it.w + GAP; ; x += WIDTH + GAP) {
+  for (let x = it.x + it.w + GAP; ; x += w + GAP) {
     for (let y = it.y; y < it.y + 3 * (h + GAP);) {
-      const spot = { x0: x, y0: y, x1: x + WIDTH, y1: y + h }, hit = taken.filter((b) => inside(b, spot));
+      const spot = { x0: x, y0: y, x1: x + w, y1: y + h }, hit = taken.filter((b) => inside(b, spot));
       if (!hit.length) return spot;
       y = Math.max(...hit.map((b) => b.y1)) + GAP;
     }
@@ -42,9 +41,9 @@ function reveal(b) {
 async function sheetOf(id) {
   const view = await viewOf(id), it = state.items.get(id);
   if (!it) return null;
-  const { prompt, aspect_ratio: aspect } = view, h = Math.round(WIDTH / ratio(aspect)), spot = freePlace(it, h);
-  const title = `${view.name || 'Character'} · ${styleName(view.character.style)}`;
-  return { spot, job: { prompt, aspect, title, refs: [], model: current()?.id, at: { x: spot.x0 + WIDTH / 2, y: spot.y0 + h / 2 } } };
+  const { prompt, aspect_ratio: aspect } = view, w = Math.round(Math.sqrt(AREA * ratio(aspect))), h = Math.round(w / ratio(aspect));
+  const spot = freePlace(it, w, h), title = `${view.name || 'Character'} · ${view.style_name}`;
+  return { spot, w, job: { prompt, aspect, title, refs: [], model: current(aspect)?.id, at: { x: spot.x0 + w / 2, y: spot.y0 + h / 2 } } };
 }
 
 const starting = new Set();   // ids of characters
@@ -55,10 +54,10 @@ export async function generate(id) {
   try {
     await load();
     if (!gen.settings.openrouter.connected) return signInModal(() => generate(id));
-    if (!current()) return toast(`No model makes ${SHAPE} pictures. Open it in the generator to use another shape.`, 5000);
     const sheet = await sheetOf(id);
     if (!sheet) return;
-    generateImage({ ...sheet.job, w: WIDTH, exact: true });
+    if (!sheet.job.model) return toast(`No model makes ${sheet.job.aspect} pictures. Choose another format.`, 5000);
+    generateImage({ ...sheet.job, w: sheet.w, exact: true });
     reveal(sheet.spot);
   } catch (err) {
     toast('Couldn’t generate: ' + err.message);
