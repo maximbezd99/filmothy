@@ -1,6 +1,6 @@
 // What the card maker is asked for: all it needs to draw an item, or a zone's name, without the page.
 
-import { fileUrl, filesUrl } from '../core/api.js';
+import { fileUrl, filesUrl, imageUrl } from '../core/api.js';
 import { state } from '../core/state.js';
 import { clockTime } from '../lib/format.js';
 import { pictureHeight } from '../lib/geometry.js';
@@ -33,8 +33,10 @@ function pictureOf(it, need) {
   const file = it.kind === 'video' ? it.poster : it.kind !== 'text' && it.file;
   if (!file) return {};
   const w = need <= 480 ? 480 : need <= 960 || it.kind === 'video' ? 960 : 1920;
-  if (it.kind === 'image' && (!it.iw || w >= it.iw)) return { url: fileUrl(file) };
-  return { url: filesUrl(file, w), fallback: fileUrl(file) };
+  if (it.kind === 'video') return { url: filesUrl(file, w), fallback: fileUrl(file) };
+  // With the file's version: a deleted one's name can be used again, for another picture.
+  if (!it.iw || w >= it.iw) return { url: imageUrl(it) };
+  return { url: imageUrl(it, w), fallback: imageUrl(it) };
 }
 
 export const nameFont = () => `600 12.5px ${theme.font}`;

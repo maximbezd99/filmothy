@@ -54,6 +54,7 @@ The board's implicit rules, written down, and how each is known to hold.
 | Rule | Status |
 |---|---|
 | A page that only ever asks `?since=` has exactly what a page loading the whole board has, made anew from nothing. | Tested, after every kind of change (text edits on disk, keyframes and posters, generations landing, zones moved), plus a 400-item board on two pages. Counterexamples, fixed: an item that was not moved but whose other places changed was given the previous item's zone tags; a change to one place of a file didn't send its other places again (`regression_long_text_shown_then_moved_to_page`, `regression_zone_undo_page_then_show_on`). |
+| A picture is shown by its file's name and version. | Tested (tests/ui/same-name.js). Counterexample, fixed: a new picture with a deleted one's file name was drawn as the deleted one. |
 | The page and the server agree on which items each zone holds. | Tested against the page's own code from web/. Counterexample (a50a803, fixed earlier): a text ending in a line break was measured one line taller by the server. |
 | What `/api/board` says of an item is what `/api/items/{id}` says. | Tested |
 | The page names all its files at once and browsers keep them until the app is updated, so on a slow link their number and how deeply they import each other cost next to nothing. | Tested (tests/api/ui.test.js). Counterexample, fixed: split into twice as many files, the page took 1.6 s to load instead of 1.1 s with 150 ms round trips. |

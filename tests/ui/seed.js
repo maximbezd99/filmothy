@@ -23,8 +23,8 @@ const uint32 = (n) => {
   return bytes;
 };
 
-// A PNG of soft stripes.
-function png(width, height, hue) {
+// `valueAt(x, y, c)`: how much red (c = 0), green (1) or blue (2) there is, up to 255.
+function png(width, height, valueAt) {
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type), data]);
     return Buffer.concat([uint32(data.length), body, uint32(crc(body))]);
@@ -32,13 +32,14 @@ function png(width, height, hue) {
   const bitDepth = 8, rgb = 2, header = Buffer.concat([uint32(width), uint32(height), Buffer.from([bitDepth, rgb, 0, 0, 0])]);
   const rowLength = 1 + width * 3, pixels = Buffer.alloc(height * rowLength);
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let c = 0; c < 3; c++) {
-    pixels[y * rowLength + 1 + x * 3 + c] = 128 + 90 * Math.sin(x / 60 + y / (40 + c * 9) + hue + c * 2);
+    pixels[y * rowLength + 1 + x * 3 + c] = valueAt(x, y, c);
   }
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   return Buffer.concat([
     signature, chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(pixels)), chunk('IEND', Buffer.alloc(0)),
   ]);
 }
+const stripes = (hue) => (x, y, c) => 128 + 90 * Math.sin(x / 60 + y / (40 + c * 9) + hue + c * 2);
 
 function textOf(n) {
   const words = range(2 + (n * 7) % 30).map((i) => WORDS[(n * 5 + i * 3) % WORDS.length]).join(' ');
@@ -55,7 +56,7 @@ exports.seed = async (base) => {
   };
   await post('/api/create', '{"name":"large"}');
 
-  const images = range(8).map((i) => png([1200, 900, 640][i % 3], [800, 900, 960][i % 3], i));
+  const images = range(8).map((i) => png([1200, 900, 640][i % 3], [800, 900, 960][i % 3], stripes(i)));
   const clip = fs.readFileSync(path.join(__dirname, '../files/clip.mp4'));
   const skippedBox = (i) => Buffer.from([0, 0, 0, 9, ...Buffer.from('free'), i]);   // (makes each clip a different MP4)
   const clips = range(6).map((i) => Buffer.concat([clip, skippedBox(i)]));
@@ -82,3 +83,4 @@ exports.seed = async (base) => {
   }
   throw Error('the videos got no stills in 2 minutes');
 };
+exports.png = png;
