@@ -1,14 +1,20 @@
-//! The macOS app (`cargo app`): the same server, in a window of its own.
+//! The app (`cargo app`): the same server, in a window of its own.
 
-use muda::{AboutMetadata, Menu, PredefinedMenuItem as Item, Submenu};
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod system;
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod system;
+
+use std::rc::Rc;
 use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
-    platform::macos::WindowBuilderExtMacOS,
-    window::WindowBuilder,
+    window::{Fullscreen, WindowBuilder},
 };
-use wry::{NewWindowResponse, WebViewBuilder};
+use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 /// A web view opens no tabs of its own: what the page opens in one goes to the browser.
 const LINKS_TO_BROWSER: &str = r#"(() => {
@@ -28,19 +34,27 @@ const LINKS_TO_BROWSER: &str = r#"(() => {
 
 /// `runtime` may be running the server: it's kept until the window closes.
 pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
+    if system::shown_already(&url) {
+        std::process::exit(0);
+    }
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title("Filmothy")
-        .with_title_hidden(true)
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
-        .with_min_inner_size(LogicalSize::new(480.0, 360.0))
-        .build(&event_loop)
-        .expect("couldn't open a window");
+        .with_min_inner_size(LogicalSize::new(480.0, 360.0));
+    let window = Rc::new(system::styled(window, &url).build(&event_loop).expect("couldn't open a window"));
+    let mut context = WebContext::new(system::web_data());
     let home = url.clone();
-    let webview = WebViewBuilder::new()
+    let framed = window.clone();
+    let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(url)
         .with_initialization_script(LINKS_TO_BROWSER)
-        .with_ipc_handler(|r| open_in_browser(r.body()))
+        .with_initialization_script(system::SCRIPT)
+        .with_ipc_handler(move |r| match r.body().as_str() {
+            "fullscreen" => framed.set_fullscreen(Some(Fullscreen::Borderless(None))),
+            "windowed" => framed.set_fullscreen(None),
+            link => open_in_browser(link),
+        })
         .with_navigation_handler(move |to| {
             let here = to == home || to.starts_with(&format!("{home}/")) || to.starts_with("about:") || to.starts_with("blob:");
             if !here {
@@ -55,15 +69,15 @@ pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
         .with_autoplay(true)
         .with_accept_first_mouse(true)
         .with_devtools(true)
-        .build(&window)
-        .expect("couldn't show the board in the window");
-    let menu = menu();
+        .build(&*window)
+        .unwrap_or_else(|e| system::no_web_view(&e));
+    let started = system::at_start();
 
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
-        let _keep = (&window, &webview, &runtime);
+        let _keep = (&window, &webview, &context, &runtime);
         match event {
-            Event::NewEvents(StartCause::Init) => menu.init_for_nsapp(),
+            Event::NewEvents(StartCause::Init) => started(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             _ => {}
         }
@@ -72,40 +86,6 @@ pub fn show(url: String, runtime: tokio::runtime::Runtime) -> ! {
 
 fn open_in_browser(url: &str) {
     if url.starts_with("http://") || url.starts_with("https://") {
-        let _ = std::process::Command::new("open").arg(url).spawn();
+        crate::run::open_browser(url);
     }
-}
-
-/// Without an Edit menu, copy, paste and undo don't work in a web view.
-fn menu() -> Menu {
-    let about = AboutMetadata { name: Some("Filmothy".into()), version: Some(env!("CARGO_PKG_VERSION").into()), ..Default::default() };
-    let app = Submenu::with_items("Filmothy", true, &[
-        &Item::about(None, Some(about)),
-        &Item::separator(),
-        &Item::services(None),
-        &Item::separator(),
-        &Item::hide(None),
-        &Item::hide_others(None),
-        &Item::show_all(None),
-        &Item::separator(),
-        &Item::quit(None),
-    ]);
-    let edit = Submenu::with_items("Edit", true, &[
-        &Item::undo(None),
-        &Item::redo(None),
-        &Item::separator(),
-        &Item::cut(None),
-        &Item::copy(None),
-        &Item::paste(None),
-        &Item::select_all(None),
-    ]);
-    let view = Submenu::with_items("View", true, &[&Item::fullscreen(None)]);
-    let window = Submenu::with_items("Window", true, &[&Item::minimize(None), &Item::maximize(None), &Item::separator(), &Item::close_window(None)]);
-    let menu = Menu::new();
-    let window = window.expect("menu");
-    for m in [&app.expect("menu"), &edit.expect("menu"), &view.expect("menu"), &window] {
-        menu.append(m).expect("menu");
-    }
-    window.set_as_windows_menu_for_nsapp();
-    menu
 }

@@ -1,5 +1,8 @@
 //! The environment is read here, and only here.
 
+// The app is opened from the desktop: with a console, it would show one behind its window.
+#![cfg_attr(all(windowed, windows), windows_subsystem = "windows")]
+
 use filmothy::mcp::{self, Target};
 use filmothy::run::{Env, is_running, open_browser, start_server};
 use std::{path::PathBuf, time::Duration};
@@ -66,16 +69,16 @@ enum Command {
     },
 }
 
-const IN_A_WINDOW: bool = cfg!(all(feature = "app", target_os = "macos"));
+const IN_A_WINDOW: bool = cfg!(windowed);
 
 fn main() {
     let runtime = tokio::runtime::Runtime::new().expect("couldn't start");
     let window = runtime.block_on(run());
-    #[cfg(all(feature = "app", target_os = "macos"))]
+    #[cfg(windowed)]
     if let Some(url) = window {
         filmothy::window::show(url, runtime);
     }
-    #[cfg(not(all(feature = "app", target_os = "macos")))]
+    #[cfg(not(windowed))]
     {
         let _ = window;
         // Dropped, it would wait for whatever ffmpeg is doing.

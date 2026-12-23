@@ -6,7 +6,7 @@ pub mod out;
 
 pub use item::{file_url, files_url, item_out, item_value, trashed_item};
 
-use crate::board::{Board, Changes, display_path};
+use crate::board::{Board, Changes};
 use item::Inputs;
 use out::{BoardOut, JobOut};
 use serde_json::value::RawValue;
@@ -83,7 +83,7 @@ impl Views {
             }
         };
         let out = BoardOut {
-            path: display_path(b.root()),
+            path: b.root().display().to_string(),
             name: b.name(),
             rev,
             items,

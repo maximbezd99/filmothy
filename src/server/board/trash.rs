@@ -2,7 +2,7 @@
 //! What the folder holds is what's in the trash. `.deleted.json` in it says since when, and what each was.
 
 use super::{Board, FRAMES_DIR, Item, Kind, POSTERS_DIR, now, resolve_in};
-use super::names::unique_path;
+use super::names::{move_to, unique_path};
 use crate::error::{Error, Result};
 use crate::media::{mp4::video_info, sniff::{ext_of, has_ext}, thumbs};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -70,13 +70,13 @@ impl<T: Serialize + DeserializeOwned + Clone> Trash<T> {
     /// Moves `from` in, to the free place `to` in the folder.
     pub fn put(&mut self, from: &Path, to: &Path, was: T) -> Result<()> {
         fs::create_dir_all(&self.dir)?;
-        fs::rename(from, to)?;
+        move_to(from, to)?;
         self.record(to.file_name().unwrap_or_default().to_string_lossy().into_owned(), was, now());
         Ok(())
     }
 
     pub fn take(&mut self, name: &str, to: &Path) -> Result<()> {
-        fs::rename(self.path(name), to)?;
+        move_to(&self.path(name), to)?;
         self.forget(name);
         Ok(())
     }

@@ -1,5 +1,5 @@
 use super::{AppState, SyncOut};
-use crate::board::{Listing, display_path};
+use crate::board::Listing;
 use std::time::{Duration, Instant};
 use tokio::time;
 
@@ -36,7 +36,7 @@ impl AppState {
             }
         }
         let app = self.app.lock().await;
-        let path = app.open.as_ref().map(|o| display_path(o.board.root()));
+        let path = app.open.as_ref().map(|o| o.board.root().display().to_string());
         SyncOut { rev: self.clock.now(), open: path.is_some(), path, ui: self.settings.ui_version.clone(), indexing: self.search.indexing() }
     }
 

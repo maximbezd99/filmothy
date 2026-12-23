@@ -8,7 +8,7 @@
 //! 1. `board`, `config`, `openrouter`: a board on disk; the app's settings; OpenRouter's API
 //! 2. `app`: the open board and everything around it, as one `AppState`
 //! 3. `http`, `mcp`: the ways in (REST and the UI; MCP)
-//! 4. `run`, `window`: starting it all; the macOS app's window
+//! 4. `run`, `window`: starting it all; the window of the apps for macOS and Windows
 
 pub mod app;
 pub mod board;
@@ -20,5 +20,5 @@ pub mod media;
 pub mod openrouter;
 pub mod packs;
 pub mod run;
-#[cfg(all(feature = "app", target_os = "macos"))]
+#[cfg(windowed)]
 pub mod window;

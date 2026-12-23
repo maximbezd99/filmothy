@@ -32,13 +32,18 @@ tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-b
 utoipa = { version = "6.0.0", features = ["preserve_order"] }
 
 [features]
-# A macOS app with a window of its own (cargo app), besides the plain server binary.
-app = ["dep:wry", "dep:tao", "dep:muda"]
+# An app for macOS or Windows with a window of its own (cargo app), besides the plain server binary.
+app = ["dep:wry", "dep:tao", "dep:muda", "dep:windows-sys", "dep:winresource"]
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 wry = { version = "0.58", optional = true, features = ["devtools"] }
 tao = { version = "0.38", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.22", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 # Decoding videos unoptimized is ~30x slower: keep it fast in debug builds too (tests, `cargo run`).
 [profile.dev.package.rusty_h264-decoder]
@@ -76,10 +81,11 @@ path = "evals/preview.rs"
 # (fetching ffmpeg for the app: see build.rs)
 sha2 = "0.11.3"
 ureq = "3"
+winresource = { version = "0.1", optional = true, default-features = false }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(windowed)'] }

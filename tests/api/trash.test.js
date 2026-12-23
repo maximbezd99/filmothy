@@ -136,3 +136,13 @@ test('after a week boards are erased, and what’s in the trash of those not ope
   assert.equal((await t.get('/api/board')).name, 'b');
   assert.equal((await t.post('/api/open', { name: 'Film 2' })).items.length, 2);
 });
+
+test('what can’t be put in the trash stays on the board as it was', async () => {
+  await t.post('/api/create', { name: 'stuck' });
+  const text = await t.text('kept', { x: 11, y: 12, caption: 'mine' });
+  fs.rmSync(t.folder('stuck', '.trash'), { recursive: true, force: true }); fs.writeFileSync(t.folder('stuck', '.trash'), 'not a folder');
+  await t.refused(400, /./, 'DELETE', '/api/items/' + text.id);
+  assert.deepEqual(await t.item(text.id), text);
+  fs.rmSync(t.folder('stuck', '.trash'));
+  await t.delete('/api/items/' + text.id);
+});

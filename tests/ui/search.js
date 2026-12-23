@@ -95,6 +95,6 @@ run(async () => {
   ok('a ring while it gets ready', /Getting the board ready to search: 0 of 1/.test(title), title);
   await page.screenshot({ path: process.env.OUT + '/3-ring.png', clip: { x: 1100, y: 0, width: 200, height: 80 } });
   await page.waitForFunction(() => !filmothy.$('#search-btn').classList.contains('indexing'), null, { timeout: 8000 });
-  ok('gone when it’s done', await buttonTitle() === 'Search (⌘F)');
+  ok('gone when it’s done', await buttonTitle() === 'Search (Ctrl+F)');
   ok('no errors', !errors.length, errors);
 });

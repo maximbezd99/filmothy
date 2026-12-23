@@ -8,7 +8,7 @@ mod props {
     use crate::common::{self, Live, large, tempdir};
     use filmothy::app::{Store, TextKeys, find_preview_image, views::item_value, wanted};
     use filmothy::board::{
-        Board, Deleted, Generation, GenerationStatus, INDEX_FILE, Index, Item, ItemPatch, KEPT_FOR, Keyframe, Kind, Place, ZonePatch, now,
+        Board, Deleted, Generation, GenerationStatus, INDEX_FILE, Index, Item, ItemPatch, KEPT_FOR, Keyframe, Kind, Place, ZonePatch, now, plain,
         sanitize, tag_name, text_height,
     };
     use filmothy::media::keyframes::{BLANK, Feat, choose};
@@ -331,6 +331,15 @@ mod props {
 
     /// Its other place's old `also_on` stayed on pages that kept up.
     #[test]
+    fn paths_as_windows_gives_them() {
+        let same = |verbatim: &str, path: &str| assert_eq!(plain(verbatim), Some(path.into()));
+        same(r"\\?\C:\Boards\Trip", r"C:\Boards\Trip");
+        same(r"\\?\UNC\nas\boards\Trip", r"\\nas\boards\Trip");
+        assert_eq!(plain("/home/me/boards"), None);
+        assert_eq!(["Contact", "com", "com0", "com10", "console"].map(|n| sanitize(n, "x")), ["Contact", "com", "com0", "com10", "console"]);
+    }
+
+    #[test]
     fn regression_long_text_shown_then_moved_to_page() {
         use Op::*;
         run_ops(&[
@@ -409,6 +418,11 @@ mod props {
             prop_assert!(n.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-'));
             prop_assert!(!n.starts_with('-') && !n.ends_with('-'));
             prop_assert_eq!(sanitize(&n, "x"), n);
+        }
+
+        #[test]
+        fn file_names_windows_keeps_for_devices(name in "(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])") {
+            prop_assert_eq!(sanitize(&name, "note"), format!("note-{name}"));
         }
 
         /// Found: a capital İ shifted the places found in the lowercased page.

@@ -226,3 +226,15 @@ test('over MCP', async () => {
   assert.equal(r.status, 'done', r.error);
   assert.equal((await t.mcp('check_render', { id: r.id })).status, 'done');
 });
+
+test('a title is shown whatever its board is called', async () => {
+  const shown = async (board) => {
+    await t.post('/api/create', { name: board });
+    const text = await t.text('Bob: 100% "done"');
+    const { id } = await t.post('/api/timelines', { ops: [{ op: 'add_clip', item: text.id }] });
+    const r = await t.call('GET', `/api/timelines/${id}/frame?t=0&width=${board.length * 20 + 200}`);
+    assert.deepEqual(JSON.parse(decodeURIComponent(r.headers.get('x-warnings') || '[]')), [], board);
+  };
+  await shown('Plain');
+  await shown("Bob's, 100% [new]; a=b");
+});

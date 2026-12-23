@@ -40,6 +40,18 @@ impl AppState {
         saved
     }
 
+    /// Before the board's folder is moved: Windows refuses while anything in it is open.
+    pub(super) fn let_go(&self) {
+        self.watch_open(None);
+        self.close_videos();
+    }
+
+    pub(super) fn close_videos(&self) {
+        if let Ok(media) = &self.media {
+            media.close();
+        }
+    }
+
     pub(super) fn show(&self, app: &mut super::App, board: Board) {
         let rev = self.clock.tick();
         let views = Views::new(&board, rev);

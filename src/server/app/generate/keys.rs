@@ -1,5 +1,4 @@
 use crate::app::AppState;
-use crate::board::display_path;
 use crate::config::{Config, write_private};
 use crate::error::{Error, ErrorKind, Result};
 use serde_json::{Value, json};
@@ -26,7 +25,7 @@ impl AppState {
     pub fn require_key(&self, config: &Config) -> Result<String> {
         self.api_key(config).map(|(k, _)| k).ok_or_else(|| {
             let msg = match config.generate.openrouter_key_file.as_ref().map(|p| (p, read_key_file(p))) {
-                Some((path, Err(e))) => format!("can't read the OpenRouter key file {}: {e}", display_path(path)),
+                Some((path, Err(e))) => format!("can't read the OpenRouter key file {}: {e}", path.display()),
                 _ => "add your OpenRouter API key first".into(),
             };
             Error::new(ErrorKind::NeedsKey, msg)
@@ -44,7 +43,7 @@ impl AppState {
                     format!("…{tail}")
                 }),
                 "from_env": key.as_ref().is_some_and(|(_, from)| *from == "env"),
-                "file": file.map(|p| display_path(p)),
+                "file": file.map(|p| p.display().to_string()),
                 "file_managed": file.is_some() && file == Config::default_key_file().as_ref(),
                 "file_error": file.and_then(|p| read_key_file(p).err()),
             },
@@ -61,7 +60,7 @@ impl AppState {
     pub async fn set_key(&self, key: Option<&str>, file: Option<&str>) -> Result<Value> {
         let file = file.map(str::trim).filter(|f| !f.is_empty()).map(crate::app::library::expand_path);
         let key = match &file {
-            Some(path) => read_key_file(path).map_err(|e| Error::invalid(format!("{}: {e}", display_path(path))))?,
+            Some(path) => read_key_file(path).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?,
             None => key.unwrap_or("").trim().to_string(),
         };
         if key.is_empty() {

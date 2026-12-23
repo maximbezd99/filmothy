@@ -2,7 +2,7 @@
 //! kept short: the full record is one `get_item` away.
 
 use crate::app::{GenerationOut, GenerationsOut, Pick, pick, views::item_value};
-use crate::board::{Board, GenerationStatus, Item, Kind, Media, Page, Tag, Zone, display_path, now};
+use crate::board::{Board, GenerationStatus, Item, Kind, Media, Page, Tag, Zone, now};
 use crate::error::{Error, Result};
 use serde_json::{Map, Value, json};
 
@@ -133,7 +133,7 @@ pub fn present_board(b: &Board) -> Value {
     let count = |page: &str, kind: Kind| b.items().iter().filter(|i| i.page == page && i.kind == kind).count();
     let mut out = json!({
         "name": b.name(),
-        "path": display_path(b.root()),
+        "path": b.root().display().to_string(),
         "pages": b.pages().iter().map(|p| {
             let mut o = json!({
                 "name": p.name,

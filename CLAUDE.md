@@ -4,7 +4,7 @@ A local mood board. One Rust binary (axum) serves the REST API, an MCP server fo
 
 ## Where things are
 
-Each layer uses only the ones above it in its list. `evals/architecture.rs` checks this for the server, `evals/web.rs` for the browser. `src/app/` is neither: it puts the Mac app together (`cargo app`).
+Each layer uses only the ones above it in its list. `evals/architecture.rs` checks this for the server, `evals/web.rs` for the browser. `src/app/` is neither: it puts the apps for macOS and Windows together (`cargo app`).
 
 **Server (`src/server/`)**
 
@@ -57,11 +57,14 @@ cargo test                                    # everything
 cargo test --release --test preview -- --ignored   # what the preview costs, on a quiet machine
 ```
 
+`cargo app` makes the app with a window of its own (`src/server/window/`), for the computer it runs on: `Filmothy.app` on a Mac with Apple Silicon; on Windows a folder with `Filmothy.exe`, which needs the Visual Studio Build Tools (C++) to build and WebView2 to run (part of Windows 11).
+
 The suites that measure motion can fail while the machine is busy. Run one again alone before looking for a bug.
 
 ## Rules
 
 - `INVARIANTS.md` says what must always hold and which test shows it. Change them together.
 - Tests are in `tests/`, never in `src/`. A failure found on random input becomes a test of its own.
+- It runs on Windows too: move a board's files with `move_to`, and take real paths from `real_path` (`src/server/board/names.rs`).
 - One way of doing each thing: no fallbacks, no second path kept for later.
 - Comments only for a why the code can't show. Change or delete them with the code.

@@ -1,8 +1,7 @@
 use super::library::{board_name, name_of};
 use super::{App, AppState, BoardSummary, JobOut, Shared};
-use crate::board::{Board, display_path};
+use crate::board::{Board, move_to, real_path};
 use crate::error::{Error, Result};
-use std::fs;
 
 impl AppState {
     pub fn boards_of(&self, app: &App) -> Vec<BoardSummary> {
@@ -11,7 +10,7 @@ impl AppState {
             let path = self.library.dir.join(&name);
             let peek = self.library.peek(&path);
             BoardSummary {
-                path: display_path(&path),
+                path: path.display().to_string(),
                 count: peek.as_ref().map_or(0, |p| p.count),
                 previews: peek.map(|p| p.previews).unwrap_or_default(),
                 opened: app.config.opened.get(&name).copied().unwrap_or(0),
@@ -74,12 +73,20 @@ impl AppState {
             return Err(Error::invalid(format!("there's already a board called \"{to}\"")));
         }
         let mut app = self.app.lock().await;
-        let root = from.canonicalize().unwrap_or(from.clone());
+        let root = real_path(&from).unwrap_or(from.clone());
         let was_open = app.open.as_ref().is_some_and(|o| o.board.root() == root);
         if to != old {
-            fs::rename(&from, &dest).map_err(|e| Error::invalid(format!("couldn't rename the board: {e}")))?;
+            if was_open {
+                self.let_go();
+            }
+            if let Err(e) = move_to(&from, &dest) {
+                if was_open {
+                    self.watch_open(Some(&root));
+                }
+                return Err(Error::invalid(format!("couldn't rename the board: {e}")));
+            }
             app.config.board_moved(&old, Some(&to));
-            if let Ok(new) = dest.canonicalize() {
+            if let Ok(new) = real_path(&dest) {
                 self.videos.board_moved(&root, &new);
             }
             match was_open {
@@ -94,9 +101,9 @@ impl AppState {
         let dir = self.library.board_dir(name)?;
         let old = name_of(&dir);
         let mut app = self.app.lock().await;
-        if app.open.as_ref().is_some_and(|o| o.board.root() == dir.canonicalize().unwrap_or(dir.clone())) {
+        if app.open.as_ref().is_some_and(|o| o.board.root() == real_path(&dir).unwrap_or(dir.clone())) {
             app.open = None;
-            self.watch_open(None);
+            self.let_go();
         }
         self.library.delete(&dir)?;
         app.config.board_moved(&old, None);

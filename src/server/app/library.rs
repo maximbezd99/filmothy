@@ -1,4 +1,4 @@
-use crate::board::{Board, Gone, Stamp, TRASH_DIR, Trash, display_path, peek::{self, Peek}};
+use crate::board::{Board, Gone, Stamp, TRASH_DIR, Trash, peek::{self, Peek}};
 use crate::error::{Error, Result};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::Mutex};
 
@@ -46,7 +46,7 @@ impl Library {
 
     pub fn create(&self, name: &str) -> Result<String> {
         let name = board_name(name)?;
-        fs::create_dir_all(&self.dir).map_err(|e| Error::invalid(format!("couldn't create the library folder {}: {e}", display_path(&self.dir))))?;
+        fs::create_dir_all(&self.dir).map_err(|e| Error::invalid(format!("couldn't create the library folder {}: {e}", self.dir.display())))?;
         if self.board_dir(&name).is_ok() {
             return Err(Error::invalid(format!("there's already a board called \"{name}\"")));
         }

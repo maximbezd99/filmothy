@@ -27,7 +27,8 @@ async fn copy_for(root: &Path, original: &Path, want: u32, workers: &Semaphore) 
     if size.width as u32 <= width {
         return None;
     }
-    let key = key_of(&original.strip_prefix(root).ok()?.to_string_lossy(), &std::fs::metadata(original).ok()?)?;
+    let rel: Vec<_> = original.strip_prefix(root).ok()?.iter().map(|part| part.to_string_lossy()).collect();
+    let key = key_of(&rel.join("/"), &std::fs::metadata(original).ok()?)?;
     let dir = root.join(DIR).join(width.to_string());
     if let Some(p) = names(key).map(|n| dir.join(n)).into_iter().find(|p| p.is_file()) {
         return Some(p);

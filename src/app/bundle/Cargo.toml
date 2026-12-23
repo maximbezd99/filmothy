@@ -1,0 +1,11 @@
+# `cargo app`: builds the board with its window (the `app` feature) and puts the app together
+# around it, for the computer it runs on. Only std: on a Mac it uses the tools every Mac has
+# (sips, iconutil, codesign).
+[package]
+name = "bundle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# (its own: not part of the board's build)
+[workspace]

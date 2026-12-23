@@ -1,6 +1,5 @@
 use super::{ApiResult, ok, raw_json};
 use crate::app::{BoardOut, BoardSummary, ErrorOut, OkOut, Shared, SyncOut};
-use crate::board::display_path;
 use axum::{
     Json,
     extract::{Path as UrlPath, Query, State},
@@ -14,8 +13,8 @@ pub async fn state(State(s): State<Shared>) -> Response {
     let app = s.app.lock().await;
     let rest = json!({
         "boards": s.boards_of(&app),
-        "home": dirs::home_dir().map(|h| display_path(&h)),
-        "library": display_path(&s.library.dir),
+        "home": dirs::home_dir().map(|h| h.display().to_string()),
+        "library": s.library.dir.display().to_string(),
         "rev": s.clock.now(),
         "trashed": s.library.trash().all().len(),
     });

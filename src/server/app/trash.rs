@@ -1,7 +1,7 @@
 //! What's been deleted: listed, put back, and erased once it has been there for `KEPT_FOR`.
 
 use super::{AppState, BoardSummary, Shared, TrashedBoard, TrashedItem, views::trashed_item};
-use crate::board::{Board, now};
+use crate::board::{Board, now, real_path};
 use crate::error::{Error, Result};
 use std::time::Duration;
 
@@ -82,7 +82,7 @@ impl AppState {
         told(self.tidy_library());
         let open = app.board().map(|b| b.root().to_path_buf());
         for dir in self.library.names().iter().map(|n| self.library.dir.join(n)) {
-            if Board::is_board(&dir) && dir.canonicalize().ok() != open && Board::trash_due(&dir, now()) {
+            if Board::is_board(&dir) && real_path(&dir).ok() != open && Board::trash_due(&dir, now()) {
                 // Opening a board tidies its trash.
                 told(Board::open(&dir).map(|_| ()));
             }

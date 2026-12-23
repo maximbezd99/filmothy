@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{fs, io, path::{Path, PathBuf}, thread, time::Duration};
+
+/// Windows takes a file by one of these names, whatever its extension, for a device.
+const DEVICES: &[&str] = &["con", "prn", "aux", "nul"];
 
 pub(super) fn hidden(p: &Path) -> bool {
     p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
@@ -15,7 +18,17 @@ pub fn sanitize(s: &str, fallback: &str) -> String {
     }
     let out: String = out.trim_matches('-').chars().take(50).collect();
     let out = out.trim_end_matches('-').to_string();
-    if out.is_empty() { fallback.to_string() } else { out }
+    match out {
+        _ if out.is_empty() => fallback.to_string(),
+        _ if is_device(&out) => format!("{fallback}-{out}"),
+        _ => out,
+    }
+}
+
+fn is_device(stem: &str) -> bool {
+    let stem = stem.to_lowercase();
+    let port = stem.strip_prefix("com").or(stem.strip_prefix("lpt"));
+    DEVICES.contains(&stem.as_str()) || port.is_some_and(|n| n.len() == 1 && n != "0" && n.as_bytes()[0].is_ascii_digit())
 }
 
 pub(super) fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
@@ -32,16 +45,39 @@ pub(super) fn relative(dir: &str, path: &Path) -> String {
     format!("{dir}/{}", path.file_name().unwrap_or_default().to_string_lossy())
 }
 
-/// Without the `\\?\` that `canonicalize` adds on Windows.
-pub fn display_path(p: &Path) -> String {
-    let s = p.to_string_lossy();
-    s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or_else(|| s.into_owned())
+/// Without the `\\?\` that Windows puts before it, which few programs understand.
+pub fn real_path(p: &Path) -> io::Result<PathBuf> {
+    let real = p.canonicalize()?;
+    Ok(real.to_str().and_then(plain).unwrap_or(real))
+}
+
+pub fn plain(verbatim: &str) -> Option<PathBuf> {
+    let path = verbatim.strip_prefix(r"\\?\")?;
+    Some(path.strip_prefix(r"UNC\").map_or_else(|| path.into(), |share| format!(r"\\{share}").into()))
 }
 
 pub fn resolve_in(root: &Path, rel: &str) -> Option<PathBuf> {
-    let root = root.canonicalize().ok()?;
-    let p = root.join(rel).canonicalize().ok()?;
+    let root = real_path(root).ok()?;
+    let p = real_path(&root.join(rel)).ok()?;
     (p.starts_with(&root) && p.is_file()).then_some(p)
+}
+
+/// Windows doesn't move what a program has open, nor a folder with something open in it.
+pub(super) fn in_use(e: &io::Error) -> bool {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    cfg!(windows) && matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION))
+}
+
+/// What's in use is mostly let go of within a moment: it's waited for, a second at most.
+pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
+    for _ in 0..20 {
+        match fs::rename(from, to) {
+            Err(e) if in_use(&e) => thread::sleep(Duration::from_millis(50)),
+            done => return done,
+        }
+    }
+    fs::rename(from, to)
 }
 
 pub fn frames_folder(video: &str) -> String {

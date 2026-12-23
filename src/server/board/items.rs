@@ -161,8 +161,13 @@ impl Board {
         match other {
             Some(other) => self.retarget(&item.id, &other),
             None => {
-                let trashed = self.throw_away(&item)?;
-                return Ok(Deleted { item, trashed });
+                return match self.throw_away(&item) {
+                    Ok(trashed) => Ok(Deleted { item, trashed }),
+                    Err(e) => {
+                        self.push(item);
+                        Err(e)
+                    }
+                };
             }
         }
         Ok(Deleted { item, trashed: None })

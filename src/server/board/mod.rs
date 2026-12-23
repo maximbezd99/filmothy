@@ -26,7 +26,7 @@ pub use model::{
     AUDIO_EXTS, AUDIO_HEIGHT, CHARACTER_SHAPE, DEFAULT_PAGE_ID, Deleted, IMAGE_EXTS, Index, Item, ItemPatch, Keyframe, Kind, Page, Place, Priority,
     TEXT_EXTS, TIMELINE_EXTS, TIMELINE_PANEL, Tag, TagColor, VIDEO_EXTS, Zone, ZonePatch, default_page_id, oldest_id, text_height,
 };
-pub use names::{display_path, frames_folder, resolve_in, sanitize};
+pub use names::{frames_folder, move_to, plain, real_path, resolve_in, sanitize};
 pub use scan::Listing;
 pub use tags::tag_name;
 pub use trash::{Gone, KEPT_FOR, TRASH_DIR, Trash};
@@ -73,7 +73,7 @@ impl Board {
         if !dir.is_dir() {
             return Err(Error::not_found("folder does not exist"));
         }
-        let root = dir.canonicalize()?;
+        let root = real_path(dir)?;
         for d in [IMAGES_DIR, VIDEOS_DIR, TEXTS_DIR, AUDIO_DIR, TIMELINES_DIR, CHARACTERS_DIR] {
             fs::create_dir_all(root.join(d))?;
         }
@@ -130,7 +130,7 @@ impl Board {
     }
 
     pub fn name(&self) -> String {
-        self.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| display_path(&self.root))
+        self.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.root.display().to_string())
     }
 
     pub fn items(&self) -> &[Item] {

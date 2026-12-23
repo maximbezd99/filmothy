@@ -10,25 +10,32 @@ use std::{
 
 /// Static GPL builds, with the x264 that rendering needs.
 const FFMPEG_VERSION: &str = "9.1";
-const FFMPEG_URL: &str = "https://ffmpeg.martin-riedl.de/download";
+const FFMPEG_TOOLS: [&str; 2] = ["ffmpeg", "ffprobe"];
 
-/// (platform, folder on the server, SHA-256 of ffmpeg.zip, of ffprobe.zip)
-const FFMPEG_BUILDS: &[(&str, &str, &str, &str)] = &[
-    ("macos-aarch64", "macos/arm64/1795207104_9.1",
-        "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+/// (platform, zip with one of the tools or both, its SHA-256)
+const FFMPEG_BUILDS: &[(&str, &str, &str)] = &[
+    ("macos-aarch64", "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+        "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1"),
+    ("macos-aarch64", "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip",
         "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd"),
-    ("macos-x86_64", "macos/amd64/1795212433_9.1",
-        "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e",
+    ("macos-x86_64", "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip",
+        "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e"),
+    ("macos-x86_64", "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffprobe.zip",
         "41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad"),
-    ("linux-x86_64", "linux/amd64/1795205506_9.1",
-        "707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e",
+    ("linux-x86_64", "https://ffmpeg.martin-riedl.de/download/linux/amd64/1795205506_9.1/ffmpeg.zip",
+        "707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e"),
+    ("linux-x86_64", "https://ffmpeg.martin-riedl.de/download/linux/amd64/1795205506_9.1/ffprobe.zip",
         "5e4c53c9c86d6371027efa83d62c2cea00e02ded0234d8cc952d06c9259e4b33"),
-    ("linux-aarch64", "linux/arm64/1795204341_9.1",
-        "e42242dd20b01cf9fe6cff1902b6e5e72be07c2b551d95abc8f332cdb0ff7d86",
+    ("linux-aarch64", "https://ffmpeg.martin-riedl.de/download/linux/arm64/1795204341_9.1/ffmpeg.zip",
+        "e42242dd20b01cf9fe6cff1902b6e5e72be07c2b551d95abc8f332cdb0ff7d86"),
+    ("linux-aarch64", "https://ffmpeg.martin-riedl.de/download/linux/arm64/1795204341_9.1/ffprobe.zip",
         "a1561aa2136bce9f51dac9b13be4480466a3031f82907d551619dcdc3b867ccc"),
+    ("windows-x86_64", "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+        "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"),
 ];
 
 fn main() {
+    windowed();
     ffmpeg();
     packs();
     println!("cargo:rerun-if-changed=src/web");
@@ -55,6 +62,21 @@ fn main() {
     }
     out += "];\n";
     fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("ui.rs"), out).unwrap();
+}
+
+/// Whether it's built as an app with a window of its own: `cfg(windowed)`.
+fn windowed() {
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if cfg!(feature = "app") && ["macos", "windows"].contains(&os.as_str()) {
+        println!("cargo:rustc-cfg=windowed");
+    }
+    #[cfg(feature = "app")]
+    if os == "windows" {
+        let icon = "src/app/windows/icon.ico";
+        println!("cargo:rerun-if-changed={icon}");
+        winresource::WindowsResource::new().set_icon(icon).set("ProductName", "Filmothy").set("FileDescription", "Filmothy")
+            .compile().expect("couldn't put the icon in the program");
+    }
 }
 
 /// The asset packs, as `BUILT_IN` in src/server/packs.rs.
@@ -101,10 +123,11 @@ fn ffmpeg() {
         Some(d) => PathBuf::from(d),
         None => download_ffmpeg().unwrap_or_else(|e| no_ffmpeg(&e)),
     };
-    let dir = dir.canonicalize().unwrap_or_else(|_| no_ffmpeg(&format!("{} doesn't exist", dir.display())));
-    for tool in ["ffmpeg", "ffprobe"] {
+    let dir = std::path::absolute(&dir).unwrap_or_else(|e| no_ffmpeg(&format!("{}: {e}", dir.display())));
+    let runs_here = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok(env::consts::OS);
+    for tool in FFMPEG_TOOLS {
         let exe = dir.join(exe(tool));
-        let works = Command::new(&exe).arg("-version").output().is_ok_and(|o| o.status.success());
+        let works = if runs_here { Command::new(&exe).arg("-version").output().is_ok_and(|o| o.status.success()) } else { exe.is_file() };
         if !works {
             no_ffmpeg(&format!("{} doesn't run", exe.display()));
         }
@@ -120,23 +143,23 @@ fn download_ffmpeg() -> Result<PathBuf, String> {
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let platform = format!("{os}-{arch}");
-    let &(_, folder, ffmpeg_sum, ffprobe_sum) = FFMPEG_BUILDS.iter().find(|b| b.0 == platform)
-        .ok_or_else(|| format!("there's no ffmpeg build for {platform} to download: set FILMOTHY_FFMPEG_DIR to a folder with ffmpeg and ffprobe"))?;
     let dir = ffmpeg_cache()?.join(format!("{FFMPEG_VERSION}-{platform}"));
+    if FFMPEG_TOOLS.iter().all(|tool| dir.join(exe(tool)).is_file()) {
+        return Ok(dir);
+    }
+    let zips: Vec<_> = FFMPEG_BUILDS.iter().filter(|b| b.0 == platform).collect();
+    if zips.is_empty() {
+        return Err(format!("there's no ffmpeg build for {platform} to download: set FILMOTHY_FFMPEG_DIR to a folder with ffmpeg and ffprobe"));
+    }
     fs::create_dir_all(&dir).map_err(|e| format!("couldn't make {}: {e}", dir.display()))?;
-    for (tool, sum) in [("ffmpeg", ffmpeg_sum), ("ffprobe", ffprobe_sum)] {
-        let to = dir.join(tool);
-        if to.is_file() {
-            continue;
-        }
-        let url = format!("{FFMPEG_URL}/{folder}/{tool}.zip");
-        println!("cargo:warning=downloading {tool} {FFMPEG_VERSION} (once, into {})", dir.display());
-        let zip = get(&url)?;
+    println!("cargo:warning=downloading ffmpeg {FFMPEG_VERSION} (once, into {})", dir.display());
+    for (_, url, sum) in zips {
+        let zip = get(url)?;
         let got = hex(&Sha256::digest(&zip));
-        if got != sum {
+        if got != *sum {
             return Err(format!("{url} isn't the file expected (SHA-256 {got}, not {sum})"));
         }
-        unzip(&zip, tool, &to)?;
+        unzip(&zip, &dir).map_err(|e| format!("{url}: {e}"))?;
     }
     Ok(dir)
 }
@@ -157,20 +180,24 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn unzip(zip: &[u8], name: &str, to: &Path) -> Result<(), String> {
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| format!("{name}.zip can't be read: {e}"))?;
-    let mut file = archive.by_name(name).map_err(|e| format!("{name}.zip has no {name}: {e}"))?;
-    let mut bytes = vec![];
-    file.read_to_end(&mut bytes).map_err(|e| format!("{name}.zip can't be read: {e}"))?;
-    // Moved into place whole: a build stopped halfway leaves nothing half-written.
-    let part = to.with_extension("part");
-    fs::write(&part, &bytes).map_err(|e| format!("couldn't write {}: {e}", part.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&part, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+/// The tools in it, whichever folder of the zip they're in.
+fn unzip(zip: &[u8], dir: &Path) -> Result<(), String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| e.to_string())?;
+    for name in FFMPEG_TOOLS.map(exe) {
+        let Some(inside) = archive.file_names().find(|f| f.rsplit('/').next() == Some(&name)).map(String::from) else { continue };
+        let mut bytes = vec![];
+        archive.by_name(&inside).map_err(|e| e.to_string())?.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        // Moved into place whole: a build stopped halfway leaves nothing half-written.
+        let part = dir.join(format!("{name}.part"));
+        fs::write(&part, &bytes).map_err(|e| format!("couldn't write {}: {e}", part.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&part, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        }
+        fs::rename(&part, dir.join(name)).map_err(|e| e.to_string())?;
     }
-    fs::rename(&part, to).map_err(|e| e.to_string())
+    Ok(())
 }
 
 fn hex(bytes: &[u8]) -> String {

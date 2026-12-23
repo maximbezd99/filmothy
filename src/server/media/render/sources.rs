@@ -69,6 +69,11 @@ impl Sources {
         Ok(frame)
     }
 
+    /// Ends the ffmpegs kept for the next frame: each has its video open.
+    pub fn close(&self) {
+        self.readers.lock().unwrap().0.clear();
+    }
+
     fn still(&self, key: String, size: (u32, u32), make: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Arc<Pic>, String> {
         self.stills.get_or(key, || Ok(Pic::of_rgba(&make()?, size)), |p| p.px.len())
     }
@@ -135,17 +140,20 @@ fn text_card(ff: &Ffmpeg, text: &str, scratch: &Path, size: (u32, u32)) -> Resul
     let font = (h as f64 / 12.0).max(8.0);
     let per_line = ((w as f64 * 0.86) / (font * 0.55)).floor().max(4.0) as usize;
     let wrapped = wrap(text.trim(), per_line);
-    let words = scratch.join(format!("card-{:016x}.txt", crate::media::hash_bytes(format!("{wrapped}{w}x{h}").as_bytes())));
+    let name = format!("card-{:016x}.txt", crate::media::hash_bytes(format!("{wrapped}{w}x{h}").as_bytes()));
+    let words = scratch.join(&name);
     std::fs::create_dir_all(scratch).map_err(|e| e.to_string())?;
     std::fs::write(&words, &wrapped).map_err(|e| e.to_string())?;
     let draw = format!(
         concat!(
-            "drawtext=textfile='{}':fontcolor=white:fontsize={font:.0}:line_spacing={:.0}:x=(w-text_w)/2:y=(h-text_h)/2",
+            "drawtext=textfile={name}:fontcolor=white:fontsize={font:.0}:line_spacing={:.0}:x=(w-text_w)/2:y=(h-text_h)/2",
             ":shadowcolor=black@0.55:shadowx={s}:shadowy={s}",
         ),
-        words.display().to_string().replace('\\', "/").replace(':', "\\:").replace('\'', "\\'"), font * 0.25, s = (font / 14.0).ceil(), font = font,
+        font * 0.25, s = (font / 14.0).ceil(), font = font, name = name,
     );
     let mut c = ff.command();
+    // By its name alone: a filter can't be told every path (`Bob's board`, `C:\`).
+    c.current_dir(scratch);
     c.args(["-f", "lavfi", "-i", &format!("color=c=black@0.0:s={w}x{h}:d=1,format=rgba"), "-vf", &draw]);
     c.args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
     let out = read_one(c, size, &words);

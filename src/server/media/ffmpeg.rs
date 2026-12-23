@@ -32,7 +32,7 @@ pub struct Probe {
 }
 
 impl Ffmpeg {
-    /// Beside this program first: the macOS app has its own there.
+    /// Beside this program first: the apps for macOS and Windows have their own there.
     pub fn find() -> Result<Ffmpeg, String> {
         let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
         let dirs = beside.into_iter().chain([PathBuf::from(BUILT_WITH)]);
@@ -40,7 +40,7 @@ impl Ffmpeg {
         let dir = dirs.into_iter().find(|d| exe(d, "ffmpeg").is_file() && exe(d, "ffprobe").is_file())
             .ok_or_else(|| format!("ffmpeg isn't next to the app or in {BUILT_WITH}"))?;
         let (ffmpeg, ffprobe) = (exe(&dir, "ffmpeg"), exe(&dir, "ffprobe"));
-        let out = |args: &[&str]| Command::new(&ffmpeg).args(args).stdin(Stdio::null()).output()
+        let out = |args: &[&str]| quiet(&ffmpeg).args(args).output()
             .map_err(|e| format!("{} doesn't run: {e}", ffmpeg.display()))
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
         let version = out(&["-hide_banner", "-version"])?.split_whitespace().nth(2).unwrap_or("?").to_string();
@@ -52,8 +52,8 @@ impl Ffmpeg {
     }
 
     pub fn command(&self) -> Command {
-        let mut c = Command::new(&self.ffmpeg);
-        c.args(["-hide_banner", "-nostdin", "-loglevel", "error"]).stdin(Stdio::null());
+        let mut c = quiet(&self.ffmpeg);
+        c.args(["-hide_banner", "-nostdin", "-loglevel", "error"]);
         c
     }
 
@@ -74,12 +74,12 @@ impl Ffmpeg {
         struct Disposition { #[serde(default)] attached_pic: u8 }
         #[derive(Deserialize)]
         struct Format { duration: Option<String>, start_time: Option<String> }
-        let out = Command::new(&self.ffprobe)
+        let out = quiet(&self.ffprobe)
             .args(["-v", "error", "-print_format", "json", "-show_entries", concat!(
                 "stream=codec_type,width,height,color_space,sample_aspect_ratio,pix_fmt:stream_side_data=rotation",
                 ":stream_tags=rotate:stream_disposition=attached_pic:format=duration,start_time",
             )])
-            .arg(file).stdin(Stdio::null()).output().map_err(|e| format!("ffprobe doesn't run: {e}"))?;
+            .arg(file).output().map_err(|e| format!("ffprobe doesn't run: {e}"))?;
         if !out.status.success() {
             return Err(format!("{} can't be read: {}", file.display(), String::from_utf8_lossy(&out.stderr).trim()));
         }
@@ -115,9 +115,9 @@ impl Ffmpeg {
 
     /// In seconds from `start`, sorted; from the packets, nothing decoded.
     pub fn frame_times(&self, file: &Path, start: f64) -> Result<Vec<f64>, String> {
-        let out = Command::new(&self.ffprobe)
+        let out = quiet(&self.ffprobe)
             .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0"])
-            .arg(file).stdin(Stdio::null()).output().map_err(|e| format!("ffprobe doesn't run: {e}"))?;
+            .arg(file).output().map_err(|e| format!("ffprobe doesn't run: {e}"))?;
         if !out.status.success() {
             return Err(format!("{} can't be read: {}", file.display(), String::from_utf8_lossy(&out.stderr).trim()));
         }
@@ -131,6 +131,19 @@ impl Ffmpeg {
         }
         Ok(times)
     }
+}
+
+/// The Windows app has no console, so each ffmpeg it runs would open one on the screen.
+fn quiet(exe: &Path) -> Command {
+    let mut c = Command::new(exe);
+    c.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
 }
 
 pub struct Running {

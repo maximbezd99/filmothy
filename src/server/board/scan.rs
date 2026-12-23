@@ -1,4 +1,4 @@
-use super::names::{hidden, unique_path};
+use super::names::{hidden, in_use, unique_path};
 use super::{AUDIO_DIR, Board, CHARACTERS_DIR, IMAGES_DIR, Item, Kind, Map, Stamp, TEXTS_DIR, TIMELINES_DIR, VIDEOS_DIR, default_page_id, sanitize};
 use crate::error::Result;
 use crate::media::{mp4::video_info, sniff::{ext_of, has_ext}};
@@ -82,7 +82,11 @@ impl Board {
             let stem = sanitize(&path.file_stem().unwrap_or_default().to_string_lossy(), fallback);
             let ext = ext_of(&path).unwrap_or_default();
             let dest = unique_path(&self.root.join(dir), &stem, &ext);
-            fs::rename(&path, dest)?;
+            match fs::rename(&path, dest) {
+                // Still being copied in: it's moved the next time.
+                Err(e) if in_use(&e) => {}
+                moved => moved?,
+            }
         }
         Ok(())
     }

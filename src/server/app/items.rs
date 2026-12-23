@@ -40,6 +40,9 @@ impl AppState {
     }
 
     pub async fn delete(&self, id: &str) -> Result<DeletedOut> {
+        if cfg!(windows) {
+            self.close_videos();
+        }
         self.write(|b| {
             let d = b.delete(id)?;
             Ok(DeletedOut { ok: true, item: item_out(b, &d.item), trashed: d.trashed })
