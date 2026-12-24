@@ -253,7 +253,7 @@ struct Measure {
 
 fn measure() -> Vec<Measure> {
     let src = sources("src/server", "src/server");
-    let around: Vec<Source> = ["tests", "evals", "build.rs"].iter().flat_map(|at| sources(at, "")).collect();
+    let around: Vec<Source> = ["tests", "benches", "build.rs"].iter().flat_map(|at| sources(at, "")).collect();
     let mut graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut upward = vec![];
     let mut unknown = BTreeSet::new();

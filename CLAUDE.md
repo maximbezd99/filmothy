@@ -4,7 +4,7 @@ A local mood board. One Rust binary (axum) serves the REST API, an MCP server fo
 
 ## Where things are
 
-Each layer uses only the ones above it in its list. `evals/architecture.rs` checks this for the server, `evals/web.rs` for the browser. `src/app/` is neither: it puts the apps for macOS and Windows together (`cargo app`).
+Each layer uses only the ones above it in its list. `tests/architecture.rs` checks this for the server, `tests/web.rs` for the browser. `src/app/` is neither: it puts the apps for macOS and Windows together (`cargo app`).
 
 **Server (`src/server/`)**
 
@@ -54,13 +54,17 @@ The build downloads the ffmpeg it runs with (`build.rs`), and the tests use that
 cargo build && cd tests/ui && FILMOTHY_BIN=../../target/debug/filmothy node run.js zones timeline-play   # some browser suites
 cargo test --test timelines --test props --test edits   # the board's rules, on random edits
 cargo test --test architecture --test web     # the structure of the code
-cargo test --test timeline --test agent_timeline --test agent_board   # exports; assistants' edits; how long their answers are
-cargo test api                                # REST and MCP
+cargo test --test renders --test agent_timeline   # exports, frame by frame; timeline edits over MCP
+cargo test api                                # REST and MCP, and how long the answers are
 cargo test                                    # everything
-cargo test --release --test preview -- --ignored   # what the preview costs, on a quiet machine
+cargo bench                                   # what's measured, on a quiet machine; or one: --bench renders
 ```
 
-`evals/agent_board/run.js` has real assistants do everyday jobs on boards of any size and checks the board after (it uses the Claude account that's signed in, about $0.05 a job). Run it before and after a change to a tool, its description or a reply: `--bin` and `--label` measure any build, `evals/agent_board/report.js` compares them.
+Three folders, by what they answer:
+
+- `tests/`: is it right? The same answer every time. A limit on how long something may take belongs here only when going over it is a fault of its own (a stream that stalls).
+- `benches/`: how fast, how heavy? A folder each, with a `mod.rs` that `cargo bench` runs. Numbers next to targets, which depend on the machine: `renders`, `preview`, `answers` (how soon tools answer), `browser` (what the page costs a phone).
+- `evals/`: how well do real assistants work with the board? Empty for now.
 
 `cargo app` makes the app with a window of its own (`src/server/window/`), for the computer it runs on: `Filmothy.app` on a Mac with Apple Silicon; on Windows a folder with `Filmothy.exe`, which needs the Visual Studio Build Tools (C++) to build and WebView2 to run (part of Windows 11).
 
@@ -70,7 +74,7 @@ The suites that measure motion can fail while the machine is busy. Run one again
 
 ## Rules
 
-- An assistant pays for every character it reads, on every turn. A reply is short lines of text that fit a budget on any board (`evals/agent_board/budgets.js`), says what was done by the items' numbers, and gives what to do next when something's left out or refused.
+- An assistant pays for every character it reads, on every turn. A reply is short lines of text that fit a budget on any board (`tests/lib/answers.js`), says what was done by the items' numbers, and gives what to do next when something's left out or refused.
 - `INVARIANTS.md` says what must always hold and which test shows it. Change them together.
 - Tests are in `tests/`, never in `src/`. A failure found on random input becomes a test of its own.
 - It runs on Windows too: move a board's files with `move_to`, and take real paths from `real_path` (`src/server/board/names.rs`).

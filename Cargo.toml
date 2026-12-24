@@ -54,37 +54,26 @@ opt-level = 3
 [profile.dev.package.rusty_h264-common]
 opt-level = 3
 
-# The code's structure, measured against its targets (evals/): run by `cargo test` too.
-[[test]]
-name = "architecture"
-path = "evals/architecture.rs"
+# Measurements (benches/), a folder each, next to their targets: `cargo bench`, or `cargo bench --bench <name>`, on a quiet machine.
+[[bench]]
+name = "renders"
+path = "benches/renders/mod.rs"
+harness = false
 
-[[test]]
-name = "web"
-path = "evals/web.rs"
-
-# Timelines' renders measured against their targets (evals/): right frames, in sync, quick.
-[[test]]
-name = "timeline"
-path = "evals/timeline.rs"
-
-# Timelines as assistants edit them over MCP (evals/): everyday tasks done right, in few calls,
-# and wrong edits refused saying what would work.
-[[test]]
-name = "agent_timeline"
-path = "evals/agent_timeline.rs"
-
-# The board as assistants use it over MCP (evals/): how long every tool's answers are, on small boards and huge ones,
-# and how long they take. evals/agent_board/run.js has real assistants do everyday jobs.
-[[test]]
-name = "agent_board"
-path = "evals/agent_board.rs"
-
-# The preview's cost, measured against its targets (evals/): CPU, memory, how soon it shows.
-# Left out of `cargo test`: run it with `cargo test --release --test preview -- --ignored`.
-[[test]]
+[[bench]]
 name = "preview"
-path = "evals/preview.rs"
+path = "benches/preview/mod.rs"
+harness = false
+
+[[bench]]
+name = "answers"
+path = "benches/answers/mod.rs"
+harness = false
+
+[[bench]]
+name = "browser"
+path = "benches/browser/mod.rs"
+harness = false
 
 [build-dependencies]
 # (fetching ffmpeg for the app: see build.rs)

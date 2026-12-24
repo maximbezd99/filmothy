@@ -1,4 +1,4 @@
-// Runs the board's browser tests: node run.js [names...]
+// Runs the board's browser tests: node run.js [names...]. The measurements in benches/browser/ run only by name.
 require('./setup').setup();
 const { spawn } = require('child_process'); const fs = require('fs'), os = require('os'), path = require('path');
 const { build, serve: startBoard } = require('../lib/board'), openrouter = require('../lib/openrouter');
@@ -15,11 +15,13 @@ const SUITES = {
   'webgpu-mouse': { ...LARGE, file: 'webgpu', arg: 'mouse' }, 'webgpu-look': { ...LARGE, file: 'webgpu', arg: 'look' },
   'webgpu-touch': { ...LARGE, file: 'webgpu', arg: 'touch' }, 'webgpu-zones': { ...LARGE, file: 'webgpu', arg: 'zones' },
   'webgpu-http': { file: 'webgpu', arg: 'http' },
-  phone: { ...LARGE, ...ELEMENTS }, 'phone-memory': LARGE,
+  phone: { ...LARGE, ...ELEMENTS },
 };
+const BENCHES = { 'phone-memory': { ...LARGE, dir: '../../benches/browser' }, 'phone-motion': { ...LARGE, ...ELEMENTS, dir: '../../benches/browser' } };
+const ALL = { ...SUITES, ...BENCHES };
 // These measure motion: a few at a time, after the others.
 const TIMED = [
-  'webgpu-mouse', 'webgpu-look', 'webgpu-touch', 'webgpu-zones', 'phone', 'phone-memory',
+  'webgpu-mouse', 'webgpu-look', 'webgpu-touch', 'webgpu-zones', 'phone', ...Object.keys(BENCHES),
   'timeline-play', 'timeline-live', 'timeline-net', 'timeline-sync'
 ];
 const LIMIT = 90e3;   // ms, unless a test has its own
@@ -30,7 +32,7 @@ function start(cmd, args, o) { const p = spawn(cmd, args, o); running.add(p); p.
 
 (async () => {
   const asked = process.argv.slice(2), names = asked.length ? asked : Object.keys(SUITES);
-  for (const n of names) if (!SUITES[n]) { console.error(`No test "${n}". There are: ${Object.keys(SUITES).join(', ')}`); process.exit(2); }
+  for (const n of names) if (!ALL[n]) { console.error(`No test "${n}". There are: ${Object.keys(ALL).join(', ')}`); process.exit(2); }
   // Everything in its own folder: never the real boards, settings or key.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'filmothy-ui-')), bin = path.join(tmp, 'filmothy');
   fs.copyFileSync(build(), bin);
@@ -50,14 +52,14 @@ function start(cmd, args, o) { const p = spawn(cmd, args, o); running.add(p); p.
   };
 
   const large = path.join(tmp, 'large');
-  if (names.some((n) => SUITES[n].large)) {
+  if (names.some((n) => ALL[n].large)) {
     const s = await serve('seed', large); await require('./seed').seed(s.base);
     await s.stop();
   }
 
   let failed = 0, passed = 0;
   async function run(name) {
-    const t = SUITES[name], library = path.join(tmp, name, 'library'), out = path.join(OUT, name); fs.mkdirSync(out);
+    const t = ALL[name], library = path.join(tmp, name, 'library'), out = path.join(OUT, name); fs.mkdirSync(out);
     if (t.large) fs.cpSync(large, library, { recursive: true });
     const s = await serve(name, library);
     const lan = Object.values(os.networkInterfaces()).flat().find((i) => !i.internal && i.family === 'IPv4')?.address;
@@ -67,7 +69,7 @@ function start(cmd, args, o) { const p = spawn(cmd, args, o); running.add(p); p.
       BOARD: t.large ? fs.readFileSync(path.join(library, 'large', '.filmothy-id'), 'utf8').trim() : '',
       LIBRARY: library, CONFIG: s.config, OUT: out, LAN: `http://${lan}:${s.port}`, ...t.env
     };
-    const at = Date.now(), p = start(process.execPath, [path.join(__dirname, (t.file || name) + '.js'), ...(t.arg ? [t.arg] : [])], { env });
+    const at = Date.now(), p = start(process.execPath, [path.join(__dirname, t.dir || '', (t.file || name) + '.js'), ...(t.arg ? [t.arg] : [])], { env });
     let said = '', late = false; for (const o of [p.stdout, p.stderr]) o.on('data', (d) => { said += d; });
     const timer = setTimeout(() => { late = true; p.kill('SIGKILL'); }, t.limit || LIMIT);
     const code = await new Promise((r) => p.on('close', r)); clearTimeout(timer); s.stop();

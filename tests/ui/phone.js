@@ -3,28 +3,6 @@ const {
   PHONE, centerOf, countMissing, errors, itemSelector, newPage, ok, openBoard, run, setView, shot, touchWith,
 } = require('./browser');
 
-async function measureFrames(page, act) {
-  await page.evaluate(() => {
-    window.frameTimes = [];
-    window.measuring = true;
-    let last = performance.now();
-    const note = (now) => {
-      frameTimes.push(now - last);
-      last = now;
-      if (measuring) requestAnimationFrame(note);
-    };
-    requestAnimationFrame(note);
-  });
-  await act();
-  return page.evaluate(() => {
-    measuring = false;
-    const times = frameTimes.slice(2).sort((a, b) => a - b);
-    return {
-      median: Math.round(times[times.length >> 1]), p95: Math.round(times[Math.floor(times.length * .95)]), worst: Math.round(times.at(-1)),
-    };
-  });
-}
-
 // Puts a place on the board that's 150 px from any item at (200, 450) on the screen.
 function goToEmptyPlace() {
   const boxes = [...filmothy.boxes.values()];
@@ -63,35 +41,31 @@ async function checkMoving(page) {
   await slowDown(4);
   let missing = 0;
   const start = await viewOf(page);
-  const panning = await measureFrames(page, async () => {
-    for (let k = 0; k < 4; k++) {
-      await touch('touchStart', [[200, 650]]);
-      for (let i = 1; i <= 20; i++) {
-        await touch('touchMove', [[200, 650 - i * 25]]);
-        if (i % 5 === 0) missing += await countMissing(page);
-      }
-      await touch('touchEnd', []);
+  for (let k = 0; k < 4; k++) {
+    await touch('touchStart', [[200, 650]]);
+    for (let i = 1; i <= 20; i++) {
+      await touch('touchMove', [[200, 650 - i * 25]]);
+      if (i % 5 === 0) missing += await countMissing(page);
     }
-  });
+    await touch('touchEnd', []);
+  }
   const panned = await viewOf(page);
   ok('one finger pans', panned.y < start.y - 1500 && panned.s === start.s && !missing,
-    { ...panning, moved: Math.round(start.y - panned.y), missing });
+    { moved: Math.round(start.y - panned.y), missing });
   ok('panning selects nothing', await page.evaluate(() => !filmothy.selectedId));
 
-  const pinching = await measureFrames(page, async () => {
-    for (const [from, step] of [[120, -3.2], [40, 3.2]]) {
-      const fingers = (i) => [[195 - from - i * step, 400], [195 + from + i * step, 400]];
-      await touch('touchStart', fingers(0));
-      for (let i = 1; i <= 25; i++) {
-        await touch('touchMove', fingers(i));
-        if (i % 5 === 0) missing += await countMissing(page);
-      }
-      await touch('touchEnd', []);
+  for (const [from, step] of [[120, -3.2], [40, 3.2]]) {
+    const fingers = (i) => [[195 - from - i * step, 400], [195 + from + i * step, 400]];
+    await touch('touchStart', fingers(0));
+    for (let i = 1; i <= 25; i++) {
+      await touch('touchMove', fingers(i));
+      if (i % 5 === 0) missing += await countMissing(page);
     }
-  });
+    await touch('touchEnd', []);
+  }
   const before = panned.s, after = (await viewOf(page)).s;
   ok('two fingers zoom, no gaps, and back to where it was', !missing && Math.abs(after / before - 1) < .07,
-    { ...pinching, before, after, missing });
+    { before, after, missing });
   await slowDown(1);
 }
 

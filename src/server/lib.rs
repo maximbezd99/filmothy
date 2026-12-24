@@ -2,7 +2,7 @@
 //! browser, and open to assistants over MCP.
 //!
 //! The modules are in layers; each uses only those below it
-//! (`evals/architecture.rs` checks this):
+//! (`tests/architecture.rs` checks this):
 //!
 //! 0. `error`, `media`, `packs`: what can go wrong; reading and rendering images, videos and sound; the asset packs built in
 //! 1. `board`, `config`, `openrouter`, `takes`: a board on disk; the app's settings; OpenRouter's API; reading what's sent by its schema

@@ -1,15 +1,10 @@
-// What every tool answers, how long that is and how long it takes, on boards of different sizes, without an assistant:
-//   node evals/agent_board/budgets.js S,XL [--json <file>] [--bin <a build to measure>]
-// `cargo test --test agent_board` runs it for S and XL; X100 is a hundred times a real board (about a minute).
+// What every tool and the REST API answer on a board of some size, how long that is and how long it takes, without an assistant.
+// tests/api/answers.test.js holds the lengths to their limits, benches/answers/answers.js the times.
 const fs = require('fs'), os = require('os'), path = require('path');
-
-const [sizes = 'S,XL', ...rest] = process.argv.slice(2), after = (k) => rest[rest.indexOf(k) + 1];
-if (rest.includes('--bin')) process.env.FILMOTHY_BIN = path.resolve(after('--bin'));
-const board = require('../../tests/lib/board'), openrouter = require('../../tests/lib/openrouter'), world = require('./world');
+const board = require('./board'), openrouter = require('./openrouter'), world = require('./world');
 
 // In characters. An assistant reads the first two before anything else, and Claude Code cuts a reply at 25,000 tokens (about 60,000).
 const MAX = { tools: 30_000, instructions: 2_000, reply: 14_000, whole: 42_000, edit: 2_500 };
-const MAX_MS = 1500;
 
 const texts = (n) => Array.from({ length: n }, (_, i) => `note ${i + 1}`);
 const last = (said) => +/"rev":(\d+)/.exec(said)[1];
@@ -56,7 +51,14 @@ async function connect(base, film) {
   return { tools, tool, instructions: hello.result.instructions };
 }
 
-async function measure(size, row, wrong) {
+/// -> { rows: [{ what, chars, most, ms }], wrong: what was refused, and tools that take an argument they don't know }
+exports.answers = async (size) => {
+  const rows = [], wrong = [];
+  const row = (name, about, r, most) => {
+    const what = `${name} ${about}`;
+    rows.push({ what, chars: r.chars, ms: r.ms, most });
+    if (r.failed) wrong.push(`${what} was refused: ${r.said.slice(0, 200)}`);
+  };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'filmothy-budgets-')), library = path.join(dir, 'library');
   const shows = world.make(library, 'Film', size), router = await openrouter.start();
   for (const [bytes, words] of shows) router.pictures.set(bytes, words);
@@ -67,16 +69,17 @@ async function measure(size, row, wrong) {
       { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) })).json());
     const { tools, tool, instructions } = await connect(s.base, film);
     const read = tools.reduce((n, t) => n + JSON.stringify([t.name, t.description, t.inputSchema]).length, 0);
-    row(size, 'what’s read before the first call', `${tools.length} tools`, { chars: read + instructions.length, ms: 0 }, MAX.tools + MAX.instructions);
-    for (const [name, args, most] of READS) row(size, name, JSON.stringify(args), await tool(name, args), most);
+    row('what’s read before the first call', `${tools.length} tools`, { chars: read + instructions.length, ms: 0 }, MAX.tools + MAX.instructions);
+    for (const [name, args, most] of READS) row(name, JSON.stringify(args), await tool(name, args), most);
     for (const [what, ops] of EDITS) {
       const done = await tool('edit_board', { ops });
-      row(size, 'edit_board', what, done, MAX.edit);
-      row(size, 'edit_board', `undo: ${what}`, await tool('edit_board', { ops: [{ op: 'undo', rev: last(done.said) }] }), MAX.edit);
+      row('edit_board', what, done, MAX.edit);
+      row('edit_board', `undo: ${what}`, await tool('edit_board', { ops: [{ op: 'undo', rev: last(done.said) }] }), MAX.edit);
     }
     for (const [method, url] of REST(on)) {
       const at = performance.now(), chars = (await (await fetch(s.base + url, { method })).text()).length;
-      row(size, `${method} ${url.replace(film, '{board}')}`, '', { chars, ms: Math.round(performance.now() - at) }, [on, '/openapi.json'].includes(url) ? undefined : 60_000);
+      const ms = Math.round(performance.now() - at), most = [on, '/openapi.json'].includes(url) ? undefined : 60_000;
+      row(`${method} ${url.replace(film, '{board}')}`, '', { chars, ms }, most);
     }
     for (const t of tools) {
       const r = await tool(t.name, { nonsense: 1 });
@@ -87,24 +90,5 @@ async function measure(size, row, wrong) {
     router.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
-}
-
-(async () => {
-  const rows = [], wrong = [];
-  const row = (size, name, what, r, most) => {
-    rows.push({ size, name, what, chars: r.chars, ms: r.ms, most });
-    if (r.failed) wrong.push(`${size}: ${name} ${what} was refused: ${r.said.slice(0, 200)}`);
-    if (most && r.chars > most) wrong.push(`${size}: ${name} ${what} answers with ${r.chars} characters, over ${most}`);
-    if (most && r.ms > MAX_MS) wrong.push(`${size}: ${name} ${what} took ${r.ms} ms, over ${MAX_MS}`);
-  };
-  for (const size of sizes.split(',')) await measure(size, row, wrong);
-  if (rest.includes('--json')) fs.writeFileSync(after('--json'), JSON.stringify(rows));
-  const names = [...new Set(rows.map((r) => `${r.name} ${r.what}`))], all = sizes.split(',');
-  console.log(`${'characters (ms)'.padEnd(72)}${all.map((s) => s.padStart(18)).join('')}`);
-  for (const n of names) {
-    const cells = all.map((s) => rows.find((r) => r.size === s && `${r.name} ${r.what}` === n)).map((r) => `${r.chars} (${r.ms})`.padStart(18));
-    console.log(n.slice(0, 70).padEnd(72) + cells.join(''));
-  }
-  for (const w of wrong) console.log(`WRONG ${w}`);
-  process.exit(wrong.length ? 1 : 0);
-})().catch((e) => { console.error(e); process.exit(1); });
+  return { rows, wrong };
+};
