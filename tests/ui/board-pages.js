@@ -202,6 +202,40 @@ async function checkNamingAPage(page, picture) {
   await page.waitForFunction((count) => filmothy.board.pages.length === count, before);
 }
 
+async function checkCurrentPageInMenu(page, picture) {
+  const added = [];
+  for (let k = 0; k < 24; k++) added.push(await api('POST', '/pages', { name: 'Page ' + k }));
+  await page.waitForFunction((id) => filmothy.board.pages.some((p) => p.id === id), added.at(-1).id);
+  // How far the current page is from the middle of the list, and whether all of it shows.
+  const openOn = async (id) => {
+    await goTo(page, id);
+    await page.click('.page-btn');
+    return page.evaluate(() => {
+      const list = document.querySelector('.pg-list'), l = list.getBoundingClientRect(), r = list.querySelector('.on').getBoundingClientRect();
+      return { off: Math.abs(r.top + r.bottom - l.top - l.bottom) / 2, whole: r.top >= l.top - 1 && r.bottom <= l.bottom + 1, scrolled: list.scrollTop };
+    });
+  };
+  const middle = await openOn(added[12].id);
+  ok('the menu opens with the current page in the middle', middle.off <= 1 && middle.scrolled > 0, middle);
+  await shot(page, '44-current-page');
+  await page.$eval('.pg-list', (list) => { list.scrollTop = 100; });
+  await api('PATCH', '/items/' + picture.id, { caption: 'changed below the menu' });
+  await page.waitForFunction((id) => filmothy.all.get(id).caption === 'changed below the menu', picture.id);
+  await page.waitForTimeout(200);
+  await page.hover('.pg-row:has-text("Page 3")');
+  await page.click('.pg-row:has-text("Page 3") .pg-act.del');
+  ok('and stays where it was scrolled to', await page.$eval('.pg-list', (list) => list.scrollTop) === 100);
+  await page.keyboard.press('Escape');
+  const last = await openOn(added.at(-1).id);
+  ok('the last page shows whole', last.whole, last);
+  await page.keyboard.press('Escape');
+  const first = await openOn('default');
+  ok('the first one too', first.whole && first.scrolled === 0, first);
+  await page.keyboard.press('Escape');
+  for (const { id } of added) await api('DELETE', '/pages/' + id);
+  await page.waitForFunction(() => filmothy.board.pages.length === 3);
+}
+
 async function checkApiAndMcp(picture, video) {
   const show = (where) => request('POST', `/items/${picture.id}/show`, where);
   ok('API: again on the same page', (await show({ page: 'Moods' })).status === 400);
@@ -248,6 +282,7 @@ run(async () => {
   await checkRemovingHere(page, moods, picture, pictureRef);
   await checkMenuAfterZooming(page);
   await checkNamingAPage(page, picture);
+  await checkCurrentPageInMenu(page, picture);
   await checkApiAndMcp(picture, video);
   ok('no errors', !errors.length, errors);
 });

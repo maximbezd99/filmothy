@@ -31,18 +31,19 @@
 
 /* --u: a screen pixel at any zoom, less on a small video. (--vw is the video's width: with a container
    query, the browser would lay out every video on its own each time the board stops.) */
-.vid-ctl, .vid-bar { --u: min(1px * var(--inv, 1), var(--vw, 400px) / 170); color: #fff; }
+.vid-ctl, .vid-bar, .vid-load { --u: min(1px * var(--inv, 1), var(--vw, 400px) / 170); color: #fff; }
 .vid-bar {
   position: absolute; left: 0; right: 0; bottom: 0; height: calc(16 * var(--u));
   cursor: pointer; touch-action: none; outline: 0;
 }
-.vid-bar::before, .vid-bar i {
+.vid-bar::before, .vid-bar b, .vid-bar i {
   content: ""; position: absolute; left: 0; bottom: 0; height: calc(3 * var(--u)); transition: height .12s;
 }
 .vid-bar::before { right: 0; background: rgba(150, 150, 150, .55); }
+.vid-bar b { width: 0; background: rgba(255, 255, 255, .6); }
 .vid-bar i { width: 0; background: var(--accent); }
-.vid-bar:hover::before, .vid-bar:hover i, .vid-bar:focus-visible::before, .vid-bar:focus-visible i,
-.vid.scrubbing .vid-bar::before, .vid.scrubbing .vid-bar i { height: calc(7 * var(--u)); }
+.vid-bar:is(:hover, :focus-visible)::before, .vid-bar:is(:hover, :focus-visible) :is(b, i),
+.vid.scrubbing .vid-bar::before, .vid.scrubbing .vid-bar :is(b, i) { height: calc(7 * var(--u)); }
 .vid-ctl {
   position: absolute; left: 0; right: 0; bottom: calc(9 * var(--u)); padding: 0 calc(6 * var(--u));
   display: flex; align-items: center; gap: calc(5 * var(--u));
@@ -50,6 +51,27 @@
 }
 .vid:hover .vid-ctl, .vid.scrubbing .vid-ctl, .item.selected .vid-ctl, .vid-ctl:has(:focus-visible) { opacity: 1; }
 .vid:hover .vid-btn, .item.selected .vid-btn { pointer-events: auto; }
+.vid-load {
+  position: absolute; inset: 0; padding: 0 calc(12 * var(--u)); color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .15s;
+}
+/* Shown after a moment, so that a short wait doesn't flash. */
+.vid[data-load] .vid-load { opacity: 1; visibility: visible; transition-delay: .25s; }
+.vid-load i {
+  box-sizing: border-box; width: calc(40 * var(--u)); height: calc(40 * var(--u));
+  border: calc(3 * var(--u)) solid rgba(255, 255, 255, .3); border-top-color: #fff; border-radius: 50%;
+  filter: drop-shadow(0 0 calc(2 * var(--u)) rgba(0, 0, 0, .6));
+}
+.vid[data-load] .vid-load i { animation: spin .8s linear infinite; }
+.vid[data-load=missing] .vid-load i { display: none; }
+.vid[data-load=missing] .vid-note { position: static; }
+.vid-note {
+  position: absolute; top: calc(50% + 28 * var(--u)); max-width: calc(100% - 24 * var(--u)); box-sizing: border-box;
+  padding: calc(4 * var(--u)) calc(10 * var(--u)); border-radius: calc(12 * var(--u)); background: rgba(0, 0, 0, .65);
+  font-size: calc(12.5 * var(--u)); line-height: 1.35; text-align: center; font-variant-numeric: tabular-nums;
+}
+.vid-note:empty { display: none; }
 .vid.broken .vid-ctl, .vid.broken .vid-bar { display: none; }
 .vid.broken::after {
   content: "This browser can’t play this video";

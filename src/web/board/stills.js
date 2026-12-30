@@ -1,6 +1,6 @@
 // The stills videos are shown by, made here for those the server can't read.
 
-import { fileUrl, imageUrl, itemUrl, request } from '../core/api.js';
+import { fileUrl, imageUrl, itemUrl, reach, request } from '../core/api.js';
 import { state } from '../core/state.js';
 import { el } from '../ui/dom.js';
 import { pixelsWide } from './images.js';
@@ -69,7 +69,7 @@ async function makeStills() {
 async function sendStill(v, url, id) {
   await new Promise((ok, no) => {
     v.onseeked = ok;
-    v.onerror = () => no(new Error('broken'));
+    v.onerror = async () => no(new Error(await reach(url) === 206 ? 'broken' : 'not there'));
     v.onloadeddata = () => { v.currentTime = Math.min(0.1, (v.duration || 1) / 2); };
     setTimeout(no, 20000);
     v.preload = 'auto';

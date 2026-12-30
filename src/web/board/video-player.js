@@ -4,6 +4,7 @@ import { clamp } from '../lib/geometry.js';
 import { el, stopEvent, toast, viewport, world } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { drawFrame } from './stills.js';
+import { Loading } from './video-loading.js';
 
 export const sound = {
   on: (() => { try { return localStorage.getItem('sound') !== '0'; } catch { return true; } })(),
@@ -36,8 +37,8 @@ const seen = new IntersectionObserver((changes) => {
   for (const e of changes) if (!e.isIntersecting && document.fullscreenElement !== e.target) e.target.pause();
 }, { root: viewport });
 
-const VIDEO_EVENTS = ['onplay', 'onpause', 'onseeked', 'onloadeddata', 'onloadedmetadata', 'onerror', 'onfullscreenchange',
-  'onkeydown', 'onpointerdown', 'ondblclick', 'onwheel'];
+const VIDEO_EVENTS = ['onplay', 'onpause', 'onseeking', 'onseeked', 'onwaiting', 'onplaying', 'onprogress', 'onloadeddata',
+  'onloadedmetadata', 'onerror', 'onfullscreenchange', 'onkeydown', 'onpointerdown', 'ondblclick', 'onwheel'];
 
 class Player {
   constructor(box, video, gone) {
@@ -50,6 +51,8 @@ class Player {
     const { play, bar, fill, tip } = box._parts;
     box.onpointerenter = box.onpointermove = bar.onfocus = null;
     this.addControls(play);
+    this.loading = new Loading(box, video, () => this.wanted ?? video.currentTime);
+    this.loading.onreload = () => { this.wanted ??= video.currentTime || null; };
     this.followVideo(box._parts.time);
     this.followBar(bar, tip);
     this.showState();
@@ -82,16 +85,19 @@ class Player {
   followVideo(time) {
     const v = this.video;
     const tick = () => { this.showTime(); if (this.box._player === this && !v.paused && this.box.isConnected) requestAnimationFrame(tick); };
-    v.onplay = () => { this.showState(); requestAnimationFrame(tick); };
-    v.onpause = () => { this.showState(); this.showTime(); };
+    v.onplay = () => { this.showState(); this.loading.look(); requestAnimationFrame(tick); };
+    v.onseeking = v.onwaiting = v.onplaying = () => this.loading.look();
+    v.onprogress = () => this.loading.data();
+    v.onpause = () => { this.showState(); this.showTime(); this.loading.look(); };
     v.onloadedmetadata = () => { if (v.duration && isFinite(v.duration)) time.textContent = clockTime(v.duration); this.showTime(); };
-    v.onloadeddata = () => this.seek();
+    v.onloadeddata = () => { this.seek(); this.loading.look(); };
     v.onseeked = () => {
       if (this.wanted != null && Math.abs(v.currentTime - this.wanted) < 0.05) this.wanted = null;
       this.seek();
       this.showTime();
+      this.loading.look();
     };
-    v.onerror = () => this.box.classList.add('broken');
+    v.onerror = () => this.loading.ask();
     v.onfullscreenchange = () => {
       v.controls = this.fullscreen();
       if (v.controls) v.focus();
@@ -151,10 +157,11 @@ class Player {
     this.used();
     v.muted = !sound.on;
     this.box.classList.add('started');
+    if (v.error) return this.loading.anew();
     if (this.wanted == null && v.currentTime < 0.2) v.currentTime = 0;
     // One sound at a time; silent ones may play side by side.
     if (sound.on) for (const o of world.querySelectorAll('video')) if (o !== v) o.muted = true;
-    v.play().catch((err) => { if (err.name !== 'AbortError') toast('This browser can’t play that video'); });
+    v.play().catch((err) => { if (err.name !== 'AbortError' && !v.error) toast('This browser can’t play that video'); });
   }
 
   goFullscreen() {
@@ -185,7 +192,7 @@ class Player {
     const v = this.video;
     if (this.wanted == null || v.seeking) return;
     if (!v.readyState) {
-      if (v.preload !== 'auto') { v.preload = 'auto'; v.load(); }
+      if (v.preload !== 'auto') { v.preload = 'auto'; v.load(); this.loading.look(); }
       return;
     }
     if (Math.abs(v.currentTime - this.wanted) > 0.01) v.currentTime = this.wanted;
@@ -215,6 +222,7 @@ class Player {
     players.splice(players.indexOf(this), 1);
     for (const k of VIDEO_EVENTS) v[k] = null;
     v.pause();
+    this.loading.leave();
     if (box.classList.contains('started')) {
       box._at = this.wanted ?? v.currentTime;
       if (v.readyState >= 2 && v.videoWidth) this.keepFrame();

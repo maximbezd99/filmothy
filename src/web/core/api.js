@@ -36,6 +36,14 @@ export async function retried(method, path, body, { tries = 12, onRetry } = {}) 
   }
 }
 
+// What the server says to a request for `url`, or 0 when it can't be reached. Asks for one byte only.
+export async function reach(url) {
+  try {
+    const res = await fetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store', signal: AbortSignal.timeout?.(8000) });
+    return res.status;
+  } catch { return 0; }
+}
+
 export const dataBlob = async (url) => (await fetch(url)).blob();
 
 export const boardUrl = (id) => '/api/boards/' + encodeURIComponent(id);

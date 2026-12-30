@@ -77,6 +77,7 @@ function load(box, it) {
     v.dataset.src = url;
     v.preload = it.poster ? 'none' : 'metadata';   // with a still to show, nothing is downloaded until it's played
     v.src = url;
+    box._player.loading.fresh();
   }
   box._player.showTime();
 }

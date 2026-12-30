@@ -25,15 +25,23 @@ class PageMenu {
     Object.assign(this, { root, panel, renaming: null, confirming: null, adding: false });   // the first two: page ids
     panel.refresh = () => this.render();
     this.render();
+    this.centerCurrent();
   }
 
   refresh() { if (popover.current === this.panel) this.render(); }
   set(change) { Object.assign(this, { renaming: null, confirming: null, adding: false }, change); this.render(); }
 
+  centerCurrent() {
+    const list = this.root.querySelector('.pg-list'), row = list.querySelector('.on');
+    if (row) list.scrollTop = row.offsetTop - list.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
+  }
+
   render() {
+    const scrolled = this.root.querySelector('.pg-list')?.scrollTop ?? 0;
     const list = el('div', 'pg-list');
     list.append(...boardPages().map((p) => this.row(p)));
     this.root.replaceChildren(list, this.foot());
+    list.scrollTop = scrolled;
     const input = this.root.querySelector('.pg-input');
     input?.focus();
     if (this.renaming) input?.select();

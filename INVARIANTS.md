@@ -59,6 +59,7 @@ The board's implicit rules, written down, and how each is known to hold.
 | A title's words are shown as they're written. | Tested (tests/api/timelines.test.js, `100% "done"`). Counterexample, fixed: ffmpeg took a `%` for the start of a code of its own, and newer ones refused the title. |
 | The mix never goes past full scale: where it would, it's turned down, not cut off; and the levels check says so. | Tested (tests/api/timeline-mix.test.js): two loud tracks together peak between 0.85 and 1 with no flat tops. The export, the preview and the levels are mixed by one mixer (src/server/media/render/audio.rs). |
 | Moving the playhead while stopped or paused shows a frame at once once it's been moved about in: no veil. | Tested (tests/ui/timeline-play.js): paused within what the stream has, the video's own frame; stopped, a kept frame within a second of the playhead till its own comes. Frames are kept by what's in them, so an edit loses only the ones it changes. |
+| A video on the board that can't go on says so within a second, and then why: a slow connection, no data, no connection (it goes on by itself where it was), or a file that's gone or can't be played. | Tested (tests/ui/video-loading.js), through a link that's slowed, silenced and cut. |
 
 ## What assistants do and are told (tests/edits.rs, on random lists of edits; tests/api/edits.test.js, tests/api/mcp.test.js, tests/api/answers.test.js)
 
