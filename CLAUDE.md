@@ -77,9 +77,9 @@ The suites that measure motion can fail while the machine is busy. Run one again
 
 Videos need up to 16 Mbit/s. Over a long way that loses packets, Linux's default for sending TCP (cubic) slows down far below what the line can carry: over one with a round trip of 200 ms, a connection got 15 Mbit/s, and 64 to 74 with BBR. So when a video loads slowly, measure the way there before looking for a fault in Filmothy.
 
-- What counts is the program the browser's connection ends at. Behind Tailscale or another proxy that's the proxy, so Filmothy can't set this for itself.
-- On the VPS, what's sent from port 7879, where Tailscale serves the board, uses BBR; the rest of the machine stays on cubic. `/usr/local/sbin/filmothy-bbr` does it, and `filmothy-bbr.service` after a restart. If the port changes, change it there too. `systemctl disable --now filmothy-bbr` undoes it.
-- To check: `ip route get <the user's Tailscale address> ipproto tcp sport 7879` says `congctl bbr`, and `ss -ti '( sport = :7879 )'` says `bbr` while the board is open.
+- What counts is the program the browser's connection ends at, and that it uses the kernel's TCP. `tailscale serve` doesn't: it sends with TCP of its own, which no setting of Linux reaches (`ss` shows no connection of the browser's).
+- So on the VPS, Caddy serves the board at port 7879 of its Tailscale address (`filmothy-https.service`, `/etc/filmothy/Caddyfile`), with Tailscale's certificate and without HTTP/3, which wouldn't be the kernel's TCP either. `filmothy-bbr.service` (`/usr/local/sbin/filmothy-bbr`) has what's sent from that port use BBR; the rest of the machine stays on cubic. If the port changes, change it in both.
+- To check, with the board open and a video playing: `ss -ti '( sport = :7879 )'` shows the browser's connection, with `bbr` and its `delivery_rate`.
 
 ## Rules
 
