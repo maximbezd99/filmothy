@@ -38,6 +38,7 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 - **Seeing others' changes:** `src/web/board/sync.js` waits on `/api/sync` for a new revision, then asks for what changed since (`src/server/app/views/`). `src/server/app/watch.rs` notices changes made in the folder itself.
 - **Deleting:** the file goes to the board's `.trash/`, a board to the library's (`src/server/board/trash.rs`; `.deleted.json` there says since when). `src/server/app/trash.rs` erases what's been there for 7 days, at the start and every hour. The windows that show it (`src/web/organize/trash.js`, `src/web/home/trash.js`) are both `src/web/ui/trash.js`.
 - **An edit to a timeline:** `src/web/timeline/actions.js` and `drag.js` make ops, and `src/web/timeline/edit.js` sends them one batch at a time. `edit_timeline` in `src/server/app/timelines/mod.rs` applies them all or none (`src/server/board/timeline/ops.rs`). Moves show at once in the page by the same rules, copied in `src/web/timeline/group.js` and `model.js`.
+- **A video on the board, playing:** `src/web/board/video-player.js` gives the few in use a player; `src/web/board/video-loading.js` shows how much is there, that it waits and why: a slow connection, no data, none at all, or the file. After an error it asks the server for one byte (`reach` in `src/web/core/api.js`) to tell the link from the file, and goes on by itself where it was. Files are sent in parts of 4 MB at most (`src/server/http/files.rs`).
 - **The preview, playing:** `src/web/timeline/player.js` starts a `Stream` (`stream.js`) with one lane for pictures and one for sound. Each reads `/api/boards/{board}/timelines/{id}/live`, made by `src/server/app/timelines/live.rs` and `src/server/media/render/live.rs`. After an edit, `feed.js` holds the playhead until the changed part has come. `quality.js` picks the size.
 - **The preview, stopped:** `src/web/timeline/frames.js` asks for single frames and keeps them, by what each frame shows.
 - **An export:** `src/server/app/timelines/renders.rs` runs `src/server/media/render/export.rs`. The preview and the export share one mixer (`audio.rs`) and one way of putting a frame together (`compose.rs`).
@@ -67,6 +68,14 @@ cargo test --release --test preview -- --ignored   # what the preview costs, on 
 A release has the apps only; the server is built from source. To make one, change the version in `Cargo.toml` and push to `main`: when a version has no tag yet, `.github/workflows/release.yml` builds the app on macOS and Windows, checks that its window opens, tags the commit and publishes both. It runs no other tests: run them before. What the release says is `.github/release-notes.md`.
 
 The suites that measure motion can fail while the machine is busy. Run one again alone before looking for a bug.
+
+## The server far from its user
+
+Videos need up to 16 Mbit/s. Over a long way that loses packets, Linux's default for sending TCP (cubic) slows down far below what the line can carry: over one with a round trip of 200 ms, a connection got 15 Mbit/s, and 64 to 74 with BBR. So when a video loads slowly, measure the way there before looking for a fault in Filmothy.
+
+- What counts is the program the browser's connection ends at, and that it uses the kernel's TCP. `tailscale serve` doesn't: it sends with TCP of its own, which no setting of Linux reaches (`ss` shows no connection of the browser's).
+- So on the VPS, Caddy serves the board at port 7879 of its Tailscale address (`filmothy-https.service`, `/etc/filmothy/Caddyfile`), with Tailscale's certificate and without HTTP/3, which wouldn't be the kernel's TCP either. `filmothy-bbr.service` (`/usr/local/sbin/filmothy-bbr`) has what's sent from that port use BBR; the rest of the machine stays on cubic. If the port changes, change it in both.
+- To check, with the board open and a video playing: `ss -ti '( sport = :7879 )'` shows the browser's connection, with `bbr` and its `delivery_rate`.
 
 ## Rules
 
