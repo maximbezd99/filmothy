@@ -29,6 +29,7 @@ The board's implicit rules, written down, and how each is known to hold.
 | After 7 days, on boards nobody uses too, or when the trash is emptied, it's erased: its file, its stills and the smaller copies of both, and nothing that something else uses. | Tested (`Week` in tests/props.rs; tests/api/trash.test.js). A newer video by the same name has its stills in the same folder: those stay. |
 | What can't be moved to the trash stays on the board as it was. | Tested (tests/api/trash.test.js). Counterexample, fixed: it was off the board before its file was moved, and came back as a new item, without its place, caption or tags. |
 | What's put back is what was deleted, never another file that has its name in the trash now. | Tested (tests/api/trash.test.js). Counterexample, fixed: the record of a file someone had taken out of the folder stayed, and stood for the next one by that name. |
+| A file sent in parts is on the board once and whole, whatever part or answer is lost on the way; until then nothing of it is. | Tested (tests/api/uploads.test.js; tests/ui/uploads.js, through a proxy that refuses large requests and hangs up). |
 
 ## Timelines (`check` in tests/timelines.rs, after each of up to 23 random batches of edits; also tests/renders.rs and tests/agent_timeline.rs)
 

@@ -25,6 +25,7 @@ mod sounds;
 mod sync;
 mod timelines;
 mod trash;
+mod uploads;
 mod watch;
 pub mod views;
 
@@ -40,6 +41,7 @@ pub use screens::{Screen, ScreenOut, TimelineShown, View};
 pub use search::{Hit, SearchOut, Source, Store, TextKeys, WithWords, wanted};
 pub use settings::Settings;
 pub use sheets::{PageMap, Sheet};
+pub use uploads::Part;
 pub use timelines::{ClipView, EditHow, EditOut, FramesQuery, Gap, LevelsOut, LiveOut, LivePart, NewTimeline, RenderBody, RenderOut, TimelineView};
 pub use views::out::{
     BoardOut, BoardSummary, DeletedOut, ErrorOut, GenerationOut, GenerationsOut, ItemOut, ItemsOut, JobOut, OkOut, Placement, SyncOut, TimelineOut,
@@ -86,6 +88,7 @@ pub struct AppState {
     history: history::Log,
     assistants: assistants::Assistants,
     screens: screens::Screens,
+    uploads: uploads::Uploads,
 }
 
 pub type Shared = Arc<AppState>;
@@ -117,6 +120,7 @@ impl AppState {
             history: Default::default(),
             assistants: Default::default(),
             screens: Default::default(),
+            uploads: Default::default(),
         }
     }
 

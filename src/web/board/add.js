@@ -1,6 +1,6 @@
 // Adding things: the dock's buttons, pasting, and dropping on the window.
 
-import { api, dataBlob, onBoard } from '../core/api.js';
+import { api, dataBlob, onBoard, sendFile } from '../core/api.js';
 import { hooks } from '../core/hooks.js';
 import { toWorld, viewCenter } from '../core/screen.js';
 import { state } from '../core/state.js';
@@ -11,8 +11,8 @@ import { createText, newText, showAdded } from './edit.js';
 
 const SOUND_NAMES = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac)$/i;
 const VIDEO_NAMES = /\.(mp4|m4v|mov)$/i;   // some systems don't know the type of a .mov
-const LARGEST = 200 * 1024 * 1024;
 const SLOW = 8e6;   // bytes that take a while to send
+const PATIENCE = 6 * 60e3;   // longer than a part may take
 const LABELS = { image: 'Add image', video: 'Add video', audio: 'Add sound' };
 
 function kindOf(f) {
@@ -23,24 +23,29 @@ function kindOf(f) {
 }
 const isMedia = (f) => kindOf(f) !== null;
 
+let sending = 0;
+
 async function uploadFiles(files, at) {
   const media = [...files].filter(isMedia);
   if (!media.length) return toast('Only images, videos and sounds can be added this way');
-  for (const [i, f] of media.entries()) await upload(f, { x: at.x + i * 36, y: at.y + i * 36 });
+  const to = { board: state.boardId, page: state.currentPage || '' };   // whatever's shown by the time the last one is sent
+  for (const [i, f] of media.entries()) await upload(f, { x: at.x + i * 36, y: at.y + i * 36 }, to);
   updateEmpty();
 }
 
-async function upload(f, at) {
-  if (f.size > LARGEST) return toast(`${f.name} is too large (200 MB at most)`);
+async function upload(f, at, { board, page }) {
   const kind = kindOf(f), slow = f.size > SLOW;
   const x = Math.round(at.x - { image: 150, video: 200, audio: 180 }[kind]), y = Math.round(at.y - (kind === 'audio' ? 44 : 100));
-  if (slow) toast(`Adding ${f.name || 'it'}…`, 60000);
+  const say = (done) => toast(`Adding ${f.name || 'it'}…${done}`, PATIENCE);
+  if (slow) say('');
+  sending++;
   try {
-    const q = new URLSearchParams({ name: f.name || 'pasted', x, y, page: state.currentPage || '' });
-    const it = await api('POST', onBoard('/images?' + q), f);
+    const it = await sendFile(board, f, { name: f.name || 'pasted', x, y, page }, (share) => say(` ${Math.floor(share * 100)}%`));
     if (slow) hideToast();
-    showAdded(it, LABELS[kind]);
-  } catch (err) { toast(`Couldn’t add ${f.name || 'that image'}: ${err.message}`); }
+    if (state.boardId === board) showAdded(it, LABELS[kind]);
+  } catch (err) {
+    toast(`Couldn’t add ${f.name || 'that image'}: ${err.message}`);
+  } finally { sending--; }
 }
 
 // For a paste into a field: media files go on the board all the same.
@@ -164,6 +169,7 @@ function followLinkInput() {
 }
 
 export function install() {
+  hooks.unfinished.push(() => sending > 0);
   $('#add-text').onclick = () => { const c = viewCenter(); newText({ x: c.x - 160, y: c.y - 20 }); };
   $('#add-image').onclick = () => $('#file-input').click();
   $('#add-sound').onclick = () => $('#sound-input').click();
