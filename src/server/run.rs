@@ -1,7 +1,8 @@
 use crate::app::{AppState, Settings, Shared};
+use crate::auth::Auth;
 use crate::config::Config;
 use crate::{http, mcp};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 pub struct Env {
     pub library: PathBuf,
@@ -10,6 +11,8 @@ pub struct Env {
     pub openrouter_key: Option<String>,
     pub openrouter_base: Option<String>,
     pub log_files: bool,
+    /// `None`: nobody needs to sign in.
+    pub auth: Option<Auth>,
 }
 
 pub async fn start_server(port: u16, board: Option<String>, open: bool, env: Env) -> Shared {
@@ -27,8 +30,13 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool, env: Env
     };
     let state = Arc::new(AppState::new(settings, Config::load(), http, port));
     state.start().await;
-    let router = http::router(state.clone(), ui, mcp::routes());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut router = http::router(state.clone(), ui, mcp::routes());
+    let who = env.auth.as_ref().map(|a| a.username().to_string());
+    if let Some(auth) = env.auth {
+        router = http::behind(auth, router);
+    }
+    let service = router.into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
 
     let url = address(port, None);
     eprintln!("Filmothy running at {url}");
@@ -36,6 +44,9 @@ pub async fn start_server(port: u16, board: Option<String>, open: bool, env: Env
     eprintln!("  Boards: {}", state.library.dir.display());
     if let Some(cfg) = Config::file() {
         eprintln!("  Settings: {}", cfg.display());
+    }
+    if let Some(who) = who {
+        eprintln!("  Only for who signs in, as {who}");
     }
     if open {
         open_browser(&address(port, board.as_deref()));
@@ -62,6 +73,9 @@ async fn bind(port: u16) -> tokio::net::TcpListener {
 pub async fn is_running(port: u16) -> bool {
     let client = reqwest::Client::builder().timeout(Duration::from_millis(800)).build().unwrap();
     match client.post(format!("http://127.0.0.1:{port}/api/sync")).send().await {
+        Ok(r) if r.status() == reqwest::StatusCode::UNAUTHORIZED => {
+            r.headers().get("www-authenticate").and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("filmothy"))
+        }
         Ok(r) if r.status().is_success() => r.json::<serde_json::Value>().await.is_ok_and(|v| v.get("rev").is_some()),
         _ => false,
     }

@@ -33,6 +33,9 @@ sha2 = "0.11.3"
 tokio = { version = "1.54.2", features = ["full"] }
 tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-br"] }
 utoipa = { version = "6.0.0", features = ["preserve_order"] }
+argon2 = "0.6"
+hmac = "0.13"
+rpassword = "8"
 
 [features]
 # An app for macOS or Windows with a window of its own (cargo app), besides the plain server binary.

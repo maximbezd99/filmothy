@@ -101,6 +101,18 @@ The board's implicit rules, written down, and how each is known to hold.
 | A page shows the board in its address, and each tab its own: nothing done elsewhere switches it. Renamed, its address stays, and the page goes on with it; deleted, it says so and shows the list of boards. Whoever goes to one board and then another ends up on the latter. | Tested (tests/ui/boards.js), but for the last. Counterexample, fixed: an answer cut off half way was taken for an empty one, and the page stopped following changes. |
 | At most 16 boards, or 200,000 items (about 600 MB), are in memory. One that leaves it loses nothing: not its numbers, nor what can be undone. | Tested, with 24 boards edited at once (tests/api/boards.test.js) |
 
+## Signing in, when it's on (tests/api/auth.test.js, tests/ui/account.js)
+
+| Rule | Status |
+|---|---|
+| Nothing of the app is answered to who isn't signed in, wherever the request comes from: no address the API describes, no file, nothing of the MCP server. | Tested, on every address in the API's description and those that aren't in it. |
+| When who may sign in can't be read, the app doesn't start. | Tested |
+| What's sent to who is signed in is never marked as something a proxy may keep and give to others. | Tested |
+| Another site's page can't change anything, sign anyone in, or allow an assistant. | Tested |
+| From one address, a passcode can be tried 10 times in 15 minutes, however many at once; that keeps nobody else out. | Tested |
+| An assistant's token works for the MCP server only. Its code works once, for who asked and where it said; a refresh token used again ends all that came of it, but for a minute, as an answer can get lost. | Tested |
+| A new passcode signs everyone out. | Tested |
+
 ## Pieces
 
 | Rule | Status |

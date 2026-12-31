@@ -17,6 +17,7 @@ export function connectModal() {
       addressRow('Add to Codex', `codex mcp add filmothy --url ${base}/mcp`),
       addressRow('REST API (OpenAPI spec)', `${base}/openapi.json`),
       keyRow(),
+      accountRow(),
       foot,
     );
   }, 'wide');
@@ -37,6 +38,24 @@ function keyRow() {
   request('GET', '/api/settings')
     .then((s) => { gen.settings = s; render(); })
     .catch((err) => { if (!gen.settings) line.replaceChildren(keyStatus(`Can’t check: ${err.message}`, '', 'error')); });
+  return r;
+}
+
+// Only there when Filmothy asks for a username and passcode.
+function accountRow() {
+  const r = el('div', 'connect-row'), line = el('div', 'key-line');
+  r.hidden = true;
+  r.append(el('label', '', 'Signed in'), line);
+  const leave = button('Sign out', 'ghost sm', async () => {
+    try {
+      await request('POST', '/logout');
+      location.reload();
+    } catch (err) { toast(err.message); }
+  });
+  request('GET', '/api/account').then(({ username }) => {
+    r.hidden = !username;
+    line.replaceChildren(keyStatus(username, ''), leave);
+  }).catch((err) => console.debug('Who’s signed in:', err));
   return r;
 }
 

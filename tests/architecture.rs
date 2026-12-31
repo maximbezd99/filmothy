@@ -20,6 +20,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("config", 1),
     ("openrouter", 1),
     ("app", 2),
+    ("auth", 2),
     ("http", 3),
     ("mcp", 3),
     ("lib", 4),

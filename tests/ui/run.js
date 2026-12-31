@@ -7,7 +7,7 @@ const OUT = path.join(__dirname, 'out');
 const LARGE = { large: true }, ELEMENTS = { env: { ELEMENTS: '1' } };
 const SUITES = {
   'generate-video': ELEMENTS, 'two-pages': ELEMENTS, references: ELEMENTS, 'board-pages': ELEMENTS, 'sign-in': ELEMENTS,
-  character: {}, 'character-sheet': {}, making: {}, 'same-name': {}, trash: ELEMENTS,
+  character: {}, 'character-sheet': {}, making: {}, 'same-name': {}, trash: ELEMENTS, account: {},
   'video-scrub': ELEMENTS, 'video-loading': { ...ELEMENTS, limit: 150e3 }, 'video-edit': ELEMENTS, 'timeline-tracks': ELEMENTS, 'timeline-select': ELEMENTS,
   'timeline-play': ELEMENTS, 'timeline-live': ELEMENTS, 'timeline-net': ELEMENTS,
   'timeline-sync': { ...ELEMENTS, limit: 120e3 },

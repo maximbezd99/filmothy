@@ -15,6 +15,7 @@ Each layer uses only the ones above it in its list. `tests/architecture.rs` chec
 | `src/server/board/` | A board on disk and its rules, with no network or threads. `src/server/board/edit/` has the list of edits assistants make, `pick.rs` how items are chosen (by number or by what they are), `past.rs` what undoing needs. `src/server/board/timeline/` has the edits (`ops.rs`), their placing (`place.rs`, `group.rs`) and what must hold (`check.rs`). `src/server/board/character/` has what goes together (`choose.rs`), the user's own styles (`styles.rs`) and the prompt (`prompt.rs`). |
 | `src/server/openrouter/` | OpenRouter's API: images, videos, embeddings, signing in. |
 | `src/server/app/` | The boards in use and everything around them, in one `AppState`: sync, search, generating, `src/server/app/timelines/`. |
+| `src/server/auth.rs` | Signing in, for a server that asks for it: the username and passcode, and the tokens given for them. |
 | `src/server/takes.rs` | Reads what's sent by its schema: anything unknown or of the wrong kind is refused, saying what would do. |
 | `src/server/http/`, `src/server/mcp/` | The two ways in. Both only translate, then call `AppState`. |
 
@@ -46,6 +47,7 @@ Each layer uses only the ones above it in its list. `tests/architecture.rs` chec
 - **An assistant's call:** `src/server/mcp/tools/` lists the tools, `src/server/mcp/args/` what they take (the `///` there are what assistants read), checked by `src/server/takes.rs`. `calls.rs` runs them; `lines.rs` writes the lines about items, `overview.rs` a board or page as a whole, `reply.rs` the reply. `edit_board` and `POST /api/boards/{board}/edits` are the same list of edits: `src/server/board/edit/`.
 - **What an assistant is told without asking:** each has a session (`src/server/mcp/mod.rs`). `src/server/app/history.rs` keeps what every revision changed and who made it, so a reply can end with what others did since the last call, and `undo` can take a revision back. `src/server/app/assistants.rs` keeps, for each board an assistant works on, which texts others changed that it hasn't been shown.
 - **What the user sees:** each page of the app says what it shows with every `/api/sync` (`src/web/board/looking.js`; a higher layer adds its part through `hooks.screen`). `src/server/app/screens.rs` keeps it by browser tab, `get_user_screen` (`src/server/mcp/screens.rs`) and `GET /api/screens` tell it.
+- **Signing in:** off unless `filmothy auth set <username>` was run, which asks for a passcode and keeps both beside the settings (`auth.json`); the server reads that when it starts. Then `src/server/http/auth/` stands before the whole router, `/mcp` and files included: a new address is closed without doing anything for it, and only the few listed there are open. A browser gets a cookie from the page there. An assistant finds out from the 401 where to sign in, by OAuth as the MCP specification has it (`oauth.rs`). A script sends a key from `filmothy auth key`; `filmothy mcp` makes its own. A request from this computer gets in no easier: behind a proxy they all come from there.
 
 ## Building and testing
 

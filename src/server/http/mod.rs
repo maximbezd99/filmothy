@@ -1,4 +1,5 @@
 mod agent;
+mod auth;
 mod boards;
 mod body;
 mod characters;
@@ -15,6 +16,7 @@ mod trash;
 pub mod ui;
 
 use body::{Body, Id, Params};
+pub use auth::behind;
 pub use error::{ApiError, ApiResult};
 pub use files::byte_range;
 
@@ -36,6 +38,7 @@ pub fn router(state: Shared, ui: ui::Ui, more: Router<Shared>) -> Router {
     ui::routes(Router::new(), ui)
         .route("/openapi.json", get(openapi::spec))
         .route("/api", get(index::index))
+        .route("/api/account", get(auth::account))
         .route("/api/state", get(boards::state))
         .route("/api/sync", post(boards::sync))
         .route("/api/screens", get(agent::screens))
