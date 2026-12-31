@@ -22,9 +22,9 @@ exports.envFor = ({ config, openrouter, key, pollMs = 700, patienceMs = 50000 })
 };
 
 /// Port 0, as one picked here first could be taken by another test's server before this one has it.
-exports.serve = async ({ bin = BIN, library, log, args = [], ...env }) => {
+exports.serve = async ({ bin = BIN, library, log, port = 0, args = [], ...env }) => {
   for (const d of [library, env.config]) fs.mkdirSync(d, { recursive: true });
-  const p = spawn(bin, ['--no-open', '--port', 0, '--library', library, ...args], { env: exports.envFor(env), stdio: ['ignore', 'ignore', 'pipe'] });
+  const p = spawn(bin, ['--no-open', '--port', port, '--library', library, ...args], { env: exports.envFor(env), stdio: ['ignore', 'ignore', 'pipe'] });
   const gone = new Promise((r) => p.on('exit', r));
   const base = await new Promise((started, failed) => {
     let said = '';

@@ -1,6 +1,10 @@
-//! What playing a timeline in the page costs the server, and how soon it shows. It takes a minute or more:
-//! `cargo test --release --test preview -- --ignored --nocapture`. Only a release build on Linux is held to the targets.
+//! What playing a timeline in the page costs the server, and how soon it shows: `cargo bench --bench preview`.
+//! It takes a minute or more, and only Linux can tell.
 
+#[path = "../../tests/common/render.rs"]
+mod common;
+
+use common::{Dir, Report, ffmpeg};
 use filmothy::board::{Board, Place, timeline::{Op, Timeline}};
 use filmothy::media::{ffmpeg::Ffmpeg, render::{self, Drawing, LiveRequest, Pace, Plan, Progress, Quality, Sources}};
 use serde_json::json;
@@ -13,13 +17,6 @@ use std::{
 
 /// Clock ticks a second in /proc (Linux's USER_HZ).
 const TICK: f64 = 100.0;
-
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 /// /proc/<pid>/stat's fields after the name: [state, ppid, ...].
 fn stat(pid: &str) -> Option<Vec<u64>> {
@@ -85,11 +82,6 @@ fn peak(samples: &[(f64, f64, f64, f64)], window: f64, within: f64) -> f64 {
         }
     }
     best
-}
-
-fn ffmpeg(ff: &Ffmpeg, args: &[&str]) {
-    let out = ff.command().args(args).output().unwrap();
-    assert!(out.status.success(), "ffmpeg {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// Kept between runs.
@@ -209,19 +201,7 @@ fn stream(sources: &Sources, plan: &Plan, (from, w, pace): (u64, u32, Pace), (pl
     Streamed { first, cpu, wall, seconds: page.frames as f64 / page.fps, peak: peak(&samples, 0.5, 5.0), first5, stalled: page.stalled, rss }
 }
 
-struct Report(Vec<(String, f64, String, bool)>);
-impl Report {
-    fn at_most(&mut self, what: &str, v: f64, target: f64, held: bool) {
-        self.0.push((what.into(), (v * 1000.0).round() / 1000.0, format!("<= {target}"), !held || v <= target));
-    }
-    fn at_least(&mut self, what: &str, v: f64, target: f64, held: bool) {
-        self.0.push((what.into(), (v * 1000.0).round() / 1000.0, format!(">= {target}"), !held || v >= target));
-    }
-}
-
-#[test]
-#[ignore = "measures cost, not correctness, and takes a minute: run with --ignored"]
-fn preview() {
+fn main() {
     if !Path::new("/proc/self/stat").exists() {
         return;
     }
@@ -234,8 +214,7 @@ fn preview() {
     }
     let plan = plan(&src, &board);
     let sources = Sources::new(ff.clone());
-    let mut r = Report(vec![]);
-    let held = !cfg!(debug_assertions);
+    let mut r = Report::default();
     let idle = rss();
     // The app looks into files once, when they're added: not part of the preview's cost.
     for l in &plan.layers {
@@ -245,17 +224,17 @@ fn preview() {
     }
 
     let p = stream(&sources, &plan, (0, 1280, Pace::PLAY), (12.0, 20.0), &scratch);
-    r.at_most("1280 px, played 12 s: CPU s per second played", p.cpu / 12.0, 1.3, held);
-    r.at_most("1280 px, played 12 s: most cores at once in the first 5 s, over 0.5 s", p.peak, 3.5, held);
-    r.at_most("1280 px, played 12 s: cores on average in the first 5 s", p.first5, 2.0, held);
-    r.at_most("1280 px, played 12 s: first frame sent (ms)", p.first * 1000.0, 400.0, held);
-    r.at_most("1280 px, played 12 s: stalled (ms)", p.stalled * 1000.0, 0.0, held);
-    r.at_most("1280 px, streaming: MB held, the server", p.rss.0, 80.0, held);
-    r.at_most("1280 px, streaming: MB held, its ffmpegs", p.rss.1, 300.0, held);
+    r.at_most("1280 px, played 12 s: CPU s per second played", p.cpu / 12.0, 1.3);
+    r.at_most("1280 px, played 12 s: most cores at once in the first 5 s, over 0.5 s", p.peak, 3.5);
+    r.at_most("1280 px, played 12 s: cores on average in the first 5 s", p.first5, 2.0);
+    r.at_most("1280 px, played 12 s: first frame sent (ms)", p.first * 1000.0, 400.0);
+    r.at_most("1280 px, played 12 s: stalled (ms)", p.stalled * 1000.0, 0.0);
+    r.at_most("1280 px, streaming: MB held, the server", p.rss.0, 80.0);
+    r.at_most("1280 px, streaming: MB held, its ffmpegs", p.rss.1, 300.0);
     for (w, most) in [(1280, 0.8), (640, 0.55)] {
         let p = stream(&sources, &plan, (0, w, Pace::FULL), (1000.0, f64::INFINITY), &scratch);
-        r.at_most(&format!("{w} px, all 30 s: CPU s per second of the timeline"), p.cpu / p.seconds, most, held);
-        r.at_least(&format!("{w} px, all 30 s, as fast as it's taken: times real time"), p.seconds / p.wall, 3.0, held);
+        r.at_most(&format!("{w} px, all 30 s: CPU s per second of the timeline"), p.cpu / p.seconds, most);
+        r.at_least(&format!("{w} px, all 30 s, as fast as it's taken: times real time"), p.seconds / p.wall, 3.0);
     }
 
     // As seeking does.
@@ -264,9 +243,9 @@ fn preview() {
     }
     std::thread::sleep(Duration::from_millis(300));
     let after = rss();
-    r.at_most("MB held idle, the server", idle.0, 60.0, held);
-    r.at_most("MB held after 30 streams, the server, more than idle", after.0 - idle.0, 100.0, held);
-    r.at_most("ffmpegs left running after 30 streams", children().len() as f64, 0.0, true);
+    r.at_most("MB held idle, the server", idle.0, 60.0);
+    r.at_most("MB held after 30 streams, the server, more than idle", after.0 - idle.0, 100.0);
+    r.at_most("ffmpegs left running after 30 streams", children().len() as f64, 0.0);
 
     let fresh = Sources::new(ff.clone());
     let one = |n: u64| {
@@ -279,15 +258,15 @@ fn preview() {
     let warm = one(400);
     let next = one(401);
     let far = one(700);
-    r.at_most("frame API: cold (ms)", cold.0, 600.0, held);
-    r.at_most("frame API: cold, CPU s", cold.1, 1.0, held);
-    r.at_most("frame API: the same frame again (ms)", warm.0, 5.0, held);
-    r.at_most("frame API: the next frame (ms)", next.0, 40.0, held);
-    r.at_most("frame API: far from the last (ms)", far.0, 500.0, held);
+    r.at_most("frame API: cold (ms)", cold.0, 600.0);
+    r.at_most("frame API: cold, CPU s", cold.1, 1.0);
+    r.at_most("frame API: the same frame again (ms)", warm.0, 5.0);
+    r.at_most("frame API: the next frame (ms)", next.0, 40.0);
+    r.at_most("frame API: far from the last (ms)", far.0, 500.0);
     let kept = rss();
-    r.at_most("MB held by ffmpegs kept after looking at frames", kept.1, 250.0, held);
+    r.at_most("MB held by ffmpegs kept after looking at frames", kept.1, 250.0);
     std::thread::sleep(Duration::from_secs(20));
-    r.at_most("ffmpegs kept 20 s after looking at frames", children().len() as f64, 0.0, true);
+    r.at_most("ffmpegs kept 20 s after looking at frames", children().len() as f64, 0.0);
     drop(fresh);
 
     let c0 = cpu();
@@ -295,12 +274,8 @@ fn preview() {
     let drawing = Drawing { sources: &sources, plan: &plan, size: plan.size(0), scratch: &scratch };
     render::export(drawing, (0, plan.frames), &scratch.join("out.mp4"), &Progress::default()).unwrap();
     let (wall, used) = (t0.elapsed().as_secs_f64(), cpu() - c0);
-    r.at_least("1080p export: times real time", 30.0 / wall, 3.0, held);
-    r.at_most("1080p export: CPU s per second of the timeline", used / 30.0, 1.8, held);
+    r.at_least("1080p export: times real time", 30.0 / wall, 3.0);
+    r.at_most("1080p export: CPU s per second of the timeline", used / 30.0, 1.8);
 
-    let missed: Vec<&str> = r.0.iter().filter(|m| !m.3).map(|m| m.0.as_str()).collect();
-    for (what, v, target, ok) in &r.0 {
-        println!("{v:>9}  {target:<9} {} {what}", if *ok { " " } else { "x" });
-    }
-    assert!(missed.is_empty(), "targets missed: {missed:?}");
+    r.done();
 }

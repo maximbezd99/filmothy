@@ -24,7 +24,7 @@ const DISCARDS: &[(&str, &str)] = &[
 /// Pub types that share a name, and why that's fine.
 const SAME_NAMES: &[(&str, &str)] = &[];
 
-const ROOTS: &[&str] = &["src", "tests", "evals"];
+const ROOTS: &[&str] = &["src", "tests", "benches", "evals"];
 
 /// After a `"`, `//` may be inside a string.
 fn comment(line: &str) -> Option<&str> {

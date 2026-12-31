@@ -1,4 +1,4 @@
-// What's rendered is checked closely in evals/timeline.rs.
+// What's rendered is checked closely in tests/renders.rs.
 const { test } = require('node:test'), fs = require('fs');
 const { setup, file, png, wait, assert } = require('./helpers'), { wav } = require('../lib/media');
 const t = setup({ name: 'Cuts' });

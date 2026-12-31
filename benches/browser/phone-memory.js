@@ -1,5 +1,5 @@
 // Pinching on a phone must not use much memory: iPhones close a page that does.
-const { newPage, ok, openBoard, PHONE, run, setView, touchWith, waitTillStill } = require('./browser');
+const { newPage, ok, openBoard, PHONE, run, setView, touchWith, waitTillStill } = require('../../tests/ui/browser');
 
 // Counts the page's textures and the pictures its workers sent that wait to become one, in MB (window.memory).
 function watchMemory() {

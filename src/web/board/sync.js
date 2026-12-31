@@ -52,6 +52,7 @@ export async function syncLoop() {
       if (!wait) await sleep(document.hidden ? 3000 : 300);
     } catch (err) {
       if (waiting.signal.aborted) continue;
+      if (err.status === 401) reloadWhenDone('You’re no longer signed in. This page asks you to once you’re done here.');
       console.debug('Sync:', err);
       await sleep(2000);
     }
@@ -131,13 +132,16 @@ function askAgain(ids) {
 }
 
 // The app was updated while this page was open: load the new UI, as soon as nothing is lost by that.
-let uiVersion = null, saidUpdated = false;
+let uiVersion = null, saidWhy = false;
 function checkVersion(now) {
   uiVersion ??= now;
-  if (!now || now === uiVersion) return;
+  if (now && now !== uiVersion) reloadWhenDone('Filmothy was updated. This page reloads when you’re done here.');
+}
+
+function reloadWhenDone(why) {
   const busy = state.editing || busyIds().size || modalOpen() || hooks.unfinished.some((f) => f())
     || [...document.querySelectorAll('video')].some((v) => !v.paused);
   if (!busy) return location.reload();
-  if (!saidUpdated) toast('Filmothy was updated. This page reloads when you’re done here.', 6000);
-  saidUpdated = true;
+  if (!saidWhy) toast(why, 6000);
+  saidWhy = true;
 }

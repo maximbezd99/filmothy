@@ -6,6 +6,10 @@ use serde_json::Value;
 
 pub const MAX_UPLOAD: usize = 200 * 1024 * 1024;
 
+pub(super) fn too_large() -> Error {
+    Error::invalid(format!("the file is too large: {} MB at most", MAX_UPLOAD >> 20))
+}
+
 impl AppState {
     pub async fn add_image_url(&self, url: &str, place: Place) -> Result<Value> {
         let (bytes, name, url) = self.download(url).await?;
@@ -41,10 +45,10 @@ async fn fetch(http: &reqwest::Client, url: reqwest::Url) -> Result<(Vec<u8>, re
     // Longer than the client's own limit: it may be a video.
     let mut resp = http.get(url).timeout(std::time::Duration::from_secs(300)).send().await.map_err(fail)?.error_for_status().map_err(fail)?;
     let (final_url, mut bytes) = (resp.url().clone(), vec![]);
-    let too_large = |n: usize| if n > MAX_UPLOAD { Err(Error::invalid("file is too large: 200 MB at most from a link")) } else { Ok(()) };
-    too_large(resp.content_length().unwrap_or(0) as usize)?;
+    let fits = |n: usize| if n > MAX_UPLOAD { Err(too_large()) } else { Ok(()) };
+    fits(resp.content_length().unwrap_or(0) as usize)?;
     while let Some(part) = resp.chunk().await.map_err(fail)? {
-        too_large(bytes.len() + part.len())?;
+        fits(bytes.len() + part.len())?;
         bytes.extend_from_slice(&part);
     }
     Ok((bytes, final_url))

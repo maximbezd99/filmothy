@@ -4,7 +4,7 @@ A local mood board. One Rust binary (axum) serves the REST API, an MCP server fo
 
 ## Where things are
 
-Each layer uses only the ones above it in its list. `evals/architecture.rs` checks this for the server, `evals/web.rs` for the browser. `src/app/` is neither: it puts the apps for macOS and Windows together (`cargo app`).
+Each layer uses only the ones above it in its list. `tests/architecture.rs` checks this for the server, `tests/web.rs` for the browser. `src/app/` is neither: it puts the apps for macOS and Windows together (`cargo app`).
 
 **Server (`src/server/`)**
 
@@ -15,6 +15,7 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 | `src/server/board/` | A board on disk and its rules, with no network or threads. `src/server/board/edit/` has the list of edits assistants make, `pick.rs` how items are chosen (by number or by what they are), `past.rs` what undoing needs. `src/server/board/timeline/` has the edits (`ops.rs`), their placing (`place.rs`, `group.rs`) and what must hold (`check.rs`). `src/server/board/character/` has what goes together (`choose.rs`), the user's own styles (`styles.rs`) and the prompt (`prompt.rs`). |
 | `src/server/openrouter/` | OpenRouter's API: images, videos, embeddings, signing in. |
 | `src/server/app/` | The boards in use and everything around them, in one `AppState`: sync, search, generating, `src/server/app/timelines/`. |
+| `src/server/auth.rs` | Signing in, for a server that asks for it: the username and passcode, and the tokens given for them. |
 | `src/server/takes.rs` | Reads what's sent by its schema: anything unknown or of the wrong kind is refused, saying what would do. |
 | `src/server/http/`, `src/server/mcp/` | The two ways in. Both only translate, then call `AppState`. |
 
@@ -36,6 +37,7 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 - **Which board:** every call of an assistant and every request says its board by id (`board`, `/api/boards/{board}/…`); there's no current one. The id is in the board's folder (`.filmothy-id`, `src/server/board/id.rs`) and never changes; its name is the folder's, for people. `src/server/app/library.rs` finds the folder of an id, wherever it was moved, and gives an id to a folder without one and to a copy. `for_user` and `on_behalf` note the board for as long as the call lasts, and `read` and `write` use it (`src/server/app/session.rs`). A board is read from its folder when it's first asked for, and leaves memory when others need the room: nobody notices either. The page's own is in its address (`/#k3f9x2`, `src/web/core/address.js`).
 - **A change to an item:** `src/web/board/edit.js` shows it, then sends it to `src/server/http/items.rs`, which calls `AppState` in `src/server/app/items.rs`. That changes the `Board` through `write` (`src/server/app/session.rs`), which saves it and moves the revision on (`src/server/app/clock.rs`).
 - **Seeing others' changes:** `src/web/board/sync.js` waits on `/api/sync` for a new revision, then asks for what changed since (`src/server/app/views/`). `src/server/app/watch.rs` notices changes made in the folder itself.
+- **A file from the user's computer:** `sendFile` in `src/web/core/api.js` sends it in parts of 8 MB to `/images`, as a proxy on the way may refuse more in one request (Cloudflare: over 100 MB). `src/server/app/uploads.rs` puts them together in the board's `.incoming`. Only the server knows how large a file may be (`MAX_UPLOAD`).
 - **Deleting:** the file goes to the board's `.trash/`, a board to the library's (`src/server/board/trash.rs`; `.deleted.json` there says since when). `src/server/app/trash.rs` erases what's been there for 7 days, at the start and every hour. The windows that show it (`src/web/organize/trash.js`, `src/web/home/trash.js`) are both `src/web/ui/trash.js`.
 - **An edit to a timeline:** `src/web/timeline/actions.js` and `drag.js` make ops, and `src/web/timeline/edit.js` sends them one batch at a time. `edit_timeline` in `src/server/app/timelines/mod.rs` applies them all or none (`src/server/board/timeline/ops.rs`). Moves show at once in the page by the same rules, copied in `src/web/timeline/group.js` and `model.js`.
 - **A video on the board, playing:** `src/web/board/video-player.js` gives the few in use a player; `src/web/board/video-loading.js` shows how much is there, that it waits and why: a slow connection, no data, none at all, or the file. After an error it asks the server for one byte (`reach` in `src/web/core/api.js`) to tell the link from the file, and goes on by itself where it was. Files are sent in parts of 4 MB at most (`src/server/http/files.rs`).
@@ -46,6 +48,7 @@ Each layer uses only the ones above it in its list. `evals/architecture.rs` chec
 - **An assistant's call:** `src/server/mcp/tools/` lists the tools, `src/server/mcp/args/` what they take (the `///` there are what assistants read), checked by `src/server/takes.rs`. `calls.rs` runs them; `lines.rs` writes the lines about items, `overview.rs` a board or page as a whole, `reply.rs` the reply. `edit_board` and `POST /api/boards/{board}/edits` are the same list of edits: `src/server/board/edit/`.
 - **What an assistant is told without asking:** each has a session (`src/server/mcp/mod.rs`). `src/server/app/history.rs` keeps what every revision changed and who made it, so a reply can end with what others did since the last call, and `undo` can take a revision back. `src/server/app/assistants.rs` keeps, for each board an assistant works on, which texts others changed that it hasn't been shown.
 - **What the user sees:** each page of the app says what it shows with every `/api/sync` (`src/web/board/looking.js`; a higher layer adds its part through `hooks.screen`). `src/server/app/screens.rs` keeps it by browser tab, `get_user_screen` (`src/server/mcp/screens.rs`) and `GET /api/screens` tell it.
+- **Signing in:** off unless `filmothy auth set <username>` was run, which asks for a passcode and keeps both beside the settings (`auth.json`); the server reads that when it starts. Then `src/server/http/auth/` stands before the whole router, `/mcp` and files included: a new address is closed without doing anything for it, and only the few listed there are open. A browser gets a cookie from the page there. An assistant finds out from the 401 where to sign in, by OAuth as the MCP specification has it (`oauth.rs`). A script sends a key from `filmothy auth key`; `filmothy mcp` makes its own. A request from this computer gets in no easier: behind a proxy they all come from there.
 
 ## Building and testing
 
@@ -55,13 +58,17 @@ The build downloads the ffmpeg it runs with (`build.rs`), and the tests use that
 cargo build && cd tests/ui && FILMOTHY_BIN=../../target/debug/filmothy node run.js zones timeline-play   # some browser suites
 cargo test --test timelines --test props --test edits   # the board's rules, on random edits
 cargo test --test architecture --test web     # the structure of the code
-cargo test --test timeline --test agent_timeline --test agent_board   # exports; assistants' edits; how long their answers are
-cargo test api                                # REST and MCP
+cargo test --test renders --test agent_timeline   # exports, frame by frame; timeline edits over MCP
+cargo test api                                # REST and MCP, and how long the answers are
 cargo test                                    # everything
-cargo test --release --test preview -- --ignored   # what the preview costs, on a quiet machine
+cargo bench                                   # what's measured, on a quiet machine; or one: --bench renders
 ```
 
-`evals/agent_board/run.js` has real assistants do everyday jobs on boards of any size and checks the board after (it uses the Claude account that's signed in, about $0.05 a job). Run it before and after a change to a tool, its description or a reply: `--bin` and `--label` measure any build, `evals/agent_board/report.js` compares them.
+Three folders, by what they answer:
+
+- `tests/`: is it right? The same answer every time. A limit on how long something may take belongs here only when going over it is a fault of its own (a stream that stalls).
+- `benches/`: how fast, how heavy? A folder each, with a `mod.rs` that `cargo bench` runs. Numbers next to targets, which depend on the machine: `renders`, `preview`, `answers` (how soon tools answer), `browser` (what the page costs a phone).
+- `evals/`: how well do real assistants work with the board? Empty for now.
 
 `cargo app` makes the app with a window of its own (`src/server/window/`), for the computer it runs on: `Filmothy.app` on a Mac with Apple Silicon; on Windows a folder with `Filmothy.exe`, which needs the Visual Studio Build Tools (C++) to build and WebView2 to run (part of Windows 11).
 
@@ -79,7 +86,7 @@ Videos need up to 16 Mbit/s. Over a long way that loses packets, Linux's default
 
 ## Rules
 
-- An assistant pays for every character it reads, on every turn. A reply is short lines of text that fit a budget on any board (`evals/agent_board/budgets.js`), says what was done by the items' numbers, and gives what to do next when something's left out or refused.
+- An assistant pays for every character it reads, on every turn. A reply is short lines of text that fit a budget on any board (`tests/lib/answers.js`), says what was done by the items' numbers, and gives what to do next when something's left out or refused.
 - `INVARIANTS.md` says what must always hold and which test shows it. Change them together.
 - Tests are in `tests/`, never in `src/`. A failure found on random input becomes a test of its own.
 - It runs on Windows too: move a board's files with `move_to`, and take real paths from `real_path` (`src/server/board/names.rs`).

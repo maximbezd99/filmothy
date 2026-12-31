@@ -121,7 +121,7 @@ fn dead_paths(s: &Source, all: &[String]) -> Vec<String> {
 
 fn repository(repo: &Path) -> Vec<String> {
     let mut found = vec![];
-    for (dir, ext) in ["src", "tests", "evals"].iter().flat_map(|d| ["js", "rs", "css", "html", "md"].map(|x| (d, x))) {
+    for (dir, ext) in ["src", "tests", "benches", "evals"].iter().flat_map(|d| ["js", "rs", "css", "html", "md"].map(|x| (d, x))) {
         files(&repo.join(dir), ext, &mut found);
     }
     let rel = |p: &Path| p.strip_prefix(repo).unwrap().to_string_lossy().replace('\\', "/");

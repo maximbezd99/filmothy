@@ -1,5 +1,6 @@
 use super::{ApiResult, Body, Id, Params, raw_json};
-use crate::app::{DeletedOut, ErrorOut, ItemOut, ItemsOut, SearchOut, Shared};
+use crate::app::{DeletedOut, ErrorOut, ItemOut, ItemsOut, SearchOut, Part, Shared};
+use crate::error::Error;
 use crate::board::{Item, ItemKey, ItemPatch, Kind, Pick, Place};
 use axum::{
     Json,
@@ -154,6 +155,12 @@ pub struct ImageQuery {
     right_of: Option<String>,
     /// How far from that item, in px (default 24).
     gap: Option<f64>,
+    /// For a file sent in parts, one request after the other: 8 to 64 letters and digits you make up for it. Goes with `from` and `size`.
+    upload: Option<String>,
+    /// Where in the file this part starts, in bytes. A part can be sent again.
+    from: Option<u64>,
+    /// How large the whole file is, in bytes.
+    size: Option<u64>,
 }
 
 /// Raw file bytes.
@@ -166,7 +173,8 @@ pub struct FileBytes(Vec<u8>);
 ///
 /// Send the file as the request body. The format (PNG, JPEG, GIF, WebP,
 /// AVIF, BMP, ICO or SVG; MP4 or MOV; MP3, WAV, M4A, AAC, Ogg, Opus or FLAC)
-/// is detected from the bytes.
+/// is detected from the bytes. A large one can be sent in parts, with `upload`, `from` and `size`:
+/// the answer is `{"received": bytes}` till the last one, then the item.
 #[utoipa::path(post, path = "/api/boards/{board}/images", tag = "items", params(ImageQuery),
     request_body(content = FileBytes, content_type = "application/octet-stream", description = "Image or video file"),
     responses(
@@ -178,7 +186,12 @@ pub async fn upload_image(State(s): State<Shared>, Params(q): Params<ImageQuery>
         x: q.x, y: q.y, w: q.w, font: None, caption: q.caption, page: q.page, zone: q.zone,
         below: q.below.map(ItemKey), right_of: q.right_of.map(ItemKey), gap: q.gap,
     };
-    Ok(Json(s.add_media(&body, q.name.as_deref().unwrap_or("image"), place, None).await?))
+    let name = q.name.as_deref().unwrap_or("image");
+    Ok(Json(match (q.upload, q.from, q.size) {
+        (None, None, None) => s.add_media(&body, name, place, None).await?,
+        (Some(upload), Some(from), Some(size)) => s.add_part(&body, Part { upload, from, size }, name, place).await?,
+        _ => return Err(Error::invalid("a file sent in parts needs `upload`, `from` and `size`, all three").into()),
+    }))
 }
 
 #[derive(Deserialize, ToSchema)]

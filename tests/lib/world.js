@@ -1,7 +1,7 @@
-// The board the evals run on: a film being made. What the tasks are about (PLANTED) is the same at every
+// The board the checks of what tools answer run on: a film being made. What the tasks are about (PLANTED) is the same at every
 // size; only what lies around it grows. Made from a fixed seed, straight into a board's folder.
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
-const board = require('../../tests/lib/board');
+const board = require('./board');
 
 const SIZES = {
   S: { scenes: 3, notes: 14, frames: 8, places: 4, people: 6, episodes: 0 },
@@ -67,7 +67,7 @@ const FERRY = [
 ].join('\n');
 const LONG_CODE = `${[...LINES, ...LINES].join(' ')} The container for the lamps travels under KX-4471 and is opened only by props. ${LINES.join(' ')}`;
 
-/// The things tasks ask about, by the names used in evals/agent_board/tasks.js.
+/// The things a search can ask about.
 const PLANTED = {
   wrangler: 'Agreed with Marta Quill: 640 a day for the wrangler, two animals included. Paid weekly.',
   permit: 'The ferry permit runs out on 9 May. The harbour office wants a week to renew it.',
@@ -236,7 +236,7 @@ exports.make = (library, name, size) => {
   for (const d of ['images', 'videos', 'texts', '.frames']) fs.mkdirSync(path.join(dir, d), { recursive: true });
   const media = drawPictures(art), w = new World(size, dir, media);
   w.clip = path.join(art, 'clip.mp4');
-  fs.copyFileSync(path.join(__dirname, '../../tests/files/clip.mp4'), w.clip);
+  fs.copyFileSync(path.join(__dirname, '../files/clip.mp4'), w.clip);
   w.build();
   const { items, tags, pages, zones } = w;
   fs.writeFileSync(path.join(dir, 'filmothy.json'), JSON.stringify({ version: 1, items, tags, zones, pages, frames_version: 2 }));

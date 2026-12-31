@@ -3,10 +3,11 @@
 // The app is opened from the desktop: with a console, it would show one behind its window.
 #![cfg_attr(all(windowed, windows), windows_subsystem = "windows")]
 
+use filmothy::auth::Auth;
 use filmothy::mcp::{self, Target};
 use filmothy::app::Library;
 use filmothy::run::{Env, address, is_running, open_browser, start_server};
-use std::{path::PathBuf, time::Duration};
+use std::{io::IsTerminal, path::PathBuf, time::Duration};
 
 const DEFAULT_PORT: u16 = 7878;
 
@@ -22,7 +23,15 @@ fn env(library: Option<PathBuf>) -> Env {
         openrouter_key: var("OPENROUTER_API_KEY"),
         openrouter_base: var("OPENROUTER_BASE_URL"),
         log_files: std::env::var_os("FILMOTHY_LOG_FILES").is_some(),
+        auth: or_stop(Auth::load()),
     }
+}
+
+fn or_stop<T>(result: filmothy::error::Result<T>) -> T {
+    result.unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1)
+    })
 }
 
 /// A local mood board.
@@ -69,6 +78,21 @@ enum Command {
         #[arg(long)]
         dir: bool,
     },
+    /// Who may use the app: anyone who reaches it, unless you set a username and passcode
+    Auth {
+        #[command(subcommand)]
+        what: AuthCommand,
+    },
+}
+
+#[derive(clap::Subcommand)]
+enum AuthCommand {
+    /// Ask everyone to sign in with this username, and a passcode that's asked for (or read from stdin). Signs everyone out
+    Set { username: String },
+    /// Ask nobody to sign in any more
+    Off,
+    /// A key for scripts and assistants, sent as `Authorization: Bearer <key>`. It works until the passcode is changed
+    Key,
 }
 
 const IN_A_WINDOW: bool = cfg!(windowed);
@@ -99,10 +123,51 @@ fn say_ffmpeg(dir: bool) {
     }
 }
 
+fn change_auth(what: AuthCommand) -> filmothy::error::Result<()> {
+    const THEN: &str = "If Filmothy is running, start it again: it reads this when it starts.";
+    match what {
+        AuthCommand::Set { username } => {
+            Auth::set(&username, &ask_passcode()?)?;
+            eprintln!("Filmothy now asks for that username and passcode. {THEN}");
+        }
+        AuthCommand::Off if Auth::turn_off()? => eprintln!("Filmothy no longer asks anyone to sign in. {THEN}"),
+        AuthCommand::Off => eprintln!("Nobody had to sign in."),
+        AuthCommand::Key => match Auth::load()? {
+            Some(auth) => println!("{}", auth.key()),
+            None => return Err(filmothy::error::Error::invalid("no key is needed: nobody has to sign in")),
+        },
+    }
+    Ok(())
+}
+
+fn ask_passcode() -> std::io::Result<String> {
+    if !std::io::stdin().is_terminal() {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        return Ok(line.trim_end_matches(['\r', '\n']).to_string());
+    }
+    let passcode = rpassword::prompt_password("Passcode: ")?;
+    if rpassword::prompt_password("Again: ")? != passcode {
+        return Err(std::io::Error::other("those weren't the same"));
+    }
+    Ok(passcode)
+}
+
+/// To the app that's already running, as someone who's signed in.
+fn client(auth: Option<&Auth>) -> reqwest::Client {
+    let key = auth.map(|a| format!("Bearer {}", a.key()).parse().expect("a key is plain letters"));
+    let headers = key.map(|k| (reqwest::header::AUTHORIZATION, k)).into_iter().collect();
+    reqwest::Client::builder().default_headers(headers).build().expect("http client")
+}
+
 async fn run() -> Option<String> {
     use clap::Parser;
     // Older macOS adds a `-psn_…` argument when an app is opened from the Finder.
     let cli = Cli::parse_from(std::env::args().filter(|a| !a.starts_with("-psn_")));
+    if let Some(Command::Auth { what }) = cli.command {
+        or_stop(change_auth(what));
+        return None;
+    }
     let env = env(cli.library);
     let (mut port, open) = (cli.port, !cli.no_open);
     let board = cli.board.and_then(|name| Library::new(env.library.clone()).called(&name).map_err(|e| eprintln!("{e}")).ok());
@@ -115,13 +180,13 @@ async fn run() -> Option<String> {
             say_ffmpeg(dir);
             return None;
         }
-        None => false,
+        Some(Command::Auth { .. }) | None => false,
     };
 
     if mcp_mode {
         let target = if is_running(port).await {
             eprintln!("filmothy mcp: using the app already running on port {port}");
-            Target::Remote(reqwest::Client::new(), format!("http://127.0.0.1:{port}/mcp"))
+            Target::Remote(client(env.auth.as_ref()), format!("http://127.0.0.1:{port}/mcp"))
         } else {
             Target::Local(start_server(port, None, false, env).await)
         };
